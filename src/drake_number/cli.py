@@ -7,8 +7,8 @@ from dotenv import load_dotenv
 from .bfs import shortest_path
 from .spotify_client import (
     get_artist_track_ids,
-    get_track,
     get_tracks,
+    get_tracks_batch,
     search_artist,
 )
 
@@ -105,17 +105,22 @@ def _cmd_neighbors(args: argparse.Namespace) -> NoReturn:
         print(f"No tracks found for artist {artist_name!r}.")
         raise SystemExit(0)
 
+    # Fetch all tracks in batch (uses cache and only requests missing ones)
+    tracks = get_tracks_batch(track_ids)
+
     # Build adjacency map: adj[artist_id][neighbor_id] = {track_id, track_name}
     adj: dict[str, dict[str, dict[str, str]]] = {}
     artist_names: dict[str, str] = {}
 
-    for tid in track_ids:
-        info = get_track(tid)
+    for info in tracks:
         track_id = info.get("track_id")
         track_name = info.get("track_name")
         artists_on_track = info.get("artists", []) or []
 
+        # Verify the source artist is actually on this track
+        # (needed because we might fetch tracks from albums where artist appears_on)
         ids: list[str] = []
+        source_is_on_track = False
         for a in artists_on_track:
             if not isinstance(a, dict):
                 continue
@@ -125,6 +130,12 @@ def _cmd_neighbors(args: argparse.Namespace) -> NoReturn:
                 continue
             artist_names[aid] = aname or aid
             ids.append(aid)
+            if aid == artist_id:
+                source_is_on_track = True
+
+        # Only process tracks where the source artist is actually listed
+        if not source_is_on_track:
+            continue
 
         # Connect every pair of artists on this track
         for i in range(len(ids)):

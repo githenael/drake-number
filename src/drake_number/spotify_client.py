@@ -403,39 +403,11 @@ def get_artist(artist_id: str) -> Dict[str, Any]:
     }
 
 
-def get_track(track_id: str) -> Dict[str, Any]:
+def _transform_track_to_simplified(track_data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Fetch a single track and return a simplified structure:
-
-    {
-        "track_id": str,
-        "track_name": str,
-        "artists": [{"id": str, "name": str}, ...],
-    }
+    Transform a full Spotify track object to our simplified Track shape.
     """
-    # Check cache first
-    cached = cache.get_track_payload(track_id)
-    if cached is not None:
-        return cached
-
-    url = f"{SPOTIFY_TRACKS_URL}/{track_id}"
-
-    try:
-        response = requests.get(
-            url,
-            headers=_auth_headers(),
-            timeout=10,
-        )
-    except requests.RequestException as exc:
-        raise SpotifyAPIError(f"Failed to call Spotify track API: {exc}") from exc
-
-    if response.status_code != 200:
-        raise SpotifyAPIError(
-            f"Spotify track endpoint returned {response.status_code}: {response.text}"
-        )
-
-    data = response.json()
-    artists_data = data.get("artists", []) if isinstance(data, dict) else []
+    artists_data = track_data.get("artists", []) if isinstance(track_data, dict) else []
     artists: List[Dict[str, Any]] = []
     for a in artists_data:
         if not isinstance(a, dict):
@@ -447,15 +419,120 @@ def get_track(track_id: str) -> Dict[str, Any]:
             }
         )
 
-    result = {
-        "track_id": data.get("id"),
-        "track_name": data.get("name"),
+    return {
+        "track_id": track_data.get("id"),
+        "track_name": track_data.get("name"),
         "artists": artists,
     }
 
-    # Cache the result
-    cache.set_track_payload(track_id, result)
+
+def get_tracks_batch(track_ids: List[str]) -> List[Dict[str, Any]]:
+    """
+    Fetch tracks in batch, using cache for hits and only requesting missing IDs.
+
+    Returns tracks in the same order as input track_ids.
+    Each track has the simplified structure:
+    {
+        "track_id": str,
+        "track_name": str,
+        "artists": [{"id": str, "name": str}, ...],
+    }
+    """
+    if not track_ids:
+        return []
+
+    # Check cache for all track IDs
+    cached_tracks: Dict[str, Dict[str, Any]] = {}
+    missing_ids: List[str] = []
+
+    for tid in track_ids:
+        cached = cache.get_track_payload(tid)
+        if cached is not None:
+            cached_tracks[tid] = cached
+        else:
+            missing_ids.append(tid)
+
+    # If all were cached, return in order
+    if not missing_ids:
+        return [cached_tracks[tid] for tid in track_ids]
+
+    # Fetch missing tracks in batches of 50
+    fetched_tracks: Dict[str, Dict[str, Any]] = {}
+    url = f"{SPOTIFY_TRACKS_URL}"
+
+    for i in range(0, len(missing_ids), 50):
+        batch = missing_ids[i : i + 50]
+        params = {"ids": ",".join(batch)}
+
+        try:
+            response = requests.get(
+                url,
+                headers=_auth_headers(),
+                params=params,
+                timeout=10,
+            )
+        except requests.RequestException as exc:
+            raise SpotifyAPIError(
+                f"Failed to call Spotify tracks API: {exc}"
+            ) from exc
+
+        if response.status_code != 200:
+            raise SpotifyAPIError(
+                f"Spotify tracks endpoint returned {response.status_code}: {response.text}"
+            )
+
+        data = response.json()
+        batch_tracks = data.get("tracks", []) if isinstance(data, dict) else []
+
+        for track_data in batch_tracks:
+            if not isinstance(track_data, dict):
+                continue
+            track_id = track_data.get("id")
+            if not track_id:
+                continue
+
+            # Transform to simplified shape
+            simplified = _transform_track_to_simplified(track_data)
+            fetched_tracks[track_id] = simplified
+
+            # Cache the result
+            cache.set_track_payload(track_id, simplified)
+
+    # Return tracks in the same order as input, using cached or fetched
+    result: List[Dict[str, Any]] = []
+    for tid in track_ids:
+        if tid in cached_tracks:
+            result.append(cached_tracks[tid])
+        elif tid in fetched_tracks:
+            result.append(fetched_tracks[tid])
+        else:
+            # Track not found in API response (shouldn't happen, but handle gracefully)
+            result.append(
+                {
+                    "track_id": tid,
+                    "track_name": "",
+                    "artists": [],
+                }
+            )
+
     return result
+
+
+def get_track(track_id: str) -> Dict[str, Any]:
+    """
+    Fetch a single track and return a simplified structure.
+
+    This is a convenience wrapper around get_tracks_batch for single tracks.
+    For multiple tracks, use get_tracks_batch instead.
+
+    {
+        "track_id": str,
+        "track_name": str,
+        "artists": [{"id": str, "name": str}, ...],
+    }
+    """
+    results = get_tracks_batch([track_id])
+    return results[0] if results else {"track_id": track_id, "track_name": "", "artists": []}
 
 
 def get_artist_neighbors(
@@ -467,26 +544,39 @@ def get_artist_neighbors(
     Returns a dict: {neighbor_artist_id: {track_id: str, track_name: str}}
     """
     track_ids = get_artist_track_ids(artist_id, max_tracks=max_tracks)
+    if not track_ids:
+        return {}
+
+    # Fetch all tracks in batch (uses cache and only requests missing ones)
+    tracks = get_tracks_batch(track_ids)
     neighbors: Dict[str, Dict[str, str]] = {}
 
-    for tid in track_ids:
-        info = get_track(tid)
+    for info in tracks:
         track_id = info.get("track_id")
         track_name = info.get("track_name")
         artists_on_track = info.get("artists", []) or []
 
-        ids: List[str] = []
+        # Verify the source artist is actually on this track
+        # (needed because we might fetch tracks from albums where artist appears_on)
+        artist_ids_on_track: List[str] = []
+        source_is_on_track = False
         for a in artists_on_track:
             if not isinstance(a, dict):
                 continue
             aid = a.get("id")
-            if not aid or aid == artist_id:
+            if not aid:
                 continue
-            ids.append(aid)
+            artist_ids_on_track.append(aid)
+            if aid == artist_id:
+                source_is_on_track = True
+
+        # Only process tracks where the source artist is actually listed
+        if not source_is_on_track:
+            continue
 
         # Connect the source artist to all other artists on this track
-        for neighbor_id in ids:
-            if neighbor_id not in neighbors:
+        for neighbor_id in artist_ids_on_track:
+            if neighbor_id != artist_id and neighbor_id not in neighbors:
                 neighbors[neighbor_id] = {
                     "track_id": track_id,
                     "track_name": track_name,
