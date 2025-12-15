@@ -699,6 +699,10 @@ def get_tracks_batch(track_ids: List[str]) -> List[Dict[str, Any]]:
         else:
             missing_ids.append(tid)
 
+    # Debug logging
+    if _debug_http:
+        print(f"[HTTP] get_tracks_batch: cached_tracks={len(cached_tracks)}, missing_tracks={len(missing_ids)}")
+
     # If all were cached, return in order
     if not missing_ids:
         return [cached_tracks[tid] for tid in track_ids]
@@ -706,10 +710,15 @@ def get_tracks_batch(track_ids: List[str]) -> List[Dict[str, Any]]:
     # Fetch missing tracks in batches of 50
     fetched_tracks: Dict[str, Dict[str, Any]] = {}
     url = f"{SPOTIFY_TRACKS_URL}"
+    batch_count = 0
 
     for i in range(0, len(missing_ids), 50):
         batch = missing_ids[i : i + 50]
         params = {"ids": ",".join(batch)}
+        batch_count += 1
+
+        if _debug_http:
+            print(f"[HTTP] get_tracks_batch: batch_request={batch_count}, batch_size={len(batch)}")
 
         try:
             response = _spotify_request(
@@ -744,6 +753,10 @@ def get_tracks_batch(track_ids: List[str]) -> List[Dict[str, Any]]:
 
             # Cache the result
             cache.set_track_payload(track_id, simplified)
+
+    # Debug logging for final counts
+    if _debug_http:
+        print(f"[HTTP] get_tracks_batch: fetched_tracks={len(fetched_tracks)}, batch_requests={batch_count}")
 
     # Return tracks in the same order as input, using cached or fetched
     result: List[Dict[str, Any]] = []
