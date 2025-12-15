@@ -1,5 +1,5 @@
 from collections import deque
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .spotify_client import get_artist, get_artist_neighbors, SpotifyFetchFailed
 
@@ -11,12 +11,18 @@ def shortest_path(
     max_nodes: int = 20000,
     max_tracks: int = 100,
     include_groups: str = "album,single,appears_on,compilation",
+    get_neighbors_fn: Optional[Callable[[str], Dict[str, Dict[str, str]]]] = None,
 ) -> Tuple[Optional[List[Dict[str, str]]], Dict[str, int]]:
     """
-    Find shortest path from source_artist_id to target_artist_id using BFS.
+    Find shortest path from source_artist_id to target_artist_id using bidirectional BFS.
 
     Expands nodes on-the-fly by fetching tracks and building neighbors.
-    Respects max_depth and max_nodes limits.
+    Expands the smaller frontier each iteration for efficiency.
+    Respects max_depth (total path length) and max_nodes limits.
+
+    Args:
+        get_neighbors_fn: Optional function to get neighbors (for testing).
+            If None, uses get_artist_neighbors from spotify_client.
 
     Returns a tuple of:
     - path: list of dicts or None if no path found
@@ -33,6 +39,15 @@ def shortest_path(
         ]
         return path, {"nodes_visited": 1}
 
+    # Use provided function or default to get_artist_neighbors
+    def _get_neighbors(artist_id: str) -> Dict[str, Dict[str, str]]:
+        if get_neighbors_fn is not None:
+            return get_neighbors_fn(artist_id)
+        else:
+            return get_artist_neighbors(
+                artist_id, max_tracks=max_tracks, include_groups=include_groups
+            )
+
     # Cache artist names to avoid repeated API calls
     artist_name_cache: Dict[str, str] = {}
 
@@ -45,29 +60,58 @@ def shortest_path(
                 artist_name_cache[artist_id] = artist_id
         return artist_name_cache[artist_id]
 
-    # BFS: queue holds (artist_id, depth, path_so_far)
-    # path_so_far is list of (artist_id, via_track_name, next_artist_id)
-    queue: deque[Tuple[str, int, List[Tuple[str, str, str]]]] = deque()
-    visited: set[str] = set()
+    # Bidirectional BFS: maintain two queues and parent maps
+    # Parent map stores: {artist_id: (prev_artist_id, via_track_id, via_track_name)}
+    queue_forward: deque[Tuple[str, int]] = deque()  # (artist_id, depth)
+    queue_backward: deque[Tuple[str, int]] = deque()  # (artist_id, depth)
+    
+    visited_forward: Dict[str, Tuple[str, str, str]] = {}  # artist_id -> (prev, track_id, track_name)
+    visited_backward: Dict[str, Tuple[str, str, str]] = {}  # artist_id -> (prev, track_id, track_name)
+    
     nodes_expanded = 0
 
-    queue.append((source_artist_id, 0, []))
-    visited.add(source_artist_id)
+    # Initialize both frontiers
+    queue_forward.append((source_artist_id, 0))
+    visited_forward[source_artist_id] = (source_artist_id, "", "")  # self-loop for source
+    
+    queue_backward.append((target_artist_id, 0))
+    visited_backward[target_artist_id] = (target_artist_id, "", "")  # self-loop for target
 
-    while queue:
-        current_id, depth, path_so_far = queue.popleft()
-
-        if depth >= max_depth:
-            continue
-
+    while queue_forward or queue_backward:
+        # Check node limit
         if nodes_expanded >= max_nodes:
             break
 
+        # Expand the smaller frontier
+        expand_forward = (
+            len(queue_forward) <= len(queue_backward) and len(queue_forward) > 0
+        ) or len(queue_backward) == 0
+
+        if expand_forward:
+            if not queue_forward:
+                continue
+            current_id, depth = queue_forward.popleft()
+            visited_map = visited_forward
+            other_visited_map = visited_backward
+            queue = queue_forward
+        else:
+            if not queue_backward:
+                continue
+            current_id, depth = queue_backward.popleft()
+            visited_map = visited_backward
+            other_visited_map = visited_forward
+            queue = queue_backward
+
+        # Check depth limit (max_depth is total path length)
+        # For bidirectional BFS, each side can go up to max_depth // 2 (rounded up)
+        # This ensures total path length doesn't exceed max_depth
+        max_side_depth = (max_depth + 1) // 2
+        if depth > max_side_depth:
+            continue
+
         # Expand current node: get neighbors on-the-fly
         try:
-            neighbors = get_artist_neighbors(
-                current_id, max_tracks=max_tracks, include_groups=include_groups
-            )
+            neighbors = _get_neighbors(current_id)
         except SpotifyFetchFailed:
             # Re-raise Spotify fetch failures - they should be handled at CLI level
             raise
@@ -78,33 +122,86 @@ def shortest_path(
         nodes_expanded += 1
 
         for neighbor_id, edge_info in neighbors.items():
-            if neighbor_id in visited:
+            if neighbor_id in visited_map:
                 continue
 
-            visited.add(neighbor_id)
+            # Add to visited map with parent info
+            track_id = edge_info.get("track_id", "")
             track_name = edge_info.get("track_name", "")
+            visited_map[neighbor_id] = (current_id, track_id, track_name)
 
-            new_path = path_so_far + [
-                (current_id, track_name, neighbor_id)
-            ]
+            # Check if we've found a connection
+            if neighbor_id in other_visited_map:
+                # Found intersection! Reconstruct path
+                path_forward = _reconstruct_path(
+                    neighbor_id, visited_forward, visited_backward, get_artist_name
+                )
+                if path_forward:
+                    stats = {"nodes_visited": len(visited_forward) + len(visited_backward)}
+                    return path_forward, stats
 
-            if neighbor_id == target_artist_id:
-                # Reconstruct full path with names
-                result: List[Dict[str, str]] = []
-                for aid, via_track, next_aid in new_path:
-                    result.append(
-                        {
-                            "artist_name": get_artist_name(aid),
-                            "via_track_name": via_track,
-                            "next_artist_name": get_artist_name(next_aid),
-                        }
-                    )
-                stats = {"nodes_visited": len(visited)}
-                return result, stats
+            # Add to queue for next expansion
+            if depth + 1 < max_side_depth:
+                queue.append((neighbor_id, depth + 1))
 
-            if depth + 1 < max_depth:
-                queue.append((neighbor_id, depth + 1, new_path))
-
-    stats = {"nodes_visited": len(visited)}
+    stats = {"nodes_visited": len(visited_forward) + len(visited_backward)}
     return None, stats
+
+
+def _reconstruct_path(
+    meeting_point: str,
+    visited_forward: Dict[str, Tuple[str, str, str]],
+    visited_backward: Dict[str, Tuple[str, str, str]],
+    get_artist_name: Callable[[str], str],
+) -> List[Dict[str, str]]:
+    """
+    Reconstruct the full path from source to target given the meeting point.
+
+    Args:
+        meeting_point: The artist_id where the two frontiers met
+        visited_forward: Parent map from forward BFS {artist_id: (prev, track_id, track_name)}
+        visited_backward: Parent map from backward BFS {artist_id: (prev, track_id, track_name)}
+        get_artist_name: Function to get artist name from ID
+
+    Returns:
+        List of path steps with artist names and track names
+    """
+    # Build path from source to meeting point
+    path_forward: List[Tuple[str, str, str]] = []  # (artist_id, track_name, next_artist_id)
+    current = meeting_point
+    
+    while current in visited_forward:
+        prev, track_id, track_name = visited_forward[current]
+        if prev == current:  # Reached source
+            break
+        path_forward.insert(0, (prev, track_name, current))
+        current = prev
+
+    # Build path from meeting point to target
+    path_backward: List[Tuple[str, str, str]] = []
+    current = meeting_point
+    
+    while current in visited_backward:
+        prev, track_id, track_name = visited_backward[current]
+        if prev == current:  # Reached target
+            break
+        # For backward path, we need to reverse the direction
+        path_backward.append((current, track_name, prev))
+        current = prev
+
+    # Combine paths
+    full_path = path_forward + path_backward
+
+    # Convert to result format with names
+    result: List[Dict[str, str]] = []
+    for aid, via_track, next_aid in full_path:
+        result.append(
+            {
+                "artist_name": get_artist_name(aid),
+                "via_track_name": via_track,
+                "next_artist_name": get_artist_name(next_aid),
+            }
+        )
+
+    return result
 
