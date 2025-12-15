@@ -4,7 +4,11 @@ from typing import NoReturn
 
 from dotenv import load_dotenv
 
-from .spotify_client import search_artist
+from .spotify_client import (
+    get_artist_track_ids,
+    get_tracks,
+    search_artist,
+)
 
 
 def _load_env() -> None:
@@ -35,6 +39,45 @@ def _cmd_search(args: argparse.Namespace) -> NoReturn:
     raise SystemExit(0)
 
 
+def _cmd_tracks(args: argparse.Namespace) -> NoReturn:
+    _load_env()
+
+    artists = search_artist(args.name, limit=1)
+    if not artists:
+        print(f"No artist found matching {args.name!r}.")
+        raise SystemExit(1)
+
+    artist = artists[0]
+    artist_name = artist.get("name")
+    artist_id = artist.get("id")
+
+    if not artist_id:
+        print("Resolved artist has no id; cannot fetch tracks.")
+        raise SystemExit(1)
+
+    track_ids = get_artist_track_ids(artist_id, max_tracks=args.max_tracks)
+    count = len(track_ids)
+
+    print(f"Artist: {artist_name} (id: {artist_id})")
+    print(f"Total collected track IDs: {count}")
+
+    if not track_ids:
+        raise SystemExit(0)
+
+    # Fetch a few sample tracks to display titles
+    sample_size = min(5, count)
+    sample_ids = track_ids[:sample_size]
+    tracks = get_tracks(sample_ids)
+
+    print("Sample tracks:")
+    for idx, track in enumerate(tracks, start=1):
+        name = track.get("name")
+        tid = track.get("id")
+        print(f"  {idx}. {name} (id: {tid})")
+
+    raise SystemExit(0)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="drake-number Spotify utilities",
@@ -54,6 +97,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum number of artists to return (default: 5).",
     )
     search.set_defaults(func=_cmd_search)
+
+    tracks = subparsers.add_parser(
+        "tracks",
+        help="Fetch a bounded set of track IDs for an artist and show samples.",
+    )
+    tracks.add_argument("name", help="Artist name to fetch tracks for.")
+    tracks.add_argument(
+        "--max-tracks",
+        type=int,
+        default=100,
+        help="Maximum number of track IDs to collect (default: 100).",
+    )
+    tracks.set_defaults(func=_cmd_tracks)
 
     return parser
 

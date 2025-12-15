@@ -8,6 +8,8 @@ import requests
 
 SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
 SPOTIFY_SEARCH_URL = "https://api.spotify.com/v1/search"
+SPOTIFY_ARTISTS_URL = "https://api.spotify.com/v1/artists"
+SPOTIFY_ALBUMS_URL = "https://api.spotify.com/v1/albums"
 
 
 @dataclass
@@ -137,4 +139,203 @@ def search_artist(name: str, limit: int = 5) -> List[Dict[str, Any]]:
 
     return results
 
+
+def get_artist_top_track_ids(artist_id: str, market: str = "US") -> List[str]:
+    """
+    Return the IDs of an artist's top tracks in a given market.
+    """
+    url = f"{SPOTIFY_ARTISTS_URL}/{artist_id}/top-tracks"
+    params = {"market": market}
+
+    try:
+        response = requests.get(
+            url,
+            headers=_auth_headers(),
+            params=params,
+            timeout=10,
+        )
+    except requests.RequestException as exc:
+        raise SpotifyAPIError(f"Failed to call Spotify top-tracks API: {exc}") from exc
+
+    if response.status_code != 200:
+        raise SpotifyAPIError(
+            f"Spotify top-tracks endpoint returned {response.status_code}: {response.text}"
+        )
+
+    data = response.json()
+    tracks = data.get("tracks", []) if isinstance(data, dict) else []
+    return [t.get("id") for t in tracks if isinstance(t, dict) and t.get("id")]
+
+
+def get_artist_album_ids(
+    artist_id: str,
+    include_groups: str = "album,single,appears_on",
+    limit_pages: int = 2,
+) -> List[str]:
+    """
+    Return a bounded set of album IDs for an artist.
+
+    Pagination is limited by `limit_pages` to avoid excessive API calls.
+    """
+    album_ids: List[str] = []
+    url = f"{SPOTIFY_ARTISTS_URL}/{artist_id}/albums"
+    params: Dict[str, Any] = {
+        "include_groups": include_groups,
+        "limit": 50,
+        "offset": 0,
+    }
+
+    for _ in range(max(limit_pages, 0)):
+        try:
+            response = requests.get(
+                url,
+                headers=_auth_headers(),
+                params=params,
+                timeout=10,
+            )
+        except requests.RequestException as exc:
+            raise SpotifyAPIError(
+                f"Failed to call Spotify artist-albums API: {exc}"
+            ) from exc
+
+        if response.status_code != 200:
+            raise SpotifyAPIError(
+                f"Spotify artist-albums endpoint returned {response.status_code}: {response.text}"
+            )
+
+        data = response.json()
+        items = data.get("items", []) if isinstance(data, dict) else []
+
+        for item in items:
+            if isinstance(item, dict) and item.get("id"):
+                album_ids.append(item["id"])
+
+        # Prepare for next page
+        if not isinstance(data, dict) or not data.get("next"):
+            break
+
+        params["offset"] = params.get("offset", 0) + params.get("limit", 50)
+
+    return album_ids
+
+
+def get_album_track_ids(album_id: str, limit_pages: int = 2) -> List[str]:
+    """
+    Return a bounded set of track IDs for an album.
+    """
+    track_ids: List[str] = []
+    url = f"{SPOTIFY_ALBUMS_URL}/{album_id}/tracks"
+    params: Dict[str, Any] = {
+        "limit": 50,
+        "offset": 0,
+    }
+
+    for _ in range(max(limit_pages, 0)):
+        try:
+            response = requests.get(
+                url,
+                headers=_auth_headers(),
+                params=params,
+                timeout=10,
+            )
+        except requests.RequestException as exc:
+            raise SpotifyAPIError(
+                f"Failed to call Spotify album-tracks API: {exc}"
+            ) from exc
+
+        if response.status_code != 200:
+            raise SpotifyAPIError(
+                f"Spotify album-tracks endpoint returned {response.status_code}: {response.text}"
+            )
+
+        data = response.json()
+        items = data.get("items", []) if isinstance(data, dict) else []
+
+        for item in items:
+            if isinstance(item, dict) and item.get("id"):
+                track_ids.append(item["id"])
+
+        # Prepare for next page
+        if not isinstance(data, dict) or not data.get("next"):
+            break
+
+        params["offset"] = params.get("offset", 0) + params.get("limit", 50)
+
+    return track_ids
+
+
+def get_artist_track_ids(
+    artist_id: str,
+    max_tracks: int = 100,
+    market: str = "US",
+) -> List[str]:
+    """
+    Combine top tracks and album tracks for an artist, dedupe, and clamp
+    the result to at most `max_tracks` IDs.
+    """
+    seen: set[str] = set()
+    result: List[str] = []
+
+    # 1. Top tracks
+    for tid in get_artist_top_track_ids(artist_id, market=market):
+        if tid not in seen:
+            seen.add(tid)
+            result.append(tid)
+            if len(result) >= max_tracks:
+                return result
+
+    # 2. Album tracks (bounded by default pagination)
+    album_ids = get_artist_album_ids(artist_id)
+    for album_id in album_ids:
+        for tid in get_album_track_ids(album_id):
+            if tid not in seen:
+                seen.add(tid)
+                result.append(tid)
+                if len(result) >= max_tracks:
+                    return result
+
+    return result
+
+
+def get_tracks(track_ids: List[str]) -> List[Dict[str, Any]]:
+    """
+    Fetch full track objects for a list of track IDs.
+
+    The Spotify API allows up to 50 IDs per request.
+    """
+    if not track_ids:
+        return []
+
+    tracks: List[Dict[str, Any]] = []
+    url = f"{SPOTIFY_ALBUMS_URL}/../tracks"  # resolves to /v1/tracks
+
+    # Chunk into batches of 50
+    for i in range(0, len(track_ids), 50):
+        batch = track_ids[i : i + 50]
+        params = {"ids": ",".join(batch)}
+
+        try:
+            response = requests.get(
+                url,
+                headers=_auth_headers(),
+                params=params,
+                timeout=10,
+            )
+        except requests.RequestException as exc:
+            raise SpotifyAPIError(
+                f"Failed to call Spotify tracks API: {exc}"
+            ) from exc
+
+        if response.status_code != 200:
+            raise SpotifyAPIError(
+                f"Spotify tracks endpoint returned {response.status_code}: {response.text}"
+            )
+
+        data = response.json()
+        batch_tracks = data.get("tracks", []) if isinstance(data, dict) else []
+        for t in batch_tracks:
+            if isinstance(t, dict):
+                tracks.append(t)
+
+    return tracks
 
