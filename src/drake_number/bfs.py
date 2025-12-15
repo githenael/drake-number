@@ -1,7 +1,12 @@
 from collections import deque
 from typing import Callable, Dict, List, Optional, Tuple
 
-from .spotify_client import get_artist, get_artist_neighbors, SpotifyFetchFailed
+from .spotify_client import (
+    get_artist,
+    get_artist_neighbors,
+    SpotifyFetchFailed,
+    SpotifyRateLimited,
+)
 
 
 def shortest_path(
@@ -106,20 +111,39 @@ def shortest_path(
         # For bidirectional BFS, each side can go up to max_depth // 2 (rounded up)
         # This ensures total path length doesn't exceed max_depth
         max_side_depth = (max_depth + 1) // 2
-        if depth > max_side_depth:
+        if depth >= max_side_depth:
             continue
 
         # Expand current node: get neighbors on-the-fly
         try:
             neighbors = _get_neighbors(current_id)
-        except SpotifyFetchFailed:
-            # Re-raise Spotify fetch failures - they should be handled at CLI level
+        except SpotifyRateLimited:
+            # Rate limit with long wait time - abort immediately
             raise
+        except SpotifyFetchFailed:
+            # For bidirectional BFS, if one side fails, try to continue with the other side
+            # Only abort if both sides have failed or we've exhausted retries
+            # Mark this node as failed and continue with the other frontier
+            nodes_expanded += 1
+            # Try to continue with the other frontier if available
+            if expand_forward and queue_backward:
+                continue  # Try backward frontier
+            elif not expand_forward and queue_forward:
+                continue  # Try forward frontier
+            else:
+                # Both frontiers exhausted or failed, re-raise
+                raise
         except Exception:
             # Skip other errors (e.g., missing data)
+            # But still increment nodes_expanded to avoid infinite loops
+            nodes_expanded += 1
             continue
 
         nodes_expanded += 1
+
+        # If no neighbors found, continue to next node
+        if not neighbors:
+            continue
 
         for neighbor_id, edge_info in neighbors.items():
             if neighbor_id in visited_map:
@@ -141,7 +165,7 @@ def shortest_path(
                     return path_forward, stats
 
             # Add to queue for next expansion
-            if depth + 1 < max_side_depth:
+            if depth + 1 <= max_side_depth:
                 queue.append((neighbor_id, depth + 1))
 
     stats = {"nodes_visited": len(visited_forward) + len(visited_backward)}
