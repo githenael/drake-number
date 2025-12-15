@@ -1,4 +1,5 @@
 import os
+import random
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -27,6 +28,190 @@ class _TokenCache:
 
 _token_cache = _TokenCache()
 
+# Global request configuration
+_request_delay: float = float(os.getenv("SPOTIFY_REQUEST_DELAY", "0.2"))
+_debug_http: bool = False
+_last_request_time: float = 0.0
+
+
+def set_request_delay(delay: float) -> None:
+    """Set the minimum delay between Spotify API requests (in seconds)."""
+    global _request_delay
+    _request_delay = delay
+
+
+def set_debug_http(enabled: bool) -> None:
+    """Enable/disable HTTP debug logging."""
+    global _debug_http
+    _debug_http = enabled
+
+
+def _spotify_request(
+    method: str,
+    url: str,
+    max_retries: int = 5,
+    **kwargs: Any,
+) -> requests.Response:
+    """
+    Centralized HTTP request helper for Spotify API with throttling, rate limiting,
+    and retry logic.
+
+    Features:
+    - Global throttling (minimum delay between requests)
+    - 429 rate limit handling with Retry-After header
+    - 5xx/timeout handling with exponential backoff
+    - Max 5 retries
+    - Debug logging
+
+    Raises SpotifyFetchFailed if all retries are exhausted.
+    """
+    global _last_request_time
+
+    endpoint = url.split("/")[-1] if "/" in url else url
+    retry_count = 0
+
+    while retry_count <= max_retries:
+        # Enforce global throttle
+        elapsed = time.time() - _last_request_time
+        if elapsed < _request_delay:
+            sleep_time = _request_delay - elapsed
+            if _debug_http:
+                print(f"[HTTP] Throttle: sleeping {sleep_time:.3f}s before {endpoint}")
+            time.sleep(sleep_time)
+
+        _last_request_time = time.time()
+
+        try:
+            if method.upper() == "GET":
+                response = requests.get(url, timeout=10, **kwargs)
+            elif method.upper() == "POST":
+                response = requests.post(url, timeout=10, **kwargs)
+            else:
+                raise ValueError(f"Unsupported HTTP method: {method}")
+
+            # Success
+            if response.status_code < 400:
+                if _debug_http:
+                    print(f"[HTTP] {endpoint}: {response.status_code} (retries={retry_count})")
+                return response
+
+            # 429 Rate limiting - use Retry-After header
+            if response.status_code == 429:
+                retry_after_raw = response.headers.get("Retry-After")
+                
+                # Parse Retry-After header
+                try:
+                    if retry_after_raw is not None:
+                        retry_after_seconds = int(retry_after_raw)
+                    else:
+                        retry_after_seconds = None
+                except (ValueError, TypeError):
+                    retry_after_seconds = None
+
+                # Fallback to exponential backoff if header missing/invalid
+                if retry_after_seconds is None:
+                    retry_after_seconds = 2 ** retry_count  # 1, 2, 4, 8, 16
+                    if _debug_http:
+                        print(
+                            f"[HTTP] {endpoint}: 429 rate limited, "
+                            f"Retry-After header missing/invalid, using exponential backoff: {retry_after_seconds}s"
+                        )
+                else:
+                    if _debug_http:
+                        print(
+                            f"[HTTP] {endpoint}: 429 rate limited, "
+                            f"Retry-After header: {retry_after_raw} -> {retry_after_seconds}s"
+                        )
+
+                # Fail fast: if wait time >= 60 seconds, abort immediately (don't sleep)
+                if retry_after_seconds >= 60:
+                    raise SpotifyRateLimited(retry_after_seconds, endpoint)
+
+                jitter = random.uniform(0, 0.25)
+                sleep_time = retry_after_seconds + jitter
+
+                if retry_count < max_retries:
+                    if _debug_http:
+                        print(
+                            f"[HTTP] {endpoint}: 429 rate limited, "
+                            f"sleeping {sleep_time:.3f}s (retry {retry_count + 1}/{max_retries})"
+                        )
+                    time.sleep(sleep_time)
+                    retry_count += 1
+                    continue
+                else:
+                    raise SpotifyFetchFailed(
+                        endpoint,
+                        response.status_code,
+                        f"Rate limited after {max_retries} retries",
+                    )
+
+            # 5xx errors - exponential backoff with jitter
+            if 500 <= response.status_code < 600:
+                if retry_count < max_retries:
+                    base_delay = 2 ** retry_count  # 1s, 2s, 4s, 8s, 16s
+                    jitter = random.uniform(0, 0.5)
+                    sleep_time = base_delay + jitter
+
+                    if _debug_http:
+                        print(
+                            f"[HTTP] {endpoint}: {response.status_code} server error, "
+                            f"sleeping {sleep_time:.3f}s (retry {retry_count + 1}/{max_retries})"
+                        )
+                    time.sleep(sleep_time)
+                    retry_count += 1
+                    continue
+                else:
+                    raise SpotifyFetchFailed(
+                        endpoint,
+                        response.status_code,
+                        f"Server error after {max_retries} retries",
+                    )
+
+            # Other 4xx errors - don't retry, raise immediately
+            raise SpotifyFetchFailed(
+                endpoint,
+                response.status_code,
+                response.text[:200] if response.text else "Unknown error",
+            )
+
+        except requests.Timeout as exc:
+            if retry_count < max_retries:
+                base_delay = 2 ** retry_count
+                jitter = random.uniform(0, 0.5)
+                sleep_time = base_delay + jitter
+
+                if _debug_http:
+                    print(
+                        f"[HTTP] {endpoint}: timeout, "
+                        f"sleeping {sleep_time:.3f}s (retry {retry_count + 1}/{max_retries})"
+                    )
+                time.sleep(sleep_time)
+                retry_count += 1
+                continue
+            else:
+                raise SpotifyFetchFailed(endpoint, None, f"Request timeout: {exc}") from exc
+
+        except requests.RequestException as exc:
+            if retry_count < max_retries:
+                base_delay = 2 ** retry_count
+                jitter = random.uniform(0, 0.5)
+                sleep_time = base_delay + jitter
+
+                if _debug_http:
+                    print(
+                        f"[HTTP] {endpoint}: network error, "
+                        f"sleeping {sleep_time:.3f}s (retry {retry_count + 1}/{max_retries})"
+                    )
+                time.sleep(sleep_time)
+                retry_count += 1
+                continue
+            else:
+                raise SpotifyFetchFailed(endpoint, None, f"Network error: {exc}") from exc
+
+    # Should never reach here, but just in case
+    raise SpotifyFetchFailed(endpoint, None, f"Exhausted {max_retries} retries")
+
 
 class SpotifyAuthError(RuntimeError):
     """Raised when Spotify authentication fails."""
@@ -34,6 +219,28 @@ class SpotifyAuthError(RuntimeError):
 
 class SpotifyAPIError(RuntimeError):
     """Raised when Spotify Web API returns an error response."""
+
+
+class SpotifyFetchFailed(RuntimeError):
+    """Raised when Spotify API requests fail after exhausting retries."""
+
+    def __init__(self, endpoint: str, status: Optional[int], message: str):
+        self.endpoint = endpoint
+        self.status = status
+        self.message = message
+        super().__init__(f"Spotify API request failed: {endpoint} (status={status}): {message}")
+
+
+class SpotifyRateLimited(RuntimeError):
+    """Raised when Spotify rate limits require a wait time exceeding the fail-fast threshold."""
+
+    def __init__(self, retry_after_seconds: int, endpoint: str):
+        self.retry_after_seconds = retry_after_seconds
+        self.endpoint = endpoint
+        super().__init__(
+            f"Rate limited by Spotify on {endpoint}. Retry-After={retry_after_seconds}s. "
+            f"Search aborted; results would be incomplete."
+        )
 
 
 def _get_client_credentials() -> tuple[str, str]:
@@ -61,13 +268,13 @@ def get_access_token() -> str:
     client_id, client_secret = _get_client_credentials()
 
     try:
-        response = requests.post(
+        response = _spotify_request(
+            "POST",
             SPOTIFY_TOKEN_URL,
             data={"grant_type": "client_credentials"},
             auth=(client_id, client_secret),
-            timeout=10,
         )
-    except requests.RequestException as exc:
+    except SpotifyFetchFailed as exc:
         raise SpotifyAuthError(f"Failed to request access token: {exc}") from exc
 
     if response.status_code != 200:
@@ -118,13 +325,13 @@ def search_artist(
     }
 
     try:
-        response = requests.get(
+        response = _spotify_request(
+            "GET",
             SPOTIFY_SEARCH_URL,
             headers=_auth_headers(),
             params=params,
-            timeout=10,
         )
-    except requests.RequestException as exc:
+    except SpotifyFetchFailed as exc:
         raise SpotifyAPIError(f"Failed to call Spotify search API: {exc}") from exc
 
     if response.status_code != 200:
@@ -163,13 +370,13 @@ def get_artist_top_track_ids(artist_id: str, market: str = "US") -> List[str]:
     params = {"market": market}
 
     try:
-        response = requests.get(
+        response = _spotify_request(
+            "GET",
             url,
             headers=_auth_headers(),
             params=params,
-            timeout=10,
         )
-    except requests.RequestException as exc:
+    except SpotifyFetchFailed as exc:
         raise SpotifyAPIError(f"Failed to call Spotify top-tracks API: {exc}") from exc
 
     if response.status_code != 200:
@@ -184,7 +391,7 @@ def get_artist_top_track_ids(artist_id: str, market: str = "US") -> List[str]:
 
 def get_artist_album_ids(
     artist_id: str,
-    include_groups: str = "album,single,appears_on",
+    include_groups: str = "album,single,appears_on,compilation",
     market: str = "US",
 ) -> List[str]:
     """
@@ -203,13 +410,13 @@ def get_artist_album_ids(
 
     while True:
         try:
-            response = requests.get(
+            response = _spotify_request(
+                "GET",
                 url,
                 headers=_auth_headers(),
                 params=params,
-                timeout=10,
             )
-        except requests.RequestException as exc:
+        except SpotifyFetchFailed as exc:
             raise SpotifyAPIError(
                 f"Failed to call Spotify artist-albums API: {exc}"
             ) from exc
@@ -255,13 +462,13 @@ def get_album_track_ids(album_id: str, market: str = "US") -> List[str]:
 
     while True:
         try:
-            response = requests.get(
+            response = _spotify_request(
+                "GET",
                 url,
                 headers=_auth_headers(),
                 params=params,
-                timeout=10,
             )
-        except requests.RequestException as exc:
+        except SpotifyFetchFailed as exc:
             raise SpotifyAPIError(
                 f"Failed to call Spotify album-tracks API: {exc}"
             ) from exc
@@ -296,6 +503,11 @@ def get_artist_track_ids(
     """
     Combine top tracks and album tracks for an artist, dedupe, and clamp
     the result to at most `max_tracks` IDs.
+    
+    Fetches from:
+    - Top tracks (Spotify's algorithm)
+    - Albums, singles, compilations, and appears_on albums
+    - Fully paginates through all albums and their tracks until max_tracks is reached
     """
     # Check cache first (note: cache stores full track ID list; we trim locally).
     cached = cache.get_artist_tracks(artist_id)
@@ -316,10 +528,18 @@ def get_artist_track_ids(
                 cache.set_artist_tracks(artist_id, result)
                 return result
 
-    # 2. Album tracks (paginate albums + album tracks until we hit max_tracks)
-    album_ids = get_artist_album_ids(artist_id, market=market)
+    # 2. Album tracks: paginate through albums and their tracks
+    # Use include_groups: album,single,appears_on,compilation
+    album_ids = get_artist_album_ids(
+        artist_id,
+        include_groups="album,single,appears_on,compilation",
+        market=market,
+    )
+    
     for album_id in album_ids:
-        for tid in get_album_track_ids(album_id, market=market):
+        # get_album_track_ids already paginates fully through all tracks in the album
+        album_track_ids = get_album_track_ids(album_id, market=market)
+        for tid in album_track_ids:
             if tid not in seen:
                 seen.add(tid)
                 result.append(tid)
@@ -349,13 +569,13 @@ def get_tracks(track_ids: List[str]) -> List[Dict[str, Any]]:
         params = {"ids": ",".join(batch)}
 
         try:
-            response = requests.get(
+            response = _spotify_request(
+                "GET",
                 url,
                 headers=_auth_headers(),
                 params=params,
-                timeout=10,
             )
-        except requests.RequestException as exc:
+        except SpotifyFetchFailed as exc:
             raise SpotifyAPIError(
                 f"Failed to call Spotify tracks API: {exc}"
             ) from exc
@@ -383,12 +603,12 @@ def get_artist(artist_id: str) -> Dict[str, Any]:
     url = f"{SPOTIFY_ARTISTS_URL}/{artist_id}"
 
     try:
-        response = requests.get(
+        response = _spotify_request(
+            "GET",
             url,
             headers=_auth_headers(),
-            timeout=10,
         )
-    except requests.RequestException as exc:
+    except SpotifyFetchFailed as exc:
         raise SpotifyAPIError(f"Failed to call Spotify artist API: {exc}") from exc
 
     if response.status_code != 200:
@@ -465,13 +685,13 @@ def get_tracks_batch(track_ids: List[str]) -> List[Dict[str, Any]]:
         params = {"ids": ",".join(batch)}
 
         try:
-            response = requests.get(
+            response = _spotify_request(
+                "GET",
                 url,
                 headers=_auth_headers(),
                 params=params,
-                timeout=10,
             )
-        except requests.RequestException as exc:
+        except SpotifyFetchFailed as exc:
             raise SpotifyAPIError(
                 f"Failed to call Spotify tracks API: {exc}"
             ) from exc

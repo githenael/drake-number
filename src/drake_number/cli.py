@@ -10,6 +10,10 @@ from .spotify_client import (
     get_tracks,
     get_tracks_batch,
     search_artist,
+    set_debug_http,
+    set_request_delay,
+    SpotifyFetchFailed,
+    SpotifyRateLimited,
 )
 
 
@@ -22,6 +26,13 @@ def _load_env() -> None:
     """
     # Only load once; dotenv is idempotent but we can avoid extra work.
     load_dotenv()
+    # Apply request delay from environment if set
+    delay_str = os.getenv("SPOTIFY_REQUEST_DELAY")
+    if delay_str:
+        try:
+            set_request_delay(float(delay_str))
+        except ValueError:
+            pass  # Ignore invalid values
 
 
 def _cmd_search(args: argparse.Namespace) -> NoReturn:
@@ -182,49 +193,67 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
     """
     _load_env()
 
-    # Resolve source artist
-    artists = search_artist(args.name, limit=1, refresh_cache=args.refresh_cache)
-    if not artists:
-        print(f"No artist found matching {args.name!r}.")
+    # Apply CLI flags for request configuration
+    if args.request_delay is not None:
+        set_request_delay(args.request_delay)
+    if args.debug_http:
+        set_debug_http(True)
+
+    try:
+        # Resolve source artist
+        artists = search_artist(args.name, limit=1, refresh_cache=args.refresh_cache)
+        if not artists:
+            print(f"No artist found matching {args.name!r}.")
+            raise SystemExit(1)
+
+        source_artist = artists[0]
+        source_name = source_artist.get("name")
+        source_id = source_artist.get("id")
+
+        if not source_id:
+            print("Resolved source artist has no id.")
+            raise SystemExit(1)
+
+        # Resolve Drake's artist_id once (best match)
+        drake_results = search_artist("Drake", limit=1, refresh_cache=args.refresh_cache)
+        if not drake_results:
+            print("Could not find Drake in Spotify.")
+            raise SystemExit(1)
+
+        drake_artist = drake_results[0]
+        drake_name = drake_artist.get("name")
+        drake_id = drake_artist.get("id")
+
+        if not drake_id:
+            print("Drake has no id.")
+            raise SystemExit(1)
+
+        print(f"Source: {source_name} (id: {source_id})")
+        print(f"Target: {drake_name} (id: {drake_id})")
+        print(
+            f"Searching with max_depth={args.max_depth}, "
+            f"max_nodes={args.max_nodes}, max_tracks={args.max_tracks}..."
+        )
+
+        path = shortest_path(
+            source_artist_id=source_id,
+            target_artist_id=drake_id,
+            max_depth=args.max_depth,
+            max_nodes=args.max_nodes,
+            max_tracks=args.max_tracks,
+        )
+    except SpotifyRateLimited as exc:
+        print(f"\n{exc}")
+        raise SystemExit(2)
+    except SpotifyFetchFailed as exc:
+        print(
+            f"\nSearch aborted due to Spotify rate limiting/network errors; "
+            f"results incomplete.\n"
+            f"Error: {exc.message}"
+        )
         raise SystemExit(1)
 
-    source_artist = artists[0]
-    source_name = source_artist.get("name")
-    source_id = source_artist.get("id")
-
-    if not source_id:
-        print("Resolved source artist has no id.")
-        raise SystemExit(1)
-
-    # Resolve Drake's artist_id once (best match)
-    drake_results = search_artist("Drake", limit=1, refresh_cache=args.refresh_cache)
-    if not drake_results:
-        print("Could not find Drake in Spotify.")
-        raise SystemExit(1)
-
-    drake_artist = drake_results[0]
-    drake_name = drake_artist.get("name")
-    drake_id = drake_artist.get("id")
-
-    if not drake_id:
-        print("Drake has no id.")
-        raise SystemExit(1)
-
-    print(f"Source: {source_name} (id: {source_id})")
-    print(f"Target: {drake_name} (id: {drake_id})")
-    print(
-        f"Searching with max_depth={args.max_depth}, "
-        f"max_nodes={args.max_nodes}, max_tracks={args.max_tracks}..."
-    )
-
-    path = shortest_path(
-        source_artist_id=source_id,
-        target_artist_id=drake_id,
-        max_depth=args.max_depth,
-        max_nodes=args.max_nodes,
-        max_tracks=args.max_tracks,
-    )
-
+    # Only print "No path found" if we didn't hit a rate limit
     if path is None:
         print(f"No path found from {source_name} to {drake_name} within limits.")
         raise SystemExit(1)
@@ -327,6 +356,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--refresh-cache",
         action="store_true",
         help="Bypass local cache for artist lookups.",
+    )
+    compute.add_argument(
+        "--request-delay",
+        type=float,
+        default=None,
+        help="Minimum delay between Spotify API requests in seconds (default: 0.2, or SPOTIFY_REQUEST_DELAY env var).",
+    )
+    compute.add_argument(
+        "--debug-http",
+        action="store_true",
+        help="Print HTTP request debugging information (endpoint, status, retries, sleep time).",
     )
     compute.set_defaults(func=_cmd_compute)
 

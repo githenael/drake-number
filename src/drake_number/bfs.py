@@ -1,7 +1,7 @@
 from collections import deque
 from typing import Dict, List, Optional, Tuple
 
-from .spotify_client import get_artist, get_artist_neighbors
+from .spotify_client import get_artist, get_artist_neighbors, SpotifyFetchFailed
 
 
 def shortest_path(
@@ -67,8 +67,11 @@ def shortest_path(
         # Expand current node: get neighbors on-the-fly
         try:
             neighbors = get_artist_neighbors(current_id, max_tracks=max_tracks)
+        except SpotifyFetchFailed:
+            # Re-raise Spotify fetch failures - they should be handled at CLI level
+            raise
         except Exception:
-            # Skip if we can't fetch neighbors
+            # Skip other errors (e.g., missing data)
             continue
 
         nodes_expanded += 1
