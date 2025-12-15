@@ -261,6 +261,20 @@ def _compute_widening(
         print(f"  Nodes visited: {stats['nodes_visited']}")
         print(f"  API calls: {phase_stats['api_calls']}")
         print(f"  Rate limit incidents: {phase_stats['rate_limits']}")
+        
+        # Warn if rate limits are accumulating
+        if phase_stats['rate_limits'] > 0:
+            rate_limit_ratio = phase_stats['rate_limits'] / max(phase_stats['api_calls'], 1)
+            if rate_limit_ratio > 0.1:  # More than 10% of calls hit rate limits
+                print(
+                    f"  ⚠️  WARNING: {rate_limit_ratio:.1%} of API calls hit rate limits. "
+                    f"Consider reducing --max-tracks or using cached data."
+                )
+            if phase_stats['rate_limits'] >= 5:
+                print(
+                    f"  ⚠️  WARNING: High rate limit count ({phase_stats['rate_limits']}). "
+                    f"You may be approaching Spotify's rate limit threshold."
+                )
 
         if path is not None:
             path_length = len(path)
@@ -281,6 +295,24 @@ def _compute_widening(
             print(f"  ✗ No path found")
 
     print("\n" + "=" * 60)
+    
+    # Print summary of rate limits across all phases
+    final_stats = get_stats()
+    if final_stats['rate_limits'] > 0:
+        print(f"\n⚠️  Rate Limit Summary: {final_stats['rate_limits']} total incidents across all phases")
+        if final_stats['rate_limits'] >= 10:
+            print(
+                "   Consider:"
+                "\n   - Using --refresh-cache=false to rely on cached data"
+                "\n   - Reducing --max-tracks to make fewer API calls"
+                "\n   - Waiting before running again to let rate limits reset"
+                "\n   - Using --request-delay to slow down requests"
+            )
+        elif final_stats['rate_limits'] >= 3:
+            print(
+                "   Tip: Rate limits detected. Consider using cached data (--refresh-cache=false) "
+                "or reducing --max-tracks."
+            )
 
     if best_path is None:
         print(f"\nNo path found from {source_name} to {target_name} across all phases.")
@@ -378,6 +410,14 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
         raise SystemExit(0)
     except SpotifyRateLimited as exc:
         print(f"\n{exc}")
+        print(
+            "\n💡 Suggestions:"
+            "\n   - Wait for the rate limit to reset (check Retry-After time above)"
+            "\n   - Use --refresh-cache=false to rely on cached data instead of making new API calls"
+            "\n   - Reduce --max-tracks to make fewer API calls per artist"
+            "\n   - Increase --request-delay to slow down request rate"
+            "\n   - Try again later when rate limits have reset"
+        )
         raise SystemExit(2)
     except SpotifyFetchFailed as exc:
         print(

@@ -149,6 +149,20 @@ def _spotify_request(
                 global _rate_limit_count
                 _rate_limit_count += 1
 
+                # Warn if Retry-After is getting high (approaching our threshold)
+                if retry_after_seconds >= 30 and retry_after_seconds < 60:
+                    print(
+                        f"\n⚠️  WARNING: Rate limit Retry-After={retry_after_seconds}s is high. "
+                        f"If it reaches 60s, the search will abort. Consider using --refresh-cache=false "
+                        f"or waiting before continuing.\n"
+                    )
+                elif retry_after_seconds >= 10 and retry_after_seconds < 30:
+                    if _rate_limit_count <= 3:  # Only warn for first few incidents
+                        print(
+                            f"⚠️  Rate limit warning: Retry-After={retry_after_seconds}s. "
+                            f"Rate limit incidents: {_rate_limit_count}\n"
+                        )
+
                 # Fail fast: if wait time >= 60 seconds, abort immediately (don't sleep)
                 if retry_after_seconds >= 60:
                     raise SpotifyRateLimited(retry_after_seconds, endpoint)
