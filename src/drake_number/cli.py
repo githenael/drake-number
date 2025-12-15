@@ -4,6 +4,7 @@ from typing import NoReturn
 
 from dotenv import load_dotenv
 
+from .bfs import shortest_path
 from .spotify_client import (
     get_artist_track_ids,
     get_track,
@@ -164,6 +165,69 @@ def _cmd_neighbors(args: argparse.Namespace) -> NoReturn:
     raise SystemExit(0)
 
 
+def _cmd_compute(args: argparse.Namespace) -> NoReturn:
+    """
+    Compute shortest path from given artist to Drake using BFS.
+    """
+    _load_env()
+
+    # Resolve source artist
+    artists = search_artist(args.name, limit=1)
+    if not artists:
+        print(f"No artist found matching {args.name!r}.")
+        raise SystemExit(1)
+
+    source_artist = artists[0]
+    source_name = source_artist.get("name")
+    source_id = source_artist.get("id")
+
+    if not source_id:
+        print("Resolved source artist has no id.")
+        raise SystemExit(1)
+
+    # Resolve Drake's artist_id once (best match)
+    drake_results = search_artist("Drake", limit=1)
+    if not drake_results:
+        print("Could not find Drake in Spotify.")
+        raise SystemExit(1)
+
+    drake_artist = drake_results[0]
+    drake_name = drake_artist.get("name")
+    drake_id = drake_artist.get("id")
+
+    if not drake_id:
+        print("Drake has no id.")
+        raise SystemExit(1)
+
+    print(f"Source: {source_name} (id: {source_id})")
+    print(f"Target: {drake_name} (id: {drake_id})")
+    print(
+        f"Searching with max_depth={args.max_depth}, "
+        f"max_nodes={args.max_nodes}, max_tracks={args.max_tracks}..."
+    )
+
+    path = shortest_path(
+        source_artist_id=source_id,
+        target_artist_id=drake_id,
+        max_depth=args.max_depth,
+        max_nodes=args.max_nodes,
+        max_tracks=args.max_tracks,
+    )
+
+    if path is None:
+        print(f"No path found from {source_name} to {drake_name} within limits.")
+        raise SystemExit(1)
+
+    print(f"\nPath found ({len(path)} steps):")
+    for idx, step in enumerate(path, start=1):
+        artist_name = step.get("artist_name")
+        via_track = step.get("via_track_name")
+        next_artist = step.get("next_artist_name")
+        print(f"  {idx}. {artist_name} -> {next_artist} via '{via_track}'")
+
+    raise SystemExit(0)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="drake-number Spotify utilities",
@@ -209,6 +273,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum number of tracks to use when building the graph (default: 100).",
     )
     neighbors.set_defaults(func=_cmd_neighbors)
+
+    compute = subparsers.add_parser(
+        "compute",
+        help="Compute shortest path from an artist to Drake.",
+    )
+    compute.add_argument("name", help="Source artist name.")
+    compute.add_argument(
+        "--max-depth",
+        type=int,
+        default=6,
+        help="Maximum BFS depth (default: 6).",
+    )
+    compute.add_argument(
+        "--max-tracks",
+        type=int,
+        default=100,
+        help="Maximum tracks per artist when expanding (default: 100).",
+    )
+    compute.add_argument(
+        "--max-nodes",
+        type=int,
+        default=20000,
+        help="Maximum nodes to expand (default: 20000).",
+    )
+    compute.set_defaults(func=_cmd_compute)
 
     return parser
 

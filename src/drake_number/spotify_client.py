@@ -341,6 +341,35 @@ def get_tracks(track_ids: List[str]) -> List[Dict[str, Any]]:
     return tracks
 
 
+def get_artist(artist_id: str) -> Dict[str, Any]:
+    """
+    Fetch artist info by ID.
+
+    Returns a dict with keys: id, name.
+    """
+    url = f"{SPOTIFY_ARTISTS_URL}/{artist_id}"
+
+    try:
+        response = requests.get(
+            url,
+            headers=_auth_headers(),
+            timeout=10,
+        )
+    except requests.RequestException as exc:
+        raise SpotifyAPIError(f"Failed to call Spotify artist API: {exc}") from exc
+
+    if response.status_code != 200:
+        raise SpotifyAPIError(
+            f"Spotify artist endpoint returned {response.status_code}: {response.text}"
+        )
+
+    data = response.json()
+    return {
+        "id": data.get("id"),
+        "name": data.get("name"),
+    }
+
+
 def get_track(track_id: str) -> Dict[str, Any]:
     """
     Fetch a single track and return a simplified structure:
@@ -385,5 +414,42 @@ def get_track(track_id: str) -> Dict[str, Any]:
         "track_name": data.get("name"),
         "artists": artists,
     }
+
+
+def get_artist_neighbors(
+    artist_id: str, max_tracks: int = 100
+) -> Dict[str, Dict[str, str]]:
+    """
+    Get neighbors for an artist by fetching their tracks and building connections.
+
+    Returns a dict: {neighbor_artist_id: {track_id: str, track_name: str}}
+    """
+    track_ids = get_artist_track_ids(artist_id, max_tracks=max_tracks)
+    neighbors: Dict[str, Dict[str, str]] = {}
+
+    for tid in track_ids:
+        info = get_track(tid)
+        track_id = info.get("track_id")
+        track_name = info.get("track_name")
+        artists_on_track = info.get("artists", []) or []
+
+        ids: List[str] = []
+        for a in artists_on_track:
+            if not isinstance(a, dict):
+                continue
+            aid = a.get("id")
+            if not aid or aid == artist_id:
+                continue
+            ids.append(aid)
+
+        # Connect the source artist to all other artists on this track
+        for neighbor_id in ids:
+            if neighbor_id not in neighbors:
+                neighbors[neighbor_id] = {
+                    "track_id": track_id,
+                    "track_name": track_name,
+                }
+
+    return neighbors
 
 
