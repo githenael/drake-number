@@ -283,13 +283,42 @@ class SpotifyRateLimited(RuntimeError):
         )
 
 
+# Global credential override (for manual switching)
+_override_client_id: Optional[str] = None
+_override_client_secret: Optional[str] = None
+
+
+def set_client_credentials(client_id: Optional[str] = None, client_secret: Optional[str] = None) -> None:
+    """
+    Manually set client credentials to override environment variables.
+    
+    This allows switching between different Spotify app credentials manually.
+    Set both to None to clear the override and use environment variables again.
+    
+    WARNING: This is for manual switching only. Do not implement automatic
+    credential rotation as it may violate Spotify's terms of service.
+    """
+    global _override_client_id, _override_client_secret
+    _override_client_id = client_id
+    _override_client_secret = client_secret
+    # Clear token cache when credentials change
+    global _token_cache
+    _token_cache = _TokenCache()
+
+
 def _get_client_credentials() -> tuple[str, str]:
+    # Check for manual override first
+    if _override_client_id and _override_client_secret:
+        return _override_client_id, _override_client_secret
+    
+    # Try to get from environment
     client_id = os.getenv("SPOTIFY_CLIENT_ID")
     client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
 
     if not client_id or not client_secret:
         raise SpotifyAuthError(
-            "Missing SPOTIFY_CLIENT_ID or SPOTIFY_CLIENT_SECRET in environment."
+            "Missing SPOTIFY_CLIENT_ID or SPOTIFY_CLIENT_SECRET in environment. "
+            "Use --credentials flag to specify which credential set to use."
         )
 
     return client_id, client_secret

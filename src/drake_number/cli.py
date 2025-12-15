@@ -13,6 +13,7 @@ from .spotify_client import (
     get_tracks_batch,
     reset_stats,
     search_artist,
+    set_client_credentials,
     set_debug_http,
     set_request_delay,
     SpotifyFetchFailed,
@@ -20,15 +21,23 @@ from .spotify_client import (
 )
 
 
-def _load_env() -> None:
+def _load_env(env_file: Optional[str] = None) -> None:
     """
     Load environment variables from a .env file, if present.
 
     This should be called before any Spotify API calls so that
     SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET are available.
+    
+    Args:
+        env_file: Optional path to a specific .env file to load.
+            If None, uses the default .env file.
     """
-    # Only load once; dotenv is idempotent but we can avoid extra work.
-    load_dotenv()
+    if env_file:
+        load_dotenv(env_file, override=True)
+    else:
+        # Only load once; dotenv is idempotent but we can avoid extra work.
+        load_dotenv()
+    
     # Apply request delay from environment if set
     delay_str = os.getenv("SPOTIFY_REQUEST_DELAY")
     if delay_str:
@@ -38,8 +47,65 @@ def _load_env() -> None:
             pass  # Ignore invalid values
 
 
+def _load_credentials(credentials_set: Optional[str] = None, env_file: Optional[str] = None) -> None:
+    """
+    Load Spotify credentials based on the specified credential set.
+    
+    Args:
+        credentials_set: Which credential set to use:
+            - "main" or None: Use SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET
+            - "dev": Use SPOTIFY_CLIENT_ID_DEV and SPOTIFY_CLIENT_SECRET_DEV
+        env_file: Optional path to a specific .env file to load first.
+            If specified, shows which file was loaded.
+    
+    WARNING: This is for manual switching only. Do not implement automatic
+    credential rotation as it may violate Spotify's terms of service.
+    """
+    # Load the env file if specified
+    if env_file:
+        _load_env(env_file)
+        print(f"ℹ️  Loaded environment from: {env_file}")
+    else:
+        _load_env()
+    
+    if credentials_set == "dev":
+        # Use dev credentials with _DEV suffix
+        client_id = os.getenv("SPOTIFY_CLIENT_ID_DEV")
+        client_secret = os.getenv("SPOTIFY_CLIENT_SECRET_DEV")
+        
+        if not client_id or not client_secret:
+            raise SystemExit(
+                "Error: Dev credentials not found. "
+                "Please set SPOTIFY_CLIENT_ID_DEV and SPOTIFY_CLIENT_SECRET_DEV "
+                "in your environment or .env file."
+            )
+        
+        set_client_credentials(client_id, client_secret)
+        print("ℹ️  Using DEV credentials (SPOTIFY_CLIENT_ID_DEV / SPOTIFY_CLIENT_SECRET_DEV)")
+    elif credentials_set == "main" or credentials_set is None:
+        # Use main credentials (default)
+        # Clear any override to use environment variables
+        set_client_credentials(None, None)
+        # Verify main credentials are available
+        client_id = os.getenv("SPOTIFY_CLIENT_ID")
+        client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
+        if not client_id or not client_secret:
+            raise SystemExit(
+                "Error: Main credentials not found. "
+                "Please set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET "
+                "in your environment or .env file."
+            )
+        # Show which credentials are being used
+        if env_file and "dev" in env_file.lower():
+            print("ℹ️  Using credentials from .env.dev file (SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET)")
+        else:
+            print("ℹ️  Using MAIN credentials (SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET)")
+    else:
+        raise SystemExit(f"Error: Unknown credentials set '{credentials_set}'. Use 'main' or 'dev'.")
+
+
 def _cmd_search(args: argparse.Namespace) -> NoReturn:
-    _load_env()
+    _load_credentials(getattr(args, "credentials", None), getattr(args, "env_file", None))
     artists = search_artist(args.name, limit=args.limit, refresh_cache=args.refresh_cache)
 
     if not artists:
@@ -56,7 +122,7 @@ def _cmd_search(args: argparse.Namespace) -> NoReturn:
 
 
 def _cmd_tracks(args: argparse.Namespace) -> NoReturn:
-    _load_env()
+    _load_credentials(getattr(args, "credentials", None), getattr(args, "env_file", None))
 
     artists = search_artist(args.name, limit=1, refresh_cache=args.refresh_cache)
     if not artists:
@@ -99,7 +165,7 @@ def _cmd_neighbors(args: argparse.Namespace) -> NoReturn:
     Build a small undirected artist-artist graph from shared tracks and
     print a few neighbors of the given artist as a sanity check.
     """
-    _load_env()
+    _load_credentials(getattr(args, "credentials", None), getattr(args, "env_file", None))
 
     artists = search_artist(args.name, limit=1, refresh_cache=args.refresh_cache)
     if not artists:
@@ -332,7 +398,7 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
     """
     Compute shortest path from given artist to Drake using BFS.
     """
-    _load_env()
+    _load_credentials(getattr(args, "credentials", None), getattr(args, "env_file", None))
 
     # Apply CLI flags for request configuration
     if args.request_delay is not None:
@@ -451,6 +517,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Bypass local cache when searching for artists.",
     )
+    search.add_argument(
+        "--credentials",
+        choices=["main", "dev"],
+        default="main",
+        help="Which credential set to use: 'main' (default) or 'dev'. "
+        "Dev uses SPOTIFY_CLIENT_ID_DEV and SPOTIFY_CLIENT_SECRET_DEV.",
+    )
+    search.add_argument(
+        "--env-file",
+        type=str,
+        help="Path to a specific .env file to load (e.g., .env.dev). "
+        "Overrides default .env file.",
+    )
     search.set_defaults(func=_cmd_search)
 
     tracks = subparsers.add_parser(
@@ -469,6 +548,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Bypass local cache for artist lookups.",
     )
+    tracks.add_argument(
+        "--credentials",
+        choices=["main", "dev"],
+        default="main",
+        help="Which credential set to use: 'main' (default) or 'dev'. "
+        "Dev uses SPOTIFY_CLIENT_ID_DEV and SPOTIFY_CLIENT_SECRET_DEV.",
+    )
+    tracks.add_argument(
+        "--env-file",
+        type=str,
+        help="Path to a specific .env file to load (e.g., .env.dev). "
+        "Overrides default .env file.",
+    )
     tracks.set_defaults(func=_cmd_tracks)
 
     neighbors = subparsers.add_parser(
@@ -486,6 +578,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--refresh-cache",
         action="store_true",
         help="Bypass local cache for artist lookups.",
+    )
+    neighbors.add_argument(
+        "--credentials",
+        choices=["main", "dev"],
+        default="main",
+        help="Which credential set to use: 'main' (default) or 'dev'. "
+        "Dev uses SPOTIFY_CLIENT_ID_DEV and SPOTIFY_CLIENT_SECRET_DEV.",
+    )
+    neighbors.add_argument(
+        "--env-file",
+        type=str,
+        help="Path to a specific .env file to load (e.g., .env.dev). "
+        "Overrides default .env file.",
     )
     neighbors.set_defaults(func=_cmd_neighbors)
 
@@ -532,6 +637,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--widen",
         action="store_true",
         help="Use progressive widening search strategy (3 phases with increasing coverage).",
+    )
+    compute.add_argument(
+        "--credentials",
+        choices=["main", "dev"],
+        default="main",
+        help="Which credential set to use: 'main' (default) or 'dev'. "
+        "Dev uses SPOTIFY_CLIENT_ID_DEV and SPOTIFY_CLIENT_SECRET_DEV. "
+        "WARNING: Manual switching only - do not automate credential rotation.",
+    )
+    compute.add_argument(
+        "--env-file",
+        type=str,
+        help="Path to a specific .env file to load (e.g., .env.dev). "
+        "Overrides default .env file. Useful for loading dev credentials from .env.dev.",
     )
     compute.set_defaults(func=_cmd_compute)
 

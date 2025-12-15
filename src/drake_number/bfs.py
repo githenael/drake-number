@@ -60,8 +60,17 @@ def shortest_path(
         if artist_id not in artist_name_cache:
             try:
                 info = get_artist(artist_id)
-                artist_name_cache[artist_id] = info.get("name", artist_id)
+                name = info.get("name") if isinstance(info, dict) else None
+                if name:
+                    artist_name_cache[artist_id] = name
+                else:
+                    # Fallback to ID if name not found
+                    artist_name_cache[artist_id] = artist_id
+            except (SpotifyFetchFailed, SpotifyRateLimited):
+                # Re-raise these - they should be handled at CLI level
+                raise
             except Exception:
+                # For other errors, fallback to ID
                 artist_name_cache[artist_id] = artist_id
         return artist_name_cache[artist_id]
 
