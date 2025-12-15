@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 
 from .spotify_client import (
     get_artist_track_ids,
+    get_track,
     get_tracks,
     search_artist,
 )
@@ -78,6 +79,91 @@ def _cmd_tracks(args: argparse.Namespace) -> NoReturn:
     raise SystemExit(0)
 
 
+def _cmd_neighbors(args: argparse.Namespace) -> NoReturn:
+    """
+    Build a small undirected artist-artist graph from shared tracks and
+    print a few neighbors of the given artist as a sanity check.
+    """
+    _load_env()
+
+    artists = search_artist(args.name, limit=1)
+    if not artists:
+        print(f"No artist found matching {args.name!r}.")
+        raise SystemExit(1)
+
+    artist = artists[0]
+    artist_name = artist.get("name")
+    artist_id = artist.get("id")
+
+    if not artist_id:
+        print("Resolved artist has no id; cannot build neighbors.")
+        raise SystemExit(1)
+
+    track_ids = get_artist_track_ids(artist_id, max_tracks=args.max_tracks)
+    if not track_ids:
+        print(f"No tracks found for artist {artist_name!r}.")
+        raise SystemExit(0)
+
+    # Build adjacency map: adj[artist_id][neighbor_id] = {track_id, track_name}
+    adj: dict[str, dict[str, dict[str, str]]] = {}
+    artist_names: dict[str, str] = {}
+
+    for tid in track_ids:
+        info = get_track(tid)
+        track_id = info.get("track_id")
+        track_name = info.get("track_name")
+        artists_on_track = info.get("artists", []) or []
+
+        ids: list[str] = []
+        for a in artists_on_track:
+            if not isinstance(a, dict):
+                continue
+            aid = a.get("id")
+            aname = a.get("name")
+            if not aid:
+                continue
+            artist_names[aid] = aname or aid
+            ids.append(aid)
+
+        # Connect every pair of artists on this track
+        for i in range(len(ids)):
+            for j in range(i + 1, len(ids)):
+                a_id = ids[i]
+                b_id = ids[j]
+                if a_id == b_id:
+                    continue
+
+                edge_payload = {
+                    "track_id": track_id,
+                    "track_name": track_name,
+                }
+                adj.setdefault(a_id, {})[b_id] = edge_payload
+                adj.setdefault(b_id, {})[a_id] = edge_payload
+
+    neighbors = adj.get(artist_id, {})
+
+    print(f"Artist: {artist_name} (id: {artist_id})")
+    print(f"Total neighbors found: {len(neighbors)}")
+
+    if not neighbors:
+        raise SystemExit(0)
+
+    print("Sample neighbors:")
+    for idx, (neighbor_id, edge) in enumerate(
+        list(neighbors.items())[:10],
+        start=1,
+    ):
+        neighbor_name = artist_names.get(neighbor_id, neighbor_id)
+        track_name = edge.get("track_name")
+        track_id = edge.get("track_id")
+        print(
+            f"  {idx}. {neighbor_name} (id: {neighbor_id}) "
+            f"via '{track_name}' ({track_id})"
+        )
+
+    raise SystemExit(0)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="drake-number Spotify utilities",
@@ -110,6 +196,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum number of track IDs to collect (default: 100).",
     )
     tracks.set_defaults(func=_cmd_tracks)
+
+    neighbors = subparsers.add_parser(
+        "neighbors",
+        help="Show neighboring artists for a given artist based on shared tracks.",
+    )
+    neighbors.add_argument("name", help="Artist name to inspect.")
+    neighbors.add_argument(
+        "--max-tracks",
+        type=int,
+        default=100,
+        help="Maximum number of tracks to use when building the graph (default: 100).",
+    )
+    neighbors.set_defaults(func=_cmd_neighbors)
 
     return parser
 

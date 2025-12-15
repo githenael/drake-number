@@ -10,6 +10,7 @@ SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
 SPOTIFY_SEARCH_URL = "https://api.spotify.com/v1/search"
 SPOTIFY_ARTISTS_URL = "https://api.spotify.com/v1/artists"
 SPOTIFY_ALBUMS_URL = "https://api.spotify.com/v1/albums"
+SPOTIFY_TRACKS_URL = "https://api.spotify.com/v1/tracks"
 
 
 @dataclass
@@ -338,4 +339,51 @@ def get_tracks(track_ids: List[str]) -> List[Dict[str, Any]]:
                 tracks.append(t)
 
     return tracks
+
+
+def get_track(track_id: str) -> Dict[str, Any]:
+    """
+    Fetch a single track and return a simplified structure:
+
+    {
+        "track_id": str,
+        "track_name": str,
+        "artists": [{"id": str, "name": str}, ...],
+    }
+    """
+    url = f"{SPOTIFY_TRACKS_URL}/{track_id}"
+
+    try:
+        response = requests.get(
+            url,
+            headers=_auth_headers(),
+            timeout=10,
+        )
+    except requests.RequestException as exc:
+        raise SpotifyAPIError(f"Failed to call Spotify track API: {exc}") from exc
+
+    if response.status_code != 200:
+        raise SpotifyAPIError(
+            f"Spotify track endpoint returned {response.status_code}: {response.text}"
+        )
+
+    data = response.json()
+    artists_data = data.get("artists", []) if isinstance(data, dict) else []
+    artists: List[Dict[str, Any]] = []
+    for a in artists_data:
+        if not isinstance(a, dict):
+            continue
+        artists.append(
+            {
+                "id": a.get("id"),
+                "name": a.get("name"),
+            }
+        )
+
+    return {
+        "track_id": data.get("id"),
+        "track_name": data.get("name"),
+        "artists": artists,
+    }
+
 
