@@ -26,7 +26,7 @@ def _load_env() -> None:
 
 def _cmd_search(args: argparse.Namespace) -> NoReturn:
     _load_env()
-    artists = search_artist(args.name, limit=args.limit)
+    artists = search_artist(args.name, limit=args.limit, refresh_cache=args.refresh_cache)
 
     if not artists:
         print("No artists found.")
@@ -44,7 +44,7 @@ def _cmd_search(args: argparse.Namespace) -> NoReturn:
 def _cmd_tracks(args: argparse.Namespace) -> NoReturn:
     _load_env()
 
-    artists = search_artist(args.name, limit=1)
+    artists = search_artist(args.name, limit=1, refresh_cache=args.refresh_cache)
     if not artists:
         print(f"No artist found matching {args.name!r}.")
         raise SystemExit(1)
@@ -87,7 +87,7 @@ def _cmd_neighbors(args: argparse.Namespace) -> NoReturn:
     """
     _load_env()
 
-    artists = search_artist(args.name, limit=1)
+    artists = search_artist(args.name, limit=1, refresh_cache=args.refresh_cache)
     if not artists:
         print(f"No artist found matching {args.name!r}.")
         raise SystemExit(1)
@@ -172,7 +172,7 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
     _load_env()
 
     # Resolve source artist
-    artists = search_artist(args.name, limit=1)
+    artists = search_artist(args.name, limit=1, refresh_cache=args.refresh_cache)
     if not artists:
         print(f"No artist found matching {args.name!r}.")
         raise SystemExit(1)
@@ -186,7 +186,7 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
         raise SystemExit(1)
 
     # Resolve Drake's artist_id once (best match)
-    drake_results = search_artist("Drake", limit=1)
+    drake_results = search_artist("Drake", limit=1, refresh_cache=args.refresh_cache)
     if not drake_results:
         print("Could not find Drake in Spotify.")
         raise SystemExit(1)
@@ -246,6 +246,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=5,
         help="Maximum number of artists to return (default: 5).",
     )
+    search.add_argument(
+        "--refresh-cache",
+        action="store_true",
+        help="Bypass local cache when searching for artists.",
+    )
     search.set_defaults(func=_cmd_search)
 
     tracks = subparsers.add_parser(
@@ -259,6 +264,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=100,
         help="Maximum number of track IDs to collect (default: 100).",
     )
+    tracks.add_argument(
+        "--refresh-cache",
+        action="store_true",
+        help="Bypass local cache for artist lookups.",
+    )
     tracks.set_defaults(func=_cmd_tracks)
 
     neighbors = subparsers.add_parser(
@@ -271,6 +281,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=100,
         help="Maximum number of tracks to use when building the graph (default: 100).",
+    )
+    neighbors.add_argument(
+        "--refresh-cache",
+        action="store_true",
+        help="Bypass local cache for artist lookups.",
     )
     neighbors.set_defaults(func=_cmd_neighbors)
 
@@ -296,6 +311,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=20000,
         help="Maximum nodes to expand (default: 20000).",
+    )
+    compute.add_argument(
+        "--refresh-cache",
+        action="store_true",
+        help="Bypass local cache for artist lookups.",
     )
     compute.set_defaults(func=_cmd_compute)
 

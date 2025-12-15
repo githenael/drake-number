@@ -5,6 +5,8 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from . import cache
+
 
 SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
 SPOTIFY_SEARCH_URL = "https://api.spotify.com/v1/search"
@@ -91,13 +93,24 @@ def _auth_headers() -> Dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def search_artist(name: str, limit: int = 5) -> List[Dict[str, Any]]:
+def search_artist(
+    name: str,
+    limit: int = 5,
+    *,
+    refresh_cache: bool = False,
+) -> List[Dict[str, Any]]:
     """
     Search for artists by name.
 
     Returns a list of dicts with keys: id, name, popularity.
     Raises SpotifyAPIError on non-200 responses.
     """
+    # Cache by raw query string; small result set and stable enough.
+    if not refresh_cache:
+        cached = cache.get_artist_search(name)
+        if cached is not None:
+            return cached
+
     params = {
         "q": name,
         "type": "artist",
@@ -138,6 +151,7 @@ def search_artist(name: str, limit: int = 5) -> List[Dict[str, Any]]:
             }
         )
 
+    cache.set_artist_search(name, results)
     return results
 
 
@@ -233,6 +247,12 @@ def get_album_track_ids(album_id: str, market: str = "US") -> List[str]:
         "market": market,
     }
 
+    # Check cache first
+    cached = cache.get_album_tracks(album_id)
+    if cached is not None:
+        track_ids_json, _updated_at = cached
+        return track_ids_json
+
     while True:
         try:
             response = requests.get(
@@ -264,6 +284,7 @@ def get_album_track_ids(album_id: str, market: str = "US") -> List[str]:
 
         params["offset"] = params.get("offset", 0) + params.get("limit", 50)
 
+    cache.set_album_tracks(album_id, track_ids)
     return track_ids
 
 
@@ -276,6 +297,13 @@ def get_artist_track_ids(
     Combine top tracks and album tracks for an artist, dedupe, and clamp
     the result to at most `max_tracks` IDs.
     """
+    # Check cache first (note: cache stores full track ID list; we trim locally).
+    cached = cache.get_artist_tracks(artist_id)
+    if cached is not None:
+        track_ids, _updated_at = cached
+        # Respect max_tracks bound
+        return track_ids[:max_tracks]
+
     seen: set[str] = set()
     result: List[str] = []
 
@@ -285,6 +313,7 @@ def get_artist_track_ids(
             seen.add(tid)
             result.append(tid)
             if len(result) >= max_tracks:
+                cache.set_artist_tracks(artist_id, result)
                 return result
 
     # 2. Album tracks (paginate albums + album tracks until we hit max_tracks)
@@ -295,8 +324,10 @@ def get_artist_track_ids(
                 seen.add(tid)
                 result.append(tid)
                 if len(result) >= max_tracks:
+                    cache.set_artist_tracks(artist_id, result)
                     return result
 
+    cache.set_artist_tracks(artist_id, result)
     return result
 
 
@@ -382,6 +413,11 @@ def get_track(track_id: str) -> Dict[str, Any]:
         "artists": [{"id": str, "name": str}, ...],
     }
     """
+    # Check cache first
+    cached = cache.get_track_payload(track_id)
+    if cached is not None:
+        return cached
+
     url = f"{SPOTIFY_TRACKS_URL}/{track_id}"
 
     try:
@@ -411,11 +447,15 @@ def get_track(track_id: str) -> Dict[str, Any]:
             }
         )
 
-    return {
+    result = {
         "track_id": data.get("id"),
         "track_name": data.get("name"),
         "artists": artists,
     }
+
+    # Cache the result
+    cache.set_track_payload(track_id, result)
+    return result
 
 
 def get_artist_neighbors(
