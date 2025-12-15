@@ -171,22 +171,23 @@ def get_artist_top_track_ids(artist_id: str, market: str = "US") -> List[str]:
 def get_artist_album_ids(
     artist_id: str,
     include_groups: str = "album,single,appears_on",
-    limit_pages: int = 2,
+    market: str = "US",
 ) -> List[str]:
     """
-    Return a bounded set of album IDs for an artist.
+    Return all album IDs for an artist for the given market.
 
-    Pagination is limited by `limit_pages` to avoid excessive API calls.
+    Follows Spotify pagination until there are no more pages.
     """
     album_ids: List[str] = []
     url = f"{SPOTIFY_ARTISTS_URL}/{artist_id}/albums"
     params: Dict[str, Any] = {
         "include_groups": include_groups,
+        "market": market,
         "limit": 50,
         "offset": 0,
     }
 
-    for _ in range(max(limit_pages, 0)):
+    while True:
         try:
             response = requests.get(
                 url,
@@ -220,18 +221,19 @@ def get_artist_album_ids(
     return album_ids
 
 
-def get_album_track_ids(album_id: str, limit_pages: int = 2) -> List[str]:
+def get_album_track_ids(album_id: str, market: str = "US") -> List[str]:
     """
-    Return a bounded set of track IDs for an album.
+    Return all track IDs for an album, following pagination.
     """
     track_ids: List[str] = []
     url = f"{SPOTIFY_ALBUMS_URL}/{album_id}/tracks"
     params: Dict[str, Any] = {
         "limit": 50,
         "offset": 0,
+        "market": market,
     }
 
-    for _ in range(max(limit_pages, 0)):
+    while True:
         try:
             response = requests.get(
                 url,
@@ -285,10 +287,10 @@ def get_artist_track_ids(
             if len(result) >= max_tracks:
                 return result
 
-    # 2. Album tracks (bounded by default pagination)
-    album_ids = get_artist_album_ids(artist_id)
+    # 2. Album tracks (paginate albums + album tracks until we hit max_tracks)
+    album_ids = get_artist_album_ids(artist_id, market=market)
     for album_id in album_ids:
-        for tid in get_album_track_ids(album_id):
+        for tid in get_album_track_ids(album_id, market=market):
             if tid not in seen:
                 seen.add(tid)
                 result.append(tid)
