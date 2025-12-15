@@ -16,7 +16,8 @@ class TestProgressiveWidening:
     def test_phase_depth_adjustment(self, mock_time, mock_get_stats, mock_reset_stats, mock_shortest_path):
         """Test that phase depth is adjusted based on previous phase results."""
         # Mock time to return increasing values for duration calculation
-        mock_time.side_effect = [0.0, 1.0, 2.0, 3.0]  # phase_start, phase_end for 2 phases
+        # Need 6 values: 2 per phase (start, end) for 3 phases
+        mock_time.side_effect = [0.0, 1.0, 1.0, 2.0, 2.0, 3.0]
         
         # Mock stats
         mock_get_stats.return_value = {"api_calls": 10, "rate_limits": 0}
@@ -24,12 +25,14 @@ class TestProgressiveWidening:
 
         # Phase 1: finds path of length 3
         # Phase 2: should search with max_depth = min(6, 3-1) = 2
+        # Phase 3: will also run (no early stop when no path found)
         mock_shortest_path.side_effect = [
             ([{"artist_name": "A", "via_track_name": "track1", "next_artist_name": "B"},
               {"artist_name": "B", "via_track_name": "track2", "next_artist_name": "C"},
               {"artist_name": "C", "via_track_name": "track3", "next_artist_name": "D"}],
              {"nodes_visited": 50}),
             (None, {"nodes_visited": 100}),  # Phase 2 finds nothing
+            (None, {"nodes_visited": 150}),  # Phase 3 finds nothing
         ]
 
         result = _compute_widening(
@@ -41,8 +44,8 @@ class TestProgressiveWidening:
             max_nodes=20000,
         )
 
-        # Verify shortest_path was called twice
-        assert mock_shortest_path.call_count == 2
+        # Verify shortest_path was called 3 times (all phases run)
+        assert mock_shortest_path.call_count == 3
 
         # Verify Phase 1 call
         phase1_call = mock_shortest_path.call_args_list[0]
@@ -55,6 +58,12 @@ class TestProgressiveWidening:
         assert phase2_call[1]["max_depth"] == 2
         assert phase2_call[1]["max_tracks"] == 150
         assert phase2_call[1]["include_groups"] == "album,single,appears_on"
+
+        # Verify Phase 3 call - depth stays at 2 (no shorter path found)
+        phase3_call = mock_shortest_path.call_args_list[2]
+        assert phase3_call[1]["max_depth"] == 2
+        assert phase3_call[1]["max_tracks"] == 400
+        assert phase3_call[1]["include_groups"] == "album,single,appears_on,compilation"
 
         # Should return the path from phase 1
         assert len(result) == 3

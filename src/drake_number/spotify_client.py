@@ -145,15 +145,13 @@ def _spotify_request(
                             f"Retry-After header: {retry_after_raw} -> {retry_after_seconds}s"
                         )
 
-                # Fail fast: if wait time >= 60 seconds, abort immediately (don't sleep)
-                if retry_after_seconds >= 60:
-                    global _rate_limit_count
-                    _rate_limit_count += 1
-                    raise SpotifyRateLimited(retry_after_seconds, endpoint)
-                
-                # Track rate limit incidents (even if we retry)
+                # Track rate limit incidents
                 global _rate_limit_count
                 _rate_limit_count += 1
+
+                # Fail fast: if wait time >= 60 seconds, abort immediately (don't sleep)
+                if retry_after_seconds >= 60:
+                    raise SpotifyRateLimited(retry_after_seconds, endpoint)
 
                 jitter = random.uniform(0, 0.25)
                 sleep_time = retry_after_seconds + jitter
