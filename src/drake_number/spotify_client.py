@@ -33,6 +33,25 @@ _request_delay: float = float(os.getenv("SPOTIFY_REQUEST_DELAY", "0.2"))
 _debug_http: bool = False
 _last_request_time: float = 0.0
 
+# Stats tracking for progressive widening
+_api_call_count: int = 0
+_rate_limit_count: int = 0
+
+
+def reset_stats() -> None:
+    """Reset API call and rate limit counters."""
+    global _api_call_count, _rate_limit_count
+    _api_call_count = 0
+    _rate_limit_count = 0
+
+
+def get_stats() -> Dict[str, int]:
+    """Get current API call and rate limit stats."""
+    return {
+        "api_calls": _api_call_count,
+        "rate_limits": _rate_limit_count,
+    }
+
 
 def set_request_delay(delay: float) -> None:
     """Set the minimum delay between Spotify API requests (in seconds)."""
@@ -82,6 +101,9 @@ def _spotify_request(
         _last_request_time = time.time()
 
         try:
+            global _api_call_count
+            _api_call_count += 1
+
             if method.upper() == "GET":
                 response = requests.get(url, timeout=10, **kwargs)
             elif method.upper() == "POST":
@@ -125,7 +147,13 @@ def _spotify_request(
 
                 # Fail fast: if wait time >= 60 seconds, abort immediately (don't sleep)
                 if retry_after_seconds >= 60:
+                    global _rate_limit_count
+                    _rate_limit_count += 1
                     raise SpotifyRateLimited(retry_after_seconds, endpoint)
+                
+                # Track rate limit incidents (even if we retry)
+                global _rate_limit_count
+                _rate_limit_count += 1
 
                 jitter = random.uniform(0, 0.25)
                 sleep_time = retry_after_seconds + jitter
@@ -499,6 +527,7 @@ def get_artist_track_ids(
     artist_id: str,
     max_tracks: int = 100,
     market: str = "US",
+    include_groups: str = "album,single,appears_on,compilation",
 ) -> List[str]:
     """
     Combine top tracks and album tracks for an artist, dedupe, and clamp
@@ -506,10 +535,11 @@ def get_artist_track_ids(
     
     Fetches from:
     - Top tracks (Spotify's algorithm)
-    - Albums, singles, compilations, and appears_on albums
+    - Albums based on include_groups parameter
     - Fully paginates through all albums and their tracks until max_tracks is reached
     """
     # Check cache first (note: cache stores full track ID list; we trim locally).
+    # Note: cache doesn't differentiate by include_groups, so we may get more than requested
     cached = cache.get_artist_tracks(artist_id)
     if cached is not None:
         track_ids, _updated_at = cached
@@ -529,10 +559,9 @@ def get_artist_track_ids(
                 return result
 
     # 2. Album tracks: paginate through albums and their tracks
-    # Use include_groups: album,single,appears_on,compilation
     album_ids = get_artist_album_ids(
         artist_id,
-        include_groups="album,single,appears_on,compilation",
+        include_groups=include_groups,
         market=market,
     )
     
@@ -756,14 +785,18 @@ def get_track(track_id: str) -> Dict[str, Any]:
 
 
 def get_artist_neighbors(
-    artist_id: str, max_tracks: int = 100
+    artist_id: str,
+    max_tracks: int = 100,
+    include_groups: str = "album,single,appears_on,compilation",
 ) -> Dict[str, Dict[str, str]]:
     """
     Get neighbors for an artist by fetching their tracks and building connections.
 
     Returns a dict: {neighbor_artist_id: {track_id: str, track_name: str}}
     """
-    track_ids = get_artist_track_ids(artist_id, max_tracks=max_tracks)
+    track_ids = get_artist_track_ids(
+        artist_id, max_tracks=max_tracks, include_groups=include_groups
+    )
     if not track_ids:
         return {}
 

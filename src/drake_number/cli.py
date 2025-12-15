@@ -1,14 +1,17 @@
 import argparse
 import os
-from typing import NoReturn
+import time
+from typing import Dict, List, NoReturn, Optional
 
 from dotenv import load_dotenv
 
 from .bfs import shortest_path
 from .spotify_client import (
     get_artist_track_ids,
+    get_stats,
     get_tracks,
     get_tracks_batch,
+    reset_stats,
     search_artist,
     set_debug_http,
     set_request_delay,
@@ -187,6 +190,112 @@ def _cmd_neighbors(args: argparse.Namespace) -> NoReturn:
     raise SystemExit(0)
 
 
+def _compute_widening(
+    source_id: str,
+    target_id: str,
+    source_name: str,
+    target_name: str,
+    max_depth: int,
+    max_nodes: int,
+) -> List[Dict[str, str]]:
+    """
+    Progressive widening search: 3 phases with increasing coverage.
+    
+    Phase 1: album,single, max_tracks=50
+    Phase 2: album,single,appears_on, max_tracks=150
+    Phase 3: album,single,appears_on,compilation, max_tracks=400
+    
+    Each phase searches up to min(current_max_depth, L-1) if path found in previous phase.
+    Stops early if path length <= 2.
+    """
+    phases = [
+        {
+            "name": "Phase 1",
+            "include_groups": "album,single",
+            "max_tracks": 50,
+        },
+        {
+            "name": "Phase 2",
+            "include_groups": "album,single,appears_on",
+            "max_tracks": 150,
+        },
+        {
+            "name": "Phase 3",
+            "include_groups": "album,single,appears_on,compilation",
+            "max_tracks": 400,
+        },
+    ]
+
+    best_path: Optional[List[Dict[str, str]]] = None
+    current_max_depth = max_depth
+
+    print("Progressive widening search mode:")
+    print("=" * 60)
+
+    for phase_idx, phase in enumerate(phases, start=1):
+        print(f"\n{phase['name']}: {phase['include_groups']}, max_tracks={phase['max_tracks']}")
+        print(f"  max_depth={current_max_depth}, max_nodes={max_nodes}")
+
+        # Reset stats for this phase
+        reset_stats()
+        phase_start = time.time()
+
+        try:
+            path, stats = shortest_path(
+                source_artist_id=source_id,
+                target_artist_id=target_id,
+                max_depth=current_max_depth,
+                max_nodes=max_nodes,
+                max_tracks=phase["max_tracks"],
+                include_groups=phase["include_groups"],
+            )
+        except (SpotifyRateLimited, SpotifyFetchFailed):
+            # Re-raise to be handled by outer try/except
+            raise
+
+        phase_duration = time.time() - phase_start
+        phase_stats = get_stats()
+
+        # Print phase stats
+        print(f"  Duration: {phase_duration:.2f}s")
+        print(f"  Nodes visited: {stats['nodes_visited']}")
+        print(f"  API calls: {phase_stats['api_calls']}")
+        print(f"  Rate limit incidents: {phase_stats['rate_limits']}")
+
+        if path is not None:
+            path_length = len(path)
+            print(f"  ✓ Path found: {path_length} steps")
+            best_path = path
+
+            # Stop early if path is very short
+            if path_length <= 2:
+                print(f"\n  Early stop: path length {path_length} <= 2")
+                break
+
+            # Next phase should search for shorter paths
+            current_max_depth = min(current_max_depth, path_length - 1)
+            if current_max_depth < 2:
+                print(f"\n  Stopping: max_depth would be < 2")
+                break
+        else:
+            print(f"  ✗ No path found")
+
+    print("\n" + "=" * 60)
+
+    if best_path is None:
+        print(f"\nNo path found from {source_name} to {target_name} across all phases.")
+        raise SystemExit(1)
+
+    print(f"\nBest path found ({len(best_path)} steps):")
+    for idx, step in enumerate(best_path, start=1):
+        artist_name = step.get("artist_name")
+        via_track = step.get("via_track_name")
+        next_artist = step.get("next_artist_name")
+        print(f"  {idx}. {artist_name} -> {next_artist} via '{via_track}'")
+
+    return best_path
+
+
 def _cmd_compute(args: argparse.Namespace) -> NoReturn:
     """
     Compute shortest path from given artist to Drake using BFS.
@@ -230,18 +339,43 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
 
         print(f"Source: {source_name} (id: {source_id})")
         print(f"Target: {drake_name} (id: {drake_id})")
-        print(
-            f"Searching with max_depth={args.max_depth}, "
-            f"max_nodes={args.max_nodes}, max_tracks={args.max_tracks}..."
-        )
 
-        path = shortest_path(
-            source_artist_id=source_id,
-            target_artist_id=drake_id,
-            max_depth=args.max_depth,
-            max_nodes=args.max_nodes,
-            max_tracks=args.max_tracks,
-        )
+        if args.widen:
+            # Progressive widening mode: 3 phases
+            path = _compute_widening(
+                source_id=source_id,
+                target_id=drake_id,
+                source_name=source_name,
+                target_name=drake_name,
+                max_depth=args.max_depth,
+                max_nodes=args.max_nodes,
+            )
+        else:
+            # Standard mode
+            print(
+                f"Searching with max_depth={args.max_depth}, "
+                f"max_nodes={args.max_nodes}, max_tracks={args.max_tracks}..."
+            )
+            path, stats = shortest_path(
+                source_artist_id=source_id,
+                target_artist_id=drake_id,
+                max_depth=args.max_depth,
+                max_nodes=args.max_nodes,
+                max_tracks=args.max_tracks,
+            )
+
+            if path is None:
+                print(f"No path found from {source_name} to {drake_name} within limits.")
+                raise SystemExit(1)
+
+            print(f"\nPath found ({len(path)} steps):")
+            for idx, step in enumerate(path, start=1):
+                artist_name = step.get("artist_name")
+                via_track = step.get("via_track_name")
+                next_artist = step.get("next_artist_name")
+                print(f"  {idx}. {artist_name} -> {next_artist} via '{via_track}'")
+
+        raise SystemExit(0)
     except SpotifyRateLimited as exc:
         print(f"\n{exc}")
         raise SystemExit(2)
@@ -252,20 +386,6 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
             f"Error: {exc.message}"
         )
         raise SystemExit(1)
-
-    # Only print "No path found" if we didn't hit a rate limit
-    if path is None:
-        print(f"No path found from {source_name} to {drake_name} within limits.")
-        raise SystemExit(1)
-
-    print(f"\nPath found ({len(path)} steps):")
-    for idx, step in enumerate(path, start=1):
-        artist_name = step.get("artist_name")
-        via_track = step.get("via_track_name")
-        next_artist = step.get("next_artist_name")
-        print(f"  {idx}. {artist_name} -> {next_artist} via '{via_track}'")
-
-    raise SystemExit(0)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -367,6 +487,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--debug-http",
         action="store_true",
         help="Print HTTP request debugging information (endpoint, status, retries, sleep time).",
+    )
+    compute.add_argument(
+        "--widen",
+        action="store_true",
+        help="Use progressive widening search strategy (3 phases with increasing coverage).",
     )
     compute.set_defaults(func=_cmd_compute)
 
