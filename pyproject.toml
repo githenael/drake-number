@@ -1,0 +1,13 @@
+[project]
+name = "drake-number"
+version = "0.1.0"
+description = "Six degrees of Drake (Bacon number but for music)"
+requires-python = ">=3.9"
+dependencies = [
+    "requests>=2.31.0",
+    "python-dotenv>=1.0.1",
+]
+
+[project.scripts]
+"drake-number" = "drake_number.cli:main"
+
