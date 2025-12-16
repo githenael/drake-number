@@ -3,10 +3,21 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import PathViewer from './PathViewer';
 
+// Mock console.warn to test logging
+const consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
 describe('PathViewer', () => {
-  const mockResult = {
-    source: { id: 'source-id', name: 'Taylor Swift' },
-    target: { id: 'target-id', name: 'Drake' },
+  beforeEach(() => {
+    consoleWarnSpy.mockClear();
+  });
+
+  afterAll(() => {
+    consoleWarnSpy.mockRestore();
+  });
+
+  const mockResult2Steps = {
+    source: { id: 'source-id', name: 'Taylor Swift', image_url: 'https://example.com/taylor.jpg' },
+    target: { id: 'target-id', name: 'Drake', image_url: 'https://example.com/drake.jpg' },
     steps: 2,
     path: [
       {
@@ -14,12 +25,18 @@ describe('PathViewer', () => {
         to_artist: 'Kendrick Lamar',
         track_id: 'track-1',
         track_name: 'Bad Blood',
+        track_cover_url: 'https://example.com/badblood.jpg',
+        from_artist_image_url: 'https://example.com/taylor.jpg',
+        to_artist_image_url: 'https://example.com/kendrick.jpg',
       },
       {
         from_artist: 'Kendrick Lamar',
         to_artist: 'Drake',
         track_id: 'track-2',
         track_name: 'Poetic Justice',
+        track_cover_url: 'https://example.com/poetic.jpg',
+        from_artist_image_url: 'https://example.com/kendrick.jpg',
+        to_artist_image_url: 'https://example.com/drake.jpg',
       },
     ],
     stats: {
@@ -31,55 +48,138 @@ describe('PathViewer', () => {
     },
   };
 
+  const mockResult6Steps = {
+    source: { id: 'source-id', name: 'Artist A', image_url: 'https://example.com/a.jpg' },
+    target: { id: 'target-id', name: 'Artist G', image_url: 'https://example.com/g.jpg' },
+    steps: 6,
+    path: Array.from({ length: 6 }, (_, i) => ({
+      from_artist: `Artist ${String.fromCharCode(65 + i)}`,
+      to_artist: `Artist ${String.fromCharCode(66 + i)}`,
+      track_id: `track-${i + 1}`,
+      track_name: `Track ${i + 1}`,
+      track_cover_url: `https://example.com/track${i + 1}.jpg`,
+    })),
+    stats: {
+      nodes_visited: 200,
+      api_calls: 100,
+      cache_hits: 40,
+      duration: 5.0,
+      phases: [],
+    },
+  };
+
   it('renders loading skeleton when isLoading is true', () => {
-    render(<PathViewer result={mockResult} isLoading={true} />);
+    render(<PathViewer result={mockResult2Steps} isLoading={true} />);
     
-    // Check for skeleton elements
     const skeletonElements = document.querySelectorAll('.skeleton');
     expect(skeletonElements.length).toBeGreaterThan(0);
   });
 
   it('renders path title with correct step count', () => {
-    render(<PathViewer result={mockResult} isLoading={false} />);
+    render(<PathViewer result={mockResult2Steps} isLoading={false} />);
     
     expect(screen.getByText('Path Found (2 steps)')).toBeInTheDocument();
   });
 
-  it('renders correct number of artist cards', () => {
-    render(<PathViewer result={mockResult} isLoading={false} />);
+  it('renders real img tags for track covers when cover_url is present', () => {
+    render(<PathViewer result={mockResult2Steps} isLoading={false} />);
     
-    // Timeline structure: source artist, then for each step: track + to_artist
-    // For 2 steps: source (1) + step1.to_artist (1) + step2.to_artist (1) = 3 artists
-    // All artist names should be visible
-    expect(screen.getByText('Taylor Swift')).toBeInTheDocument();
-    expect(screen.getByText('Kendrick Lamar')).toBeInTheDocument();
-    expect(screen.getByText('Drake')).toBeInTheDocument();
+    const trackImages = screen.getAllByAltText(/Bad Blood|Poetic Justice/);
+    expect(trackImages.length).toBe(2);
+    
+    trackImages.forEach((img) => {
+      expect(img).toHaveAttribute('src');
+      const src = img.getAttribute('src');
+      expect(src).toMatch(/example\.com/);
+    });
   });
 
-  it('renders correct number of track cards', () => {
-    render(<PathViewer result={mockResult} isLoading={false} />);
+  it('renders correct number of arrows = nodes - 1', () => {
+    render(<PathViewer result={mockResult2Steps} isLoading={false} />);
     
-    // Should have 2 track cards (one for each path step)
-    expect(screen.getByText('Bad Blood')).toBeInTheDocument();
-    expect(screen.getByText('Poetic Justice')).toBeInTheDocument();
+    // 2 steps = source + track + artist + track + artist = 5 nodes, so 4 arrows
+    // Actually: source + (track + artist) * 2 = 1 + 4 = 5 nodes, so 4 arrows
+    const arrows = document.querySelectorAll('.arrow');
+    expect(arrows.length).toBe(4);
+  });
+
+  it('uses horizontal layout (right arrows) for paths ≤ 4 steps', () => {
+    render(<PathViewer result={mockResult2Steps} isLoading={false} />);
+    
+    const timeline = document.querySelector('.path-timeline');
+    expect(timeline).toHaveClass('layout-horizontal');
+    
+    const arrows = document.querySelectorAll('.arrow-right');
+    expect(arrows.length).toBe(4);
+  });
+
+  it('uses vertical layout (down arrows) for paths > 4 steps', () => {
+    render(<PathViewer result={mockResult6Steps} isLoading={false} />);
+    
+    const timeline = document.querySelector('.path-timeline');
+    expect(timeline).toHaveClass('layout-vertical');
+    
+    const arrows = document.querySelectorAll('.arrow-down');
+    // 6 steps = source + (track + artist) * 6 = 1 + 12 = 13 nodes, so 12 arrows
+    expect(arrows.length).toBe(12);
+  });
+
+  it('logs warning when track is missing cover_url', () => {
+    const resultMissingCover = {
+      ...mockResult2Steps,
+      path: [
+        {
+          ...mockResult2Steps.path[0],
+          track_cover_url: null,
+        },
+      ],
+    };
+    
+    render(<PathViewer result={resultMissingCover} isLoading={false} />);
+    
+    expect(consoleWarnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('[PathViewer]'),
+      expect.stringContaining('missing cover_url')
+    );
+  });
+
+  it('renders gray placeholder when cover_url is missing', () => {
+    const resultMissingCover = {
+      ...mockResult2Steps,
+      path: [
+        {
+          ...mockResult2Steps.path[0],
+          track_cover_url: null,
+        },
+      ],
+    };
+    
+    render(<PathViewer result={resultMissingCover} isLoading={false} />);
+    
+    const trackImage = screen.getByAltText('Bad Blood');
+    const src = trackImage.getAttribute('src');
+    // Should use gray SVG placeholder (base64 encoded)
+    expect(src).toContain('data:image/svg+xml');
+    expect(src).toContain('#E0E0E0'); // Gray color
   });
 
   it('renders specific track title', () => {
-    render(<PathViewer result={mockResult} isLoading={false} />);
+    render(<PathViewer result={mockResult2Steps} isLoading={false} />);
     
     expect(screen.getByText('Bad Blood')).toBeInTheDocument();
   });
 
   it('renders artist names correctly', () => {
-    render(<PathViewer result={mockResult} isLoading={false} />);
+    render(<PathViewer result={mockResult2Steps} isLoading={false} />);
     
     expect(screen.getByText('Taylor Swift')).toBeInTheDocument();
     expect(screen.getByText('Drake')).toBeInTheDocument();
+    expect(screen.getByText('Kendrick Lamar')).toBeInTheDocument();
   });
 
   it('handles single step path', () => {
     const singleStepResult = {
-      ...mockResult,
+      ...mockResult2Steps,
       steps: 1,
       path: [
         {
@@ -87,6 +187,7 @@ describe('PathViewer', () => {
           to_artist: 'Drake',
           track_id: 'track-1',
           track_name: 'One Dance',
+          track_cover_url: 'https://example.com/onedance.jpg',
         },
       ],
     };
@@ -95,25 +196,17 @@ describe('PathViewer', () => {
     
     expect(screen.getByText('Path Found (1 step)')).toBeInTheDocument();
     expect(screen.getByText('One Dance')).toBeInTheDocument();
-  });
-
-  it('renders timeline structure correctly', () => {
-    render(<PathViewer result={mockResult} isLoading={false} />);
     
-    // Check that timeline container exists
+    // 1 step = source + track + artist = 3 nodes, so 2 arrows (horizontal layout)
     const timeline = document.querySelector('.path-timeline');
-    expect(timeline).toBeInTheDocument();
-    
-    // Check that arrows exist between items
+    expect(timeline).toHaveClass('layout-horizontal');
     const arrows = document.querySelectorAll('.arrow');
-    // Should have arrows between items (timeline.length - 1 arrows)
-    // Timeline has: source, track1, artist1, track2, artist2 = 5 items, so 4 arrows
-    expect(arrows.length).toBeGreaterThan(0);
+    expect(arrows.length).toBe(2);
   });
 
   it('renders empty path correctly', () => {
     const emptyResult = {
-      ...mockResult,
+      ...mockResult2Steps,
       steps: 0,
       path: [],
     };
@@ -121,8 +214,27 @@ describe('PathViewer', () => {
     render(<PathViewer result={emptyResult} isLoading={false} />);
     
     expect(screen.getByText('Path Found (0 steps)')).toBeInTheDocument();
-    // Should only show source artist
+    // Should only show source artist, no arrows
     expect(screen.getByText('Taylor Swift')).toBeInTheDocument();
+    const arrows = document.querySelectorAll('.arrow');
+    expect(arrows.length).toBe(0);
+  });
+
+  it('supports both cover_url and track_cover_url field names', () => {
+    const resultWithCoverUrl = {
+      ...mockResult2Steps,
+      path: [
+        {
+          ...mockResult2Steps.path[0],
+          cover_url: 'https://example.com/cover.jpg',
+          track_cover_url: undefined,
+        },
+      ],
+    };
+    
+    render(<PathViewer result={resultWithCoverUrl} isLoading={false} />);
+    
+    const trackImage = screen.getByAltText('Bad Blood');
+    expect(trackImage).toHaveAttribute('src', 'https://example.com/cover.jpg');
   });
 });
-

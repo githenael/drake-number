@@ -692,7 +692,7 @@ def get_artist(artist_id: str) -> Dict[str, Any]:
     """
     Fetch artist info by ID.
 
-    Returns a dict with keys: id, name.
+    Returns a dict with keys: id, name, image_url.
     """
     url = f"{SPOTIFY_ARTISTS_URL}/{artist_id}"
 
@@ -711,9 +711,14 @@ def get_artist(artist_id: str) -> Dict[str, Any]:
         )
 
     data = response.json()
+    # Get first image URL if available
+    images = data.get("images", [])
+    image_url = images[0].get("url") if images and len(images) > 0 else None
+    
     return {
         "id": data.get("id"),
         "name": data.get("name"),
+        "image_url": image_url,
     }
 
 
@@ -733,10 +738,16 @@ def _transform_track_to_simplified(track_data: Dict[str, Any]) -> Dict[str, Any]
             }
         )
 
+    # Extract album cover art (first image from album.images)
+    album = track_data.get("album") if isinstance(track_data, dict) else None
+    album_images = album.get("images", []) if isinstance(album, dict) else []
+    album_cover_url = album_images[0].get("url") if album_images and len(album_images) > 0 else None
+
     return {
         "track_id": track_data.get("id"),
         "track_name": track_data.get("name"),
         "artists": artists,
+        "album_cover_url": album_cover_url,
     }
 
 

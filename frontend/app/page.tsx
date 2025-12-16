@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import ArtistSelector from '@/components/ArtistSelector';
-import PathResults from '@/components/PathResults';
+import PathViewer from '@/components/PathViewer';
 
 function getApiUrl() {
   if (typeof window !== 'undefined') {
@@ -22,11 +22,14 @@ interface PathStep {
   to_artist: string;
   track_id: string;
   track_name: string;
+  track_cover_url?: string | null;
+  from_artist_image_url?: string | null;
+  to_artist_image_url?: string | null;
 }
 
 interface ComputeResult {
-  source: { id: string; name: string };
-  target: { id: string; name: string };
+  source: { id: string; name: string; image_url?: string | null };
+  target: { id: string; name: string; image_url?: string | null };
   steps: number;
   path: PathStep[];
   stats: {
@@ -135,7 +138,7 @@ export default function Home() {
           </div>
         )}
 
-        {result && <PathResults result={result} />}
+        {result && <PathViewer result={result} isLoading={isLoading} />}
       </main>
 
       <style jsx>{`

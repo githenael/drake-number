@@ -340,6 +340,7 @@ async def compute_path(request: ComputeRequest):
                     api_stats=api_stats,
                     duration=duration,
                     phases=phases_info,
+                    enrich_images=True,  # Enable image enrichment for API responses
                 ))
                 return result
         except SpotifyRateLimited as exc:
@@ -462,7 +463,7 @@ async def compute_path(request: ComputeRequest):
                 }
             )
         
-        # Format and return result
+        # Format and return result with image enrichment
         result = json.loads(_format_json_output(
             source_id=source_id,
             source_name=source_name,
@@ -473,6 +474,7 @@ async def compute_path(request: ComputeRequest):
             api_stats=api_stats,
             duration=duration,
             phases=phases_info,
+            enrich_images=True,  # Enable image enrichment for API responses
         ))
         return result
         

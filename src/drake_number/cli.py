@@ -793,6 +793,101 @@ def _resolve_target_artist(
     return artist_id, artist_name
 
 
+def _enrich_path_with_images(
+    path: Optional[List[Dict[str, str]]],
+    source_id: str,
+    target_id: str,
+) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Enrich path with artist images and track cover art.
+    
+    Returns:
+        (source_info, target_info, enriched_path)
+    """
+    from .spotify_client import get_artist, get_tracks_batch
+    
+    # Fetch source and target artist images
+    source_info = None
+    target_info = None
+    try:
+        source_data = get_artist(source_id)
+        source_info = {
+            "id": source_data.get("id"),
+            "name": source_data.get("name"),
+            "image_url": source_data.get("image_url"),
+        }
+    except Exception:
+        source_info = {"id": source_id, "name": "", "image_url": None}
+    
+    try:
+        target_data = get_artist(target_id)
+        target_info = {
+            "id": target_data.get("id"),
+            "name": target_data.get("name"),
+            "image_url": target_data.get("image_url"),
+        }
+    except Exception:
+        target_info = {"id": target_id, "name": "", "image_url": None}
+    
+    # Enrich path with track cover art and artist images
+    enriched_path = []
+    if path:
+        # Collect all track IDs from path
+        track_ids = [step.get("track_id") for step in path if step.get("track_id")]
+        
+        # Fetch track details to get album cover art and artist IDs
+        track_map = {}
+        artist_id_map = {}  # Map artist name -> artist_id (from track data)
+        
+        if track_ids:
+            try:
+                tracks_data = get_tracks_batch(track_ids)
+                for track_data in tracks_data:
+                    track_id = track_data.get("track_id")
+                    if track_id:
+                        track_map[track_id] = track_data
+                        # Extract artist IDs from track
+                        artists = track_data.get("artists", [])
+                        for artist in artists:
+                            if isinstance(artist, dict):
+                                artist_name = artist.get("name")
+                                artist_id = artist.get("id")
+                                if artist_name and artist_id:
+                                    artist_id_map[artist_name] = artist_id
+            except Exception as e:
+                # Log error but continue - missing covers are handled gracefully
+                import sys
+                print(f"[WARNING] Failed to fetch track details for enrichment: {e}", file=sys.stderr)
+        
+        # Fetch images for intermediate artists
+        artist_image_map = {}
+        for artist_name, artist_id in artist_id_map.items():
+            try:
+                artist_data = get_artist(artist_id)
+                artist_image_map[artist_name] = artist_data.get("image_url")
+            except Exception:
+                artist_image_map[artist_name] = None
+        
+        # Build enriched path
+        for step in path:
+            track_id = step.get("track_id", "")
+            track_data = track_map.get(track_id, {})
+            from_artist_name = step.get("artist_name", "")
+            to_artist_name = step.get("next_artist_name", "")
+            
+            enriched_path.append({
+                "from_artist": from_artist_name,
+                "to_artist": to_artist_name,
+                "track_id": track_id,
+                "track_name": step.get("via_track_name", ""),
+                "cover_url": track_data.get("album_cover_url"),  # Use cover_url as per PathViewer requirements
+                "from_artist_image_url": artist_image_map.get(from_artist_name),
+                "to_artist_image_url": artist_image_map.get(to_artist_name),
+            })
+    
+    return source_info, target_info, enriched_path
+
+
 def _format_json_output(
     source_id: str,
     source_name: str,
@@ -803,6 +898,7 @@ def _format_json_output(
     api_stats: Dict[str, int],
     duration: float,
     phases: Optional[List[Dict[str, Any]]] = None,
+    enrich_images: bool = True,
 ) -> str:
     """
     Format compute results as JSON.
@@ -817,29 +913,43 @@ def _format_json_output(
         api_stats: API stats dict with 'api_calls', 'rate_limits'
         duration: Total duration in seconds
         phases: Optional list of phase information for widen mode
+        enrich_images: If True, fetch artist images and track cover art
     
     Returns:
         JSON string
     """
-    # Transform path to JSON format
-    json_path = []
-    if path:
-        for step in path:
-            json_path.append({
-                "from_artist": step.get("artist_name", ""),
-                "to_artist": step.get("next_artist_name", ""),
-                "track_id": step.get("track_id", ""),
-                "track_name": step.get("via_track_name", ""),
-            })
+    # Enrich with images if requested
+    if enrich_images and path:
+        source_info, target_info, enriched_path = _enrich_path_with_images(
+            path, source_id, target_id
+        )
+        source_image_url = source_info.get("image_url") if source_info else None
+        target_image_url = target_info.get("image_url") if target_info else None
+        json_path = enriched_path
+    else:
+        # Transform path to JSON format without images
+        source_image_url = None
+        target_image_url = None
+        json_path = []
+        if path:
+            for step in path:
+                json_path.append({
+                    "from_artist": step.get("artist_name", ""),
+                    "to_artist": step.get("next_artist_name", ""),
+                    "track_id": step.get("track_id", ""),
+                    "track_name": step.get("via_track_name", ""),
+                })
     
     output = {
         "source": {
             "id": source_id,
             "name": source_name,
+            "image_url": source_image_url,
         },
         "target": {
             "id": target_id,
             "name": target_name,
+            "image_url": target_image_url,
         },
         "steps": len(path) if path else 0,
         "path": json_path,
