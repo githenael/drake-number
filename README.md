@@ -44,17 +44,35 @@ Get your credentials from the [Spotify Developer Dashboard](https://developer.sp
 Start the web interface for a visual, interactive experience:
 
 ```bash
+# Start with default settings (localhost:5000)
 drake-number web
+
+# Use dev credentials to avoid rate limiting
+drake-number web --credentials dev --env-file .env.dev
+
+# Custom host and port
+drake-number web --host 0.0.0.0 --port 8080
+
+# Enable debug mode for development
+drake-number web --debug
 ```
 
-Then open your browser to `http://127.0.0.1:5000` to use the visual interface.
+Then open your browser to `http://127.0.0.1:5000` (or your custom host/port) to use the visual interface.
 
 **Web Interface Features:**
-- Visual path display with step-by-step connections
-- Real-time search with loading indicators
-- Stats display (duration, nodes visited, API calls)
-- Fast and widen mode options
-- Responsive design for mobile and desktop
+- **Visual Path Display**: Step-by-step visualization showing how artists connect through collaboration tracks
+- **Real-time Search**: Live search with loading indicators and progress feedback
+- **Comprehensive Stats**: View duration, nodes visited, API calls, and phase information
+- **Search Modes**: Toggle between fast mode (default) and widen mode for thorough searches
+- **Responsive Design**: Works seamlessly on desktop, tablet, and mobile devices
+- **Error Handling**: Clear error messages with suggestions when searches fail
+- **Modern UI**: Spotify-inspired dark theme with smooth animations
+
+**Web Interface Architecture:**
+- Built with Flask for the backend API
+- Vanilla JavaScript for frontend interactivity (no framework dependencies)
+- RESTful API endpoint (`/api/compute`) for programmatic access
+- Reuses all CLI logic for consistency and accuracy
 
 ### Example Commands
 
