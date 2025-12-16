@@ -1,9 +1,9 @@
 """FastAPI backend for drake-number."""
 import json
 import time
-from typing import Dict, List, Optional, Literal
+from typing import Any, Dict, List, Optional, Literal
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Query, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -14,6 +14,7 @@ from .cli import (
     _normalize_include_groups,
 )
 from .spotify_client import (
+    get_artist,
     get_artist_neighbors,
     reset_stats,
     get_stats,
@@ -21,6 +22,7 @@ from .spotify_client import (
     SpotifyFetchFailed,
     SpotifyRateLimited,
 )
+from . import cache
 from .bfs import shortest_path
 from .cli import _compute_widening
 
@@ -69,6 +71,125 @@ class ErrorResponse(BaseModel):
 async def health():
     """Health check endpoint."""
     return {"status": "ok"}
+
+
+@app.get("/api/search")
+async def search_artists(
+    q: str = Query(..., description="Search query string"),
+    limit: int = Query(8, ge=1, le=50, description="Maximum number of results"),
+    market: str = Query("US", description="Market code for search"),
+):
+    """
+    Search for artists by name.
+    
+    Returns a list of artists with id, name, image_url, and popularity.
+    Results are cached for 7 days. Exact name matches are prioritized.
+    """
+    if not q or not q.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Query parameter 'q' is required and cannot be empty"
+        )
+    
+    # Normalize query for cache key
+    normalized_query = q.strip().lower()
+    
+    # Check cache first
+    SEARCH_TTL = 7 * 24 * 60 * 60  # 7 days
+    cached_results = cache.get_api_search(normalized_query, limit, market, SEARCH_TTL)
+    if cached_results is not None:
+        return cached_results
+    
+    # Not in cache, fetch from Spotify
+    try:
+        # Call Spotify API directly to get full data including images
+        from .spotify_client import SPOTIFY_SEARCH_URL, _spotify_request, _auth_headers
+        
+        params = {
+            "q": q,
+            "type": "artist",
+            "limit": limit,
+            "market": market,
+        }
+        
+        response = _spotify_request(
+            "GET",
+            SPOTIFY_SEARCH_URL,
+            headers=_auth_headers(),
+            params=params,
+        )
+        
+        if response.status_code != 200:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Spotify API returned {response.status_code}"
+            )
+        
+        data = response.json()
+        items = (
+            data.get("artists", {}).get("items", [])
+            if isinstance(data, dict)
+            else []
+        )
+        
+        # Build results with all required fields
+        results: List[Dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            
+            # Get first image URL if available
+            images = item.get("images", [])
+            image_url = images[0].get("url") if images and len(images) > 0 else None
+            
+            results.append({
+                "id": item.get("id"),
+                "name": item.get("name"),
+                "image_url": image_url,
+                "popularity": item.get("popularity", 0),
+            })
+        
+        # Sort: exact name match first (case-insensitive), then by popularity
+        query_lower = q.lower().strip()
+        exact_matches = []
+        other_results = []
+        
+        for artist in results:
+            if artist.get("name", "").lower() == query_lower:
+                exact_matches.append(artist)
+            else:
+                other_results.append(artist)
+        
+        # Sort exact matches by popularity (descending)
+        exact_matches.sort(key=lambda x: x.get("popularity", 0), reverse=True)
+        # Sort other results by popularity (descending)
+        other_results.sort(key=lambda x: x.get("popularity", 0), reverse=True)
+        
+        # Combine: exact matches first, then others
+        sorted_results = exact_matches + other_results
+        
+        # Cache the results
+        cache.set_api_search(normalized_query, limit, market, sorted_results)
+        
+        return sorted_results
+        
+    except SpotifyRateLimited as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Rate limited by Spotify: {exc}"
+        )
+    except SpotifyFetchFailed as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Spotify API error: {exc.message}"
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Internal server error: {str(e)}"
+        )
 
 
 @app.post("/api/compute", response_model=None)

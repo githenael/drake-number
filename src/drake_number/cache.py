@@ -75,6 +75,16 @@ def _ensure_schema() -> None:
             """
         )
 
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS api_search (
+                cache_key TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+
 
 def init_cache() -> None:
     """Initialise the SQLite cache schema."""
@@ -230,6 +240,75 @@ def set_artist_search(query: str, payload: list[Dict[str, Any]]) -> None:
                 updated_at = excluded.updated_at
             """,
             (query, json.dumps(payload), now),
+        )
+
+
+# API search cache with query + limit + market key
+def get_api_search(
+    query: str,
+    limit: int,
+    market: str,
+    ttl_seconds: float = 7 * 24 * 60 * 60,  # 7 days
+) -> Optional[list[Dict[str, Any]]]:
+    """Get cached API search results with query + limit + market key."""
+    _ensure_schema()
+    cache_key = f"{query.lower().strip()}|{limit}|{market.upper()}"
+    with _connect() as conn:
+        cur = conn.cursor()
+        # Ensure api_search table exists
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS api_search (
+                cache_key TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+        cur.execute(
+            "SELECT payload_json, updated_at FROM api_search WHERE cache_key = ?",
+            (cache_key,),
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+        payload_json, updated_at = row
+        if not _is_fresh(updated_at, ttl_seconds):
+            return None
+        return json.loads(payload_json)
+
+
+def set_api_search(
+    query: str,
+    limit: int,
+    market: str,
+    payload: list[Dict[str, Any]],
+) -> None:
+    """Set cached API search results with query + limit + market key."""
+    _ensure_schema()
+    cache_key = f"{query.lower().strip()}|{limit}|{market.upper()}"
+    now = time.time()
+    with _connect() as conn:
+        cur = conn.cursor()
+        # Ensure table exists
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS api_search (
+                cache_key TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+        cur.execute(
+            """
+            INSERT INTO api_search (cache_key, payload_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                updated_at = excluded.updated_at
+            """,
+            (cache_key, json.dumps(payload), now),
         )
 
 
