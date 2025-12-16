@@ -33,6 +33,7 @@ export default function ArtistSelector({
   const [isSearching, setIsSearching] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
   const [selectedArtist, setSelectedArtist] = useState<Artist | null>(null);
+  const [focusedIndex, setFocusedIndex] = useState(-1);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -60,6 +61,7 @@ export default function ArtistSelector({
     if (!query.trim()) {
       setArtists([]);
       setShowDropdown(false);
+      setFocusedIndex(-1);
       return;
     }
 
@@ -80,8 +82,10 @@ export default function ArtistSelector({
         // Only show dropdown if we have results
         if (data && data.length > 0) {
           setShowDropdown(true);
+          setFocusedIndex(-1); // Reset focus when new results come in
         } else {
           setShowDropdown(false);
+          setFocusedIndex(-1);
         }
       } catch (error) {
         console.error('Search error:', error);
@@ -99,6 +103,7 @@ export default function ArtistSelector({
     setSelectedArtist(artist);
     setQuery(artist.name);
     setShowDropdown(false);
+    setFocusedIndex(-1);
     onSelect(artist);
   };
 
@@ -124,13 +129,45 @@ export default function ArtistSelector({
           }
         }}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' && showDropdown && artists.length > 0) {
+          if (!showDropdown || artists.length === 0) {
+            if (e.key === 'ArrowDown' && artists.length > 0) {
+              e.preventDefault();
+              setShowDropdown(true);
+              setFocusedIndex(0);
+            }
+            return;
+          }
+
+          if (e.key === 'ArrowDown') {
             e.preventDefault();
-            const firstItem = dropdownRef.current?.querySelector('.dropdown-item') as HTMLElement;
-            firstItem?.focus();
-          } else if (e.key === 'Enter' && showDropdown && artists.length > 0) {
+            setFocusedIndex((prev) => {
+              const next = prev < artists.length - 1 ? prev + 1 : 0;
+              // Scroll into view
+              const item = dropdownRef.current?.children[next] as HTMLElement;
+              item?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+              return next;
+            });
+          } else if (e.key === 'ArrowUp') {
             e.preventDefault();
-            handleSelect(artists[0]);
+            setFocusedIndex((prev) => {
+              const next = prev > 0 ? prev - 1 : artists.length - 1;
+              // Scroll into view
+              const item = dropdownRef.current?.children[next] as HTMLElement;
+              item?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+              return next;
+            });
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            if (focusedIndex >= 0 && focusedIndex < artists.length) {
+              handleSelect(artists[focusedIndex]);
+            } else if (artists.length > 0) {
+              handleSelect(artists[0]);
+            }
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            setShowDropdown(false);
+            setFocusedIndex(-1);
+            inputRef.current?.blur();
           }
         }}
         placeholder={placeholder}
@@ -147,12 +184,12 @@ export default function ArtistSelector({
           {artists.map((artist, index) => (
             <div
               key={artist.id}
-              className="dropdown-item"
+              className={`dropdown-item ${focusedIndex === index ? 'focused' : ''}`}
               onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
+                e.stopPropagation(); // Prevent click outside handler from firing
                 handleSelect(artist);
               }}
+              onMouseEnter={() => setFocusedIndex(index)}
               onMouseDown={(e) => {
                 e.preventDefault(); // Prevent input blur
               }}
@@ -162,9 +199,9 @@ export default function ArtistSelector({
                   handleSelect(artist);
                 }
               }}
-              tabIndex={0}
+              tabIndex={-1}
               role="option"
-              aria-selected={selectedArtist?.id === artist.id}
+              aria-selected={focusedIndex === index || selectedArtist?.id === artist.id}
             >
               {artist.image_url && (
                 <img
@@ -246,8 +283,13 @@ export default function ArtistSelector({
           transition: background 0.2s;
         }
 
-        .dropdown-item:hover {
-          background: #f5f5f5;
+        .dropdown-item:hover,
+        .dropdown-item.focused {
+          background: #e8f5e9;
+        }
+
+        .dropdown-item.focused {
+          background: #e8f5e9;
         }
 
         .artist-image {
