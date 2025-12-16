@@ -783,19 +783,25 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
         print(f"Source: {source_name} (id: {source_id})")
         print(f"Target: {target_name} (id: {target_id})")
 
+        # Determine search mode: fast (default) or widen
+        # Fast mode is default: Phase 1 only (album,single, max_tracks=50)
+        use_widen = getattr(args, "widen", False)
+        use_fast = getattr(args, "fast", False) or not use_widen  # Fast is default if widen not set
+
         # Fast path: Check if target is a direct neighbor of source
         # Use the same code path as BFS to build neighbors
         try:
-            if args.widen:
+            if use_widen:
                 # For widen mode, check with Phase 1 parameters (most restrictive)
                 include_groups = _normalize_include_groups("album,single")
                 max_tracks = 50
                 market = getattr(args, "market", "US")
             else:
+                # Fast mode (default): Phase 1 parameters
                 include_groups = _normalize_include_groups(
-                    getattr(args, "include_groups", "album,single,appears_on,compilation")
+                    getattr(args, "include_groups", "album,single")
                 )
-                max_tracks = getattr(args, "max_tracks", 100)
+                max_tracks = getattr(args, "max_tracks", 50)
                 market = getattr(args, "market", "US")
             
             source_neighbors = get_artist_neighbors(
@@ -830,7 +836,7 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
             # This allows BFS to handle rate limits more gracefully
             pass
 
-        if args.widen:
+        if use_widen:
             # Progressive widening mode: 3 phases
             # Note: --include-groups and --max-tracks are ignored when --widen is enabled
             # Market parameter is still used
@@ -845,15 +851,15 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                 market=market,
             )
         else:
-            # Standard mode: use explicitly provided flags
+            # Fast mode (default): Phase 1 only (album,single, max_tracks=50)
             include_groups = _normalize_include_groups(
-                getattr(args, "include_groups", "album,single,appears_on,compilation")
+                getattr(args, "include_groups", "album,single")
             )
-            max_tracks = getattr(args, "max_tracks", 100)
+            max_tracks = getattr(args, "max_tracks", 50)
             market = getattr(args, "market", "US")
             
             print(
-                f"Searching with max_depth={args.max_depth}, "
+                f"Fast mode: Searching with max_depth={args.max_depth}, "
                 f"max_nodes={args.max_nodes}, max_tracks={max_tracks}, "
                 f"include_groups={include_groups}, market={market}..."
             )
@@ -1022,18 +1028,37 @@ def build_parser() -> argparse.ArgumentParser:
         default=6,
         help="Maximum BFS depth (default: 6).",
     )
+    # Create mutually exclusive group for --fast and --widen
+    search_mode_group = compute.add_mutually_exclusive_group()
+    search_mode_group.add_argument(
+        "--fast",
+        action="store_true",
+        help="Use fast search mode: Phase 1 only (album,single, max_tracks=50). "
+        "This is the default mode. Faster but may miss paths that require appears_on or compilation tracks.",
+    )
+    search_mode_group.add_argument(
+        "--widen",
+        action="store_true",
+        help="Use progressive widening search strategy (3 phases with increasing coverage). "
+        "Slower but more thorough: Phase 1 (album,single, 50 tracks), "
+        "Phase 2 (adds appears_on, 150 tracks), Phase 3 (adds compilation, 400 tracks). "
+        "When enabled, --include-groups and --max-tracks are ignored in favor of phase-specific values.",
+    )
+    
     compute.add_argument(
         "--include-groups",
         type=str,
-        default="album,single,appears_on,compilation",
-        help="Album types to include (default: 'album,single,appears_on,compilation'). "
+        default="album,single",
+        help="Album types to include. "
+        "Default: 'album,single' (fast mode). "
         "Ignored when --widen is enabled (widening uses its own phase-specific values).",
     )
     compute.add_argument(
         "--max-tracks",
         type=int,
-        default=100,
-        help="Maximum tracks per artist when expanding (default: 100). "
+        default=50,
+        help="Maximum tracks per artist when expanding. "
+        "Default: 50 (fast mode). "
         "Ignored when --widen is enabled (widening uses its own phase-specific values).",
     )
     compute.add_argument(
@@ -1063,12 +1088,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--debug-http",
         action="store_true",
         help="Print HTTP request debugging information (endpoint, status, retries, sleep time).",
-    )
-    compute.add_argument(
-        "--widen",
-        action="store_true",
-        help="Use progressive widening search strategy (3 phases with increasing coverage). "
-        "When enabled, --include-groups and --max-tracks are ignored in favor of phase-specific values.",
     )
     compute.add_argument(
         "--credentials",

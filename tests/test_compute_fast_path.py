@@ -61,11 +61,11 @@ class TestComputeFastPath:
                                     # Verify shortest_path was NOT called (fast path took over)
                                     mock_shortest_path.assert_not_called()
                                     
-                                    # Verify get_artist_neighbors was called with correct params
+                                    # Verify get_artist_neighbors was called with correct params (fast mode defaults)
                                     mock_get_neighbors.assert_called_once()
                                     call_kwargs = mock_get_neighbors.call_args[1]
-                                    assert call_kwargs["max_tracks"] == 100
-                                    assert call_kwargs["include_groups"] == "album,appears_on,compilation,single"
+                                    assert call_kwargs["max_tracks"] == 50
+                                    assert call_kwargs["include_groups"] == "album,single"
                                     assert call_kwargs["market"] == "US"
                                     assert call_kwargs["refresh_cache"] is False
 

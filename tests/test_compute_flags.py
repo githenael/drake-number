@@ -37,12 +37,14 @@ class TestComputeFlags:
         assert args.market == "GB"
 
     def test_compute_defaults(self):
-        """Test that compute command has correct defaults."""
+        """Test that compute command has correct defaults (fast mode)."""
         parser = build_parser()
         args = parser.parse_args(["compute", "Taylor Swift"])
-        assert args.include_groups == "album,single,appears_on,compilation"
-        assert args.max_tracks == 100
+        assert args.include_groups == "album,single"
+        assert args.max_tracks == 50
         assert args.market == "US"
+        assert args.widen is False
+        # Fast mode is default (neither --fast nor --widen set means fast mode)
 
     def test_compute_widen_overrides_flags(self):
         """Test that --widen flag overrides --include-groups and --max-tracks."""
@@ -114,6 +116,26 @@ class TestComputeFlags:
         assert args.max_tracks == 200
         assert args.market == "GB"
         assert args.widen is False
+
+    def test_compute_has_fast_flag(self):
+        """Test that compute command has --fast flag."""
+        parser = build_parser()
+        args = parser.parse_args([
+            "compute", "Taylor Swift",
+            "--fast"
+        ])
+        assert args.fast is True
+        assert args.widen is False
+
+    def test_compute_fast_and_widen_mutually_exclusive(self):
+        """Test that --fast and --widen are mutually exclusive."""
+        parser = build_parser()
+        with pytest.raises(SystemExit):
+            parser.parse_args([
+                "compute", "Taylor Swift",
+                "--fast",
+                "--widen"
+            ])
 
     def test_compute_rejects_unknown_flags(self):
         """Test that compute rejects unknown flags."""
