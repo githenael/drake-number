@@ -1,7 +1,8 @@
 import argparse
+import json
 import os
 import time
-from typing import Callable, Dict, List, NoReturn, Optional
+from typing import Any, Callable, Dict, List, NoReturn, Optional
 
 from dotenv import load_dotenv
 
@@ -524,7 +525,8 @@ def _compute_widening(
     max_depth: int,
     max_nodes: int,
     market: str = "US",
-) -> List[Dict[str, str]]:
+    json_mode: bool = False,
+) -> tuple[List[Dict[str, str]], List[Dict[str, Any]]]:
     """
     Progressive widening search: 3 phases with increasing coverage.
     
@@ -558,13 +560,16 @@ def _compute_widening(
 
     best_path: Optional[List[Dict[str, str]]] = None
     current_max_depth = max_depth
+    phases_info: List[Dict[str, any]] = []
 
-    print("Progressive widening search mode:")
-    print("=" * 60)
+    if not json_mode:
+        print("Progressive widening search mode:")
+        print("=" * 60)
 
     for phase_idx, phase in enumerate(phases, start=1):
-        print(f"\n{phase['name']}: {phase['include_groups']}, max_tracks={phase['max_tracks']}")
-        print(f"  max_depth={current_max_depth}, max_nodes={max_nodes}")
+        if not json_mode:
+            print(f"\n{phase['name']}: {phase['include_groups']}, max_tracks={phase['max_tracks']}")
+            print(f"  max_depth={current_max_depth}, max_nodes={max_nodes}")
 
         # Reset stats for this phase
         reset_stats()
@@ -587,76 +592,99 @@ def _compute_widening(
         phase_duration = time.time() - phase_start
         phase_stats = get_stats()
 
-        # Print phase stats
-        print(f"  Duration: {phase_duration:.2f}s")
-        print(f"  Nodes visited: {stats['nodes_visited']}")
-        print(f"  API calls: {phase_stats['api_calls']}")
-        print(f"  Rate limit incidents: {phase_stats['rate_limits']}")
-        
-        # Warn if rate limits are accumulating
-        if phase_stats['rate_limits'] > 0:
-            rate_limit_ratio = phase_stats['rate_limits'] / max(phase_stats['api_calls'], 1)
-            if rate_limit_ratio > 0.1:  # More than 10% of calls hit rate limits
-                print(
-                    f"  ⚠️  WARNING: {rate_limit_ratio:.1%} of API calls hit rate limits. "
-                    f"Consider reducing --max-tracks or using cached data."
-                )
-            if phase_stats['rate_limits'] >= 5:
-                print(
-                    f"  ⚠️  WARNING: High rate limit count ({phase_stats['rate_limits']}). "
-                    f"You may be approaching Spotify's rate limit threshold."
-                )
+        # Collect phase info for JSON
+        phase_info = {
+            "name": phase["name"],
+            "include_groups": phase["include_groups"],
+            "max_tracks": phase["max_tracks"],
+            "max_depth": current_max_depth,
+            "duration": round(phase_duration, 2),
+            "nodes_visited": stats.get("nodes_visited", 0),
+            "api_calls": phase_stats.get("api_calls", 0),
+            "rate_limits": phase_stats.get("rate_limits", 0),
+            "path_found": path is not None,
+            "path_length": len(path) if path else 0,
+        }
+        phases_info.append(phase_info)
+
+        if not json_mode:
+            # Print phase stats
+            print(f"  Duration: {phase_duration:.2f}s")
+            print(f"  Nodes visited: {stats['nodes_visited']}")
+            print(f"  API calls: {phase_stats['api_calls']}")
+            print(f"  Rate limit incidents: {phase_stats['rate_limits']}")
+            
+            # Warn if rate limits are accumulating
+            if phase_stats['rate_limits'] > 0:
+                rate_limit_ratio = phase_stats['rate_limits'] / max(phase_stats['api_calls'], 1)
+                if rate_limit_ratio > 0.1:  # More than 10% of calls hit rate limits
+                    print(
+                        f"  ⚠️  WARNING: {rate_limit_ratio:.1%} of API calls hit rate limits. "
+                        f"Consider reducing --max-tracks or using cached data."
+                    )
+                if phase_stats['rate_limits'] >= 5:
+                    print(
+                        f"  ⚠️  WARNING: High rate limit count ({phase_stats['rate_limits']}). "
+                        f"You may be approaching Spotify's rate limit threshold."
+                    )
 
         if path is not None:
             path_length = len(path)
-            print(f"  ✓ Path found: {path_length} steps")
+            if not json_mode:
+                print(f"  ✓ Path found: {path_length} steps")
             best_path = path
 
             # Stop early if path is very short
             if path_length <= 2:
-                print(f"\n  Early stop: path length {path_length} <= 2")
+                if not json_mode:
+                    print(f"\n  Early stop: path length {path_length} <= 2")
                 break
 
             # Next phase should search for shorter paths
             current_max_depth = min(current_max_depth, path_length - 1)
             if current_max_depth < 2:
-                print(f"\n  Stopping: max_depth would be < 2")
+                if not json_mode:
+                    print(f"\n  Stopping: max_depth would be < 2")
                 break
         else:
-            print(f"  ✗ No path found")
+            if not json_mode:
+                print(f"  ✗ No path found")
 
-    print("\n" + "=" * 60)
-    
-    # Print summary of rate limits across all phases
-    final_stats = get_stats()
-    if final_stats['rate_limits'] > 0:
-        print(f"\n⚠️  Rate Limit Summary: {final_stats['rate_limits']} total incidents across all phases")
-        if final_stats['rate_limits'] >= 10:
-            print(
-                "   Consider:"
-                "\n   - Using --refresh-cache=false to rely on cached data"
-                "\n   - Reducing --max-tracks to make fewer API calls"
-                "\n   - Waiting before running again to let rate limits reset"
-                "\n   - Using --request-delay to slow down requests"
-            )
-        elif final_stats['rate_limits'] >= 3:
-            print(
-                "   Tip: Rate limits detected. Consider using cached data (--refresh-cache=false) "
-                "or reducing --max-tracks."
-            )
+    if not json_mode:
+        print("\n" + "=" * 60)
+        
+        # Print summary of rate limits across all phases
+        final_stats = get_stats()
+        if final_stats['rate_limits'] > 0:
+            print(f"\n⚠️  Rate Limit Summary: {final_stats['rate_limits']} total incidents across all phases")
+            if final_stats['rate_limits'] >= 10:
+                print(
+                    "   Consider:"
+                    "\n   - Using --refresh-cache=false to rely on cached data"
+                    "\n   - Reducing --max-tracks to make fewer API calls"
+                    "\n   - Waiting before running again to let rate limits reset"
+                    "\n   - Using --request-delay to slow down requests"
+                )
+            elif final_stats['rate_limits'] >= 3:
+                print(
+                    "   Tip: Rate limits detected. Consider using cached data (--refresh-cache=false) "
+                    "or reducing --max-tracks."
+                )
 
     if best_path is None:
-        print(f"\nNo path found from {source_name} to {target_name} across all phases.")
+        if not json_mode:
+            print(f"\nNo path found from {source_name} to {target_name} across all phases.")
         raise SystemExit(1)
 
-    print(f"\nBest path found ({len(best_path)} steps):")
-    for idx, step in enumerate(best_path, start=1):
-        artist_name = step.get("artist_name")
-        via_track = step.get("via_track_name")
-        next_artist = step.get("next_artist_name")
-        print(f"  {idx}. {artist_name} -> {next_artist} via '{via_track}'")
+    if not json_mode:
+        print(f"\nBest path found ({len(best_path)} steps):")
+        for idx, step in enumerate(best_path, start=1):
+            artist_name = step.get("artist_name")
+            via_track = step.get("via_track_name")
+            next_artist = step.get("next_artist_name")
+            print(f"  {idx}. {artist_name} -> {next_artist} via '{via_track}'")
 
-    return best_path
+    return best_path, phases_info
 
 
 def _resolve_target_artist(
@@ -746,6 +774,68 @@ def _resolve_target_artist(
     return artist_id, artist_name
 
 
+def _format_json_output(
+    source_id: str,
+    source_name: str,
+    target_id: str,
+    target_name: str,
+    path: Optional[List[Dict[str, str]]],
+    stats: Dict[str, int],
+    api_stats: Dict[str, int],
+    duration: float,
+    phases: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """
+    Format compute results as JSON.
+    
+    Args:
+        source_id: Source artist ID
+        source_name: Source artist name
+        target_id: Target artist ID
+        target_name: Target artist name
+        path: List of path steps (None if no path found)
+        stats: BFS stats dict with 'nodes_visited'
+        api_stats: API stats dict with 'api_calls', 'rate_limits'
+        duration: Total duration in seconds
+        phases: Optional list of phase information for widen mode
+    
+    Returns:
+        JSON string
+    """
+    # Transform path to JSON format
+    json_path = []
+    if path:
+        for step in path:
+            json_path.append({
+                "from_artist": step.get("artist_name", ""),
+                "to_artist": step.get("next_artist_name", ""),
+                "track_id": step.get("track_id", ""),
+                "track_name": step.get("via_track_name", ""),
+            })
+    
+    output = {
+        "source": {
+            "id": source_id,
+            "name": source_name,
+        },
+        "target": {
+            "id": target_id,
+            "name": target_name,
+        },
+        "steps": len(path) if path else 0,
+        "path": json_path,
+        "stats": {
+            "nodes_visited": stats.get("nodes_visited", 0),
+            "api_calls": api_stats.get("api_calls", 0),
+            "cache_hits": 0,  # TODO: Track cache hits if needed
+            "duration": round(duration, 2),
+            "phases": phases if phases else [],
+        },
+    }
+    
+    return json.dumps(output, indent=2)
+
+
 def _cmd_compute(args: argparse.Namespace) -> NoReturn:
     """
     Compute shortest path from given artist to target artist using BFS.
@@ -759,10 +849,25 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
         set_debug_http(True)
 
     try:
+        # Track start time for duration
+        start_time = time.time()
+        
         # Resolve source artist
         artists = search_artist(args.name, limit=1, refresh_cache=args.refresh_cache)
         if not artists:
-            print(f"No artist found matching {args.name!r}.")
+            if getattr(args, "json", False):
+                # JSON output for error case
+                error_output = {
+                    "error": f"No artist found matching {args.name!r}.",
+                    "source": None,
+                    "target": None,
+                    "steps": 0,
+                    "path": [],
+                    "stats": {},
+                }
+                print(json.dumps(error_output, indent=2))
+            else:
+                print(f"No artist found matching {args.name!r}.")
             raise SystemExit(1)
 
         source_artist = artists[0]
@@ -770,7 +875,18 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
         source_id = source_artist.get("id")
 
         if not source_id:
-            print("Resolved source artist has no id.")
+            if getattr(args, "json", False):
+                error_output = {
+                    "error": "Resolved source artist has no id.",
+                    "source": None,
+                    "target": None,
+                    "steps": 0,
+                    "path": [],
+                    "stats": {},
+                }
+                print(json.dumps(error_output, indent=2))
+            else:
+                print("Resolved source artist has no id.")
             raise SystemExit(1)
 
         # Resolve target artist
@@ -780,8 +896,9 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
             refresh_cache=args.refresh_cache,
         )
 
-        print(f"Source: {source_name} (id: {source_id})")
-        print(f"Target: {target_name} (id: {target_id})")
+        if not getattr(args, "json", False):
+            print(f"Source: {source_name} (id: {source_id})")
+            print(f"Target: {target_name} (id: {target_id})")
 
         # Determine search mode: fast (default) or widen
         # Fast mode is default: Phase 1 only (album,single, max_tracks=50)
@@ -824,24 +941,49 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                         "artist_name": source_name,
                         "via_track_name": track_name,
                         "next_artist_name": target_name,
+                        "track_id": track_id,
                     }
                 ]
                 
-                print(f"\n✓ Direct connection found!")
-                print(f"Path found (1 step):")
-                print(f"  {source_name} -> {target_name} via '{track_name}'")
+                # Collect stats for JSON output
+                duration = time.time() - start_time
+                reset_stats()  # Reset to get accurate stats for this operation
+                api_stats = get_stats()
+                bfs_stats = {"nodes_visited": 2}  # Source and target
+                
+                if getattr(args, "json", False):
+                    # JSON output
+                    json_output = _format_json_output(
+                        source_id=source_id,
+                        source_name=source_name,
+                        target_id=target_id,
+                        target_name=target_name,
+                        path=path,
+                        stats=bfs_stats,
+                        api_stats=api_stats,
+                        duration=duration,
+                        phases=None,
+                    )
+                    print(json_output)
+                else:
+                    print(f"\n✓ Direct connection found!")
+                    print(f"Path found (1 step):")
+                    print(f"  {source_name} -> {target_name} via '{track_name}'")
                 raise SystemExit(0)
         except (SpotifyRateLimited, SpotifyFetchFailed):
             # If we can't fetch neighbors, continue with BFS
             # This allows BFS to handle rate limits more gracefully
             pass
 
+        # Reset stats before BFS
+        reset_stats()
+        
         if use_widen:
             # Progressive widening mode: 3 phases
             # Note: --include-groups and --max-tracks are ignored when --widen is enabled
             # Market parameter is still used
             market = getattr(args, "market", "US")
-            path = _compute_widening(
+            path, phases_info = _compute_widening(
                 source_id=source_id,
                 target_id=target_id,
                 source_name=source_name,
@@ -849,7 +991,13 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                 max_depth=args.max_depth,
                 max_nodes=args.max_nodes,
                 market=market,
+                json_mode=getattr(args, "json", False),
             )
+            duration = time.time() - start_time
+            api_stats = get_stats()
+            # For widen mode, nodes_visited is sum across phases
+            total_nodes = sum(phase.get("nodes_visited", 0) for phase in phases_info) if phases_info else 0
+            bfs_stats = {"nodes_visited": total_nodes}
         else:
             # Fast mode (default): Phase 1 only (album,single, max_tracks=50)
             include_groups = _normalize_include_groups(
@@ -858,11 +1006,12 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
             max_tracks = getattr(args, "max_tracks", 50)
             market = getattr(args, "market", "US")
             
-            print(
-                f"Fast mode: Searching with max_depth={args.max_depth}, "
-                f"max_nodes={args.max_nodes}, max_tracks={max_tracks}, "
-                f"include_groups={include_groups}, market={market}..."
-            )
+            if not getattr(args, "json", False):
+                print(
+                    f"Fast mode: Searching with max_depth={args.max_depth}, "
+                    f"max_nodes={args.max_nodes}, max_tracks={max_tracks}, "
+                    f"include_groups={include_groups}, market={market}..."
+                )
             path, stats = shortest_path(
                 source_artist_id=source_id,
                 target_artist_id=target_id,
@@ -872,17 +1021,52 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                 include_groups=include_groups,
                 market=market,
             )
+            duration = time.time() - start_time
+            api_stats = get_stats()
+            bfs_stats = stats
+            phases_info = None
 
             if path is None:
-                print(f"No path found from {source_name} to {target_name} within limits.")
+                if getattr(args, "json", False):
+                    # JSON output for no path found
+                    json_output = _format_json_output(
+                        source_id=source_id,
+                        source_name=source_name,
+                        target_id=target_id,
+                        target_name=target_name,
+                        path=None,
+                        stats=bfs_stats,
+                        api_stats=api_stats,
+                        duration=duration,
+                        phases=phases_info,
+                    )
+                    print(json_output)
+                else:
+                    print(f"No path found from {source_name} to {target_name} within limits.")
                 raise SystemExit(1)
 
-            print(f"\nPath found ({len(path)} steps):")
-            for idx, step in enumerate(path, start=1):
-                artist_name = step.get("artist_name")
-                via_track = step.get("via_track_name")
-                next_artist = step.get("next_artist_name")
-                print(f"  {idx}. {artist_name} -> {next_artist} via '{via_track}'")
+            if not getattr(args, "json", False):
+                print(f"\nPath found ({len(path)} steps):")
+                for idx, step in enumerate(path, start=1):
+                    artist_name = step.get("artist_name")
+                    via_track = step.get("via_track_name")
+                    next_artist = step.get("next_artist_name")
+                    print(f"  {idx}. {artist_name} -> {next_artist} via '{via_track}'")
+
+        # Output JSON if requested
+        if getattr(args, "json", False):
+            json_output = _format_json_output(
+                source_id=source_id,
+                source_name=source_name,
+                target_id=target_id,
+                target_name=target_name,
+                path=path,
+                stats=bfs_stats,
+                api_stats=api_stats,
+                duration=duration,
+                phases=phases_info,
+            )
+            print(json_output)
 
         raise SystemExit(0)
     except SpotifyRateLimited as exc:
@@ -1102,6 +1286,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         help="Path to a specific .env file to load (e.g., .env.dev). "
         "Overrides default .env file. Useful for loading dev credentials from .env.dev.",
+    )
+    compute.add_argument(
+        "--json",
+        action="store_true",
+        help="Output results as machine-readable JSON instead of formatted text.",
     )
     compute.set_defaults(func=_cmd_compute)
 

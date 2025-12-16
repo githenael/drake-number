@@ -205,18 +205,18 @@ def _reconstruct_path(
         List of path steps with artist names and track names
     """
     # Build path from source to meeting point
-    path_forward: List[Tuple[str, str, str]] = []  # (artist_id, track_name, next_artist_id)
+    path_forward: List[Tuple[str, str, str, str]] = []  # (artist_id, track_id, track_name, next_artist_id)
     current = meeting_point
     
     while current in visited_forward:
         prev, track_id, track_name = visited_forward[current]
         if prev == current:  # Reached source
             break
-        path_forward.insert(0, (prev, track_name, current))
+        path_forward.insert(0, (prev, track_id, track_name, current))
         current = prev
 
     # Build path from meeting point to target
-    path_backward: List[Tuple[str, str, str]] = []
+    path_backward: List[Tuple[str, str, str, str]] = []
     current = meeting_point
     
     while current in visited_backward:
@@ -224,7 +224,7 @@ def _reconstruct_path(
         if prev == current:  # Reached target
             break
         # For backward path, we need to reverse the direction
-        path_backward.append((current, track_name, prev))
+        path_backward.append((current, track_id, track_name, prev))
         current = prev
 
     # Combine paths
@@ -232,12 +232,13 @@ def _reconstruct_path(
 
     # Convert to result format with names
     result: List[Dict[str, str]] = []
-    for aid, via_track, next_aid in full_path:
+    for aid, track_id, via_track, next_aid in full_path:
         result.append(
             {
                 "artist_name": get_artist_name(aid),
                 "via_track_name": via_track,
                 "next_artist_name": get_artist_name(next_aid),
+                "track_id": track_id,
             }
         )
 
