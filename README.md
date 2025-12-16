@@ -39,6 +39,23 @@ Get your credentials from the [Spotify Developer Dashboard](https://developer.sp
 
 ## Usage
 
+### Web Interface
+
+Start the web interface for a visual, interactive experience:
+
+```bash
+drake-number web
+```
+
+Then open your browser to `http://127.0.0.1:5000` to use the visual interface.
+
+**Web Interface Features:**
+- Visual path display with step-by-step connections
+- Real-time search with loading indicators
+- Stats display (duration, nodes visited, API calls)
+- Fast and widen mode options
+- Responsive design for mobile and desktop
+
 ### Example Commands
 
 **Find path from Taylor Swift to Drake (via Kendrick Lamar):**
@@ -152,6 +169,7 @@ The tool implements a multi-layered strategy to handle Spotify's rate limits eff
 
 ## Command Reference
 
+- `web [--host HOST] [--port PORT]` - Start the web interface server
 - `search <artist>` - Search for artists by name
 - `tracks <artist>` - Show tracks for an artist
 - `neighbors <artist>` - Show collaborating artists

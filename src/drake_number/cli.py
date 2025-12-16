@@ -687,6 +687,18 @@ def _compute_widening(
     return best_path, phases_info
 
 
+def _cmd_web(args: argparse.Namespace) -> NoReturn:
+    """Start the web interface server."""
+    from .web import run_web_server
+    run_web_server(
+        host=args.host,
+        port=args.port,
+        debug=args.debug,
+        credentials=args.credentials,
+        env_file=getattr(args, "env_file", None),
+    )
+
+
 def _resolve_target_artist(
     target_name: Optional[str] = None,
     target_id: Optional[str] = None,
@@ -1293,6 +1305,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output results as machine-readable JSON instead of formatted text.",
     )
     compute.set_defaults(func=_cmd_compute)
+
+    web = subparsers.add_parser(
+        "web",
+        help="Start the web interface server.",
+    )
+    web.add_argument(
+        "--host",
+        type=str,
+        default="127.0.0.1",
+        help="Host to bind to (default: 127.0.0.1).",
+    )
+    web.add_argument(
+        "--port",
+        type=int,
+        default=5000,
+        help="Port to bind to (default: 5000).",
+    )
+    web.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable debug mode.",
+    )
+    web.add_argument(
+        "--credentials",
+        choices=["main", "dev"],
+        default="main",
+        help="Which credential set to use: 'main' (default) or 'dev'. "
+        "Dev uses SPOTIFY_CLIENT_ID_DEV and SPOTIFY_CLIENT_SECRET_DEV.",
+    )
+    web.add_argument(
+        "--env-file",
+        type=str,
+        help="Path to a specific .env file to load (e.g., .env.dev). "
+        "Overrides default .env file.",
+    )
+    web.set_defaults(func=_cmd_web)
 
     find_collab = subparsers.add_parser(
         "find-collab",
