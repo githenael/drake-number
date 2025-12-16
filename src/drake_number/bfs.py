@@ -59,8 +59,9 @@ def shortest_path(
             )
 
     # Cache artist names to avoid repeated API calls
-    artist_name_cache: Dict[str, str] = {}
-
+    artist_name_cache: Dict[str, str] = {}  # artist_id -> name
+    artist_id_cache: Dict[str, str] = {}  # name -> artist_id (for reverse lookup)
+    
     def get_artist_name(artist_id: str) -> str:
         if artist_id not in artist_name_cache:
             try:
@@ -68,16 +69,23 @@ def shortest_path(
                 name = info.get("name") if isinstance(info, dict) else None
                 if name:
                     artist_name_cache[artist_id] = name
+                    artist_id_cache[name] = artist_id  # Store reverse mapping
                 else:
                     # Fallback to ID if name not found
                     artist_name_cache[artist_id] = artist_id
+                    artist_id_cache[artist_id] = artist_id
             except (SpotifyFetchFailed, SpotifyRateLimited):
                 # Re-raise these - they should be handled at CLI level
                 raise
             except Exception:
                 # For other errors, fallback to ID
                 artist_name_cache[artist_id] = artist_id
+                artist_id_cache[artist_id] = artist_id
         return artist_name_cache[artist_id]
+    
+    def get_artist_id_from_name(name: str) -> Optional[str]:
+        """Get artist ID from name using cache."""
+        return artist_id_cache.get(name)
 
     # Bidirectional BFS: maintain two queues and parent maps
     # Parent map stores: {artist_id: (prev_artist_id, via_track_id, via_track_name)}
@@ -175,6 +183,23 @@ def shortest_path(
                     neighbor_id, visited_forward, visited_backward, get_artist_name
                 )
                 if path_forward:
+                    # Refine the path to find any shortcuts
+                    from .path_refinement import refine_path
+                    try:
+                        refined_path = refine_path(
+                            path_forward,
+                            source_artist_id,
+                            target_artist_id,
+                            max_tracks=max_tracks,
+                            include_groups=include_groups,
+                            market=market,
+                            get_artist_id_fn=lambda name: get_artist_id_from_name(name),
+                        )
+                        path_forward = refined_path
+                    except Exception:
+                        # If refinement fails, use original path
+                        pass
+                    
                     stats = {"nodes_visited": len(visited_forward) + len(visited_backward)}
                     return path_forward, stats
 
@@ -243,4 +268,6 @@ def _reconstruct_path(
         )
 
     return result
+
+
 
