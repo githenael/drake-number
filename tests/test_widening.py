@@ -57,16 +57,20 @@ class TestProgressiveWidening:
         phase2_call = mock_shortest_path.call_args_list[1]
         assert phase2_call[1]["max_depth"] == 2
         assert phase2_call[1]["max_tracks"] == 150
-        assert phase2_call[1]["include_groups"] == "album,single,appears_on"
+        # include_groups is normalized (sorted alphabetically)
+        assert phase2_call[1]["include_groups"] == "album,appears_on,single"
 
         # Verify Phase 3 call - depth stays at 2 (no shorter path found)
         phase3_call = mock_shortest_path.call_args_list[2]
         assert phase3_call[1]["max_depth"] == 2
         assert phase3_call[1]["max_tracks"] == 400
-        assert phase3_call[1]["include_groups"] == "album,single,appears_on,compilation"
+        # include_groups is normalized (sorted alphabetically)
+        assert phase3_call[1]["include_groups"] == "album,appears_on,compilation,single"
 
-        # Should return the path from phase 1
-        assert len(result) == 3
+        # Should return the path from phase 1 (and phases_info)
+        path, phases_info = result
+        assert len(path) == 3
+        assert len(phases_info) == 3
 
     @patch("drake_number.cli.shortest_path")
     @patch("drake_number.cli.reset_stats")
@@ -99,7 +103,9 @@ class TestProgressiveWidening:
 
         # Should only call shortest_path once (early stop)
         assert mock_shortest_path.call_count == 1
-        assert len(result) == 2
+        path, phases_info = result
+        assert len(path) == 2
+        assert len(phases_info) == 1
 
     @patch("drake_number.cli.shortest_path")
     @patch("drake_number.cli.reset_stats")
@@ -149,15 +155,19 @@ class TestProgressiveWidening:
         phase2 = mock_shortest_path.call_args_list[1]
         assert phase2[1]["max_depth"] == 4  # min(6, 5-1) = 4
         assert phase2[1]["max_tracks"] == 150
-        assert phase2[1]["include_groups"] == "album,single,appears_on"
+        # include_groups is normalized (sorted alphabetically)
+        assert phase2[1]["include_groups"] == "album,appears_on,single"
 
         phase3 = mock_shortest_path.call_args_list[2]
         assert phase3[1]["max_depth"] == 3  # min(4, 4-1) = 3
         assert phase3[1]["max_tracks"] == 400
-        assert phase3[1]["include_groups"] == "album,single,appears_on,compilation"
+        # include_groups is normalized (sorted alphabetically)
+        assert phase3[1]["include_groups"] == "album,appears_on,compilation,single"
 
-        # Should return shortest path (length 3)
-        assert len(result) == 3
+        # Should return shortest path (length 3) and phases_info
+        path, phases_info = result
+        assert len(path) == 3
+        assert len(phases_info) == 3
 
     @patch("drake_number.cli.shortest_path")
     @patch("drake_number.cli.reset_stats")
@@ -228,6 +238,8 @@ class TestProgressiveWidening:
         phase2_call = mock_shortest_path.call_args_list[1]
         assert phase2_call[1]["max_depth"] == 2
 
-        # Should return the shorter path (length 2)
-        assert len(result) == 2
+        # Should return the shorter path (length 2) and phases_info
+        path, phases_info = result
+        assert len(path) == 2
+        assert len(phases_info) == 2
 
