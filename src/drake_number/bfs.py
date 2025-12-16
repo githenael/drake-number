@@ -16,6 +16,7 @@ def shortest_path(
     max_nodes: int = 20000,
     max_tracks: int = 100,
     include_groups: str = "album,single,appears_on,compilation",
+    market: str = "US",
     get_neighbors_fn: Optional[Callable[[str], Dict[str, Dict[str, str]]]] = None,
 ) -> Tuple[Optional[List[Dict[str, str]]], Dict[str, int]]:
     """
@@ -53,7 +54,7 @@ def shortest_path(
                 artist_id,
                 max_tracks=max_tracks,
                 include_groups=include_groups,
-                market="US",  # BFS uses default market
+                market=market,
                 refresh_cache=False,  # BFS doesn't bypass cache
             )
 

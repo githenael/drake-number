@@ -21,6 +21,25 @@ from .spotify_client import (
 )
 
 
+def _normalize_include_groups(include_groups: str) -> str:
+    """
+    Normalize include_groups string by splitting, stripping whitespace, sorting, and joining.
+    
+    This ensures equivalent strings like "album, single" and "single,album" produce
+    the same normalized result for consistent caching and comparison.
+    
+    Args:
+        include_groups: Comma-separated string of album types
+        
+    Returns:
+        Normalized comma-separated string (sorted, no extra whitespace)
+    """
+    if not include_groups:
+        return ""
+    parts = [part.strip() for part in include_groups.split(",") if part.strip()]
+    return ",".join(sorted(parts))
+
+
 def _load_env(env_file: Optional[str] = None) -> None:
     """
     Load environment variables from a .env file, if present.
@@ -306,12 +325,15 @@ def _cmd_find_collab(args: argparse.Namespace) -> NoReturn:
         cached_tracks_before = cache.get_artist_tracks(artist_a_id)
         was_cached = cached_tracks_before is not None and not args.refresh_cache
 
+        # Normalize include_groups for consistent caching
+        include_groups = _normalize_include_groups(args.include_groups)
+        
         # Fetch artist A's track IDs
         track_ids = get_artist_track_ids(
             artist_a_id,
             max_tracks=args.max_tracks,
             market=args.market,
-            include_groups=args.include_groups,
+            include_groups=include_groups,
             refresh_cache=args.refresh_cache,
         )
 
@@ -431,6 +453,9 @@ def _cmd_edge(args: argparse.Namespace) -> NoReturn:
         # Build neighbors for artist A using the same code path as compute
         from .spotify_client import get_artist_neighbors
 
+        # Normalize include_groups for consistent caching
+        include_groups = _normalize_include_groups(args.include_groups)
+        
         # Track how many tracks were processed
         # We need to manually count since get_artist_neighbors doesn't return this
         # So we'll fetch tracks first to count them
@@ -438,7 +463,7 @@ def _cmd_edge(args: argparse.Namespace) -> NoReturn:
             artist_a_id,
             max_tracks=args.max_tracks,
             market=args.market,
-            include_groups=args.include_groups,
+            include_groups=include_groups,
             refresh_cache=args.refresh_cache,
         )
 
@@ -466,7 +491,7 @@ def _cmd_edge(args: argparse.Namespace) -> NoReturn:
         neighbors = get_artist_neighbors(
             artist_a_id,
             max_tracks=args.max_tracks,
-            include_groups=args.include_groups,
+            include_groups=include_groups,
             market=args.market,
             refresh_cache=args.refresh_cache,
         )
@@ -497,6 +522,7 @@ def _compute_widening(
     target_name: str,
     max_depth: int,
     max_nodes: int,
+    market: str = "US",
 ) -> List[Dict[str, str]]:
     """
     Progressive widening search: 3 phases with increasing coverage.
@@ -507,21 +533,24 @@ def _compute_widening(
     
     Each phase searches up to min(current_max_depth, L-1) if path found in previous phase.
     Stops early if path length <= 2.
+    
+    Note: --include-groups and --max-tracks flags are ignored when --widen is enabled,
+    as widening uses its own phase-specific values.
     """
     phases = [
         {
             "name": "Phase 1",
-            "include_groups": "album,single",
+            "include_groups": _normalize_include_groups("album,single"),
             "max_tracks": 50,
         },
         {
             "name": "Phase 2",
-            "include_groups": "album,single,appears_on",
+            "include_groups": _normalize_include_groups("album,single,appears_on"),
             "max_tracks": 150,
         },
         {
             "name": "Phase 3",
-            "include_groups": "album,single,appears_on,compilation",
+            "include_groups": _normalize_include_groups("album,single,appears_on,compilation"),
             "max_tracks": 400,
         },
     ]
@@ -548,6 +577,7 @@ def _compute_widening(
                 max_nodes=max_nodes,
                 max_tracks=phase["max_tracks"],
                 include_groups=phase["include_groups"],
+                market=market,
             )
         except (SpotifyRateLimited, SpotifyFetchFailed):
             # Re-raise to be handled by outer try/except
@@ -754,6 +784,9 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
 
         if args.widen:
             # Progressive widening mode: 3 phases
+            # Note: --include-groups and --max-tracks are ignored when --widen is enabled
+            # Market parameter is still used
+            market = getattr(args, "market", "US")
             path = _compute_widening(
                 source_id=source_id,
                 target_id=target_id,
@@ -761,19 +794,29 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                 target_name=target_name,
                 max_depth=args.max_depth,
                 max_nodes=args.max_nodes,
+                market=market,
             )
         else:
-            # Standard mode
+            # Standard mode: use explicitly provided flags
+            include_groups = _normalize_include_groups(
+                getattr(args, "include_groups", "album,single,appears_on,compilation")
+            )
+            max_tracks = getattr(args, "max_tracks", 100)
+            market = getattr(args, "market", "US")
+            
             print(
                 f"Searching with max_depth={args.max_depth}, "
-                f"max_nodes={args.max_nodes}, max_tracks={args.max_tracks}..."
+                f"max_nodes={args.max_nodes}, max_tracks={max_tracks}, "
+                f"include_groups={include_groups}, market={market}..."
             )
             path, stats = shortest_path(
                 source_artist_id=source_id,
                 target_artist_id=target_id,
                 max_depth=args.max_depth,
                 max_nodes=args.max_nodes,
-                max_tracks=args.max_tracks,
+                max_tracks=max_tracks,
+                include_groups=include_groups,
+                market=market,
             )
 
             if path is None:
@@ -932,10 +975,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum BFS depth (default: 6).",
     )
     compute.add_argument(
+        "--include-groups",
+        type=str,
+        default="album,single,appears_on,compilation",
+        help="Album types to include (default: 'album,single,appears_on,compilation'). "
+        "Ignored when --widen is enabled (widening uses its own phase-specific values).",
+    )
+    compute.add_argument(
         "--max-tracks",
         type=int,
         default=100,
-        help="Maximum tracks per artist when expanding (default: 100).",
+        help="Maximum tracks per artist when expanding (default: 100). "
+        "Ignored when --widen is enabled (widening uses its own phase-specific values).",
+    )
+    compute.add_argument(
+        "--market",
+        type=str,
+        default="US",
+        help="Market code for track availability (default: 'US').",
     )
     compute.add_argument(
         "--max-nodes",
@@ -962,7 +1019,8 @@ def build_parser() -> argparse.ArgumentParser:
     compute.add_argument(
         "--widen",
         action="store_true",
-        help="Use progressive widening search strategy (3 phases with increasing coverage).",
+        help="Use progressive widening search strategy (3 phases with increasing coverage). "
+        "When enabled, --include-groups and --max-tracks are ignored in favor of phase-specific values.",
     )
     compute.add_argument(
         "--credentials",

@@ -9,6 +9,25 @@ import requests
 from . import cache
 
 
+def _normalize_include_groups(include_groups: str) -> str:
+    """
+    Normalize include_groups string by splitting, stripping whitespace, sorting, and joining.
+    
+    This ensures equivalent strings like "album, single" and "single,album" produce
+    the same normalized result for consistent caching and comparison.
+    
+    Args:
+        include_groups: Comma-separated string of album types
+        
+    Returns:
+        Normalized comma-separated string (sorted, no extra whitespace)
+    """
+    if not include_groups:
+        return ""
+    parts = [part.strip() for part in include_groups.split(",") if part.strip()]
+    return ",".join(sorted(parts))
+
+
 SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
 SPOTIFY_SEARCH_URL = "https://api.spotify.com/v1/search"
 SPOTIFY_ARTISTS_URL = "https://api.spotify.com/v1/artists"
@@ -604,10 +623,13 @@ def get_artist_track_ids(
                 cache.set_artist_tracks(artist_id, result)
                 return result
 
+    # Normalize include_groups for consistent caching
+    normalized_include_groups = _normalize_include_groups(include_groups)
+    
     # 2. Album tracks: paginate through albums and their tracks
     album_ids = get_artist_album_ids(
         artist_id,
-        include_groups=include_groups,
+        include_groups=normalized_include_groups,
         market=market,
     )
     
@@ -855,10 +877,13 @@ def get_artist_neighbors(
 
     Returns a dict: {neighbor_artist_id: {track_id: str, track_name: str}}
     """
+    # Normalize include_groups for consistent caching
+    normalized_include_groups = _normalize_include_groups(include_groups)
+    
     track_ids = get_artist_track_ids(
         artist_id,
         max_tracks=max_tracks,
-        include_groups=include_groups,
+        include_groups=normalized_include_groups,
         market=market,
         refresh_cache=refresh_cache,
     )
