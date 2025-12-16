@@ -1,0 +1,266 @@
+'use client';
+
+import { useState, useEffect, useRef } from 'react';
+
+function getApiUrl() {
+  if (typeof window !== 'undefined') {
+    return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+  }
+  return 'http://localhost:8000';
+}
+
+export interface Artist {
+  id: string;
+  name: string;
+  image_url: string | null;
+}
+
+interface ArtistSelectorProps {
+  id: string;
+  placeholder?: string;
+  defaultValue?: string;
+  onSelect: (artist: Artist) => void;
+}
+
+export default function ArtistSelector({
+  id,
+  placeholder = 'Search for an artist...',
+  defaultValue,
+  onSelect,
+}: ArtistSelectorProps) {
+  const [query, setQuery] = useState(defaultValue || '');
+  const [artists, setArtists] = useState<Artist[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [showDropdown, setShowDropdown] = useState(false);
+  const [selectedArtist, setSelectedArtist] = useState<Artist | null>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    // Close dropdown when clicking outside
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(target) &&
+        inputRef.current &&
+        !inputRef.current.contains(target)
+      ) {
+        setShowDropdown(false);
+      }
+    };
+
+    // Use click instead of mousedown to allow dropdown items to be clicked
+    document.addEventListener('click', handleClickOutside);
+    return () => document.removeEventListener('click', handleClickOutside);
+  }, []);
+
+  useEffect(() => {
+    // Debounce search
+    if (!query.trim()) {
+      setArtists([]);
+      setShowDropdown(false);
+      return;
+    }
+
+    // Don't search if query matches selected artist name exactly
+    if (selectedArtist && query.trim() === selectedArtist.name) {
+      setShowDropdown(false);
+      return;
+    }
+
+    const timeoutId = setTimeout(async () => {
+      setIsSearching(true);
+      try {
+        const apiUrl = getApiUrl();
+        const response = await fetch(`${apiUrl}/api/search?q=${encodeURIComponent(query)}&limit=8`);
+        if (!response.ok) throw new Error('Search failed');
+        const data = await response.json();
+        setArtists(data);
+        // Only show dropdown if we have results
+        if (data && data.length > 0) {
+          setShowDropdown(true);
+        } else {
+          setShowDropdown(false);
+        }
+      } catch (error) {
+        console.error('Search error:', error);
+        setArtists([]);
+        setShowDropdown(false);
+      } finally {
+        setIsSearching(false);
+      }
+    }, 300); // 300ms debounce
+
+    return () => clearTimeout(timeoutId);
+  }, [query, selectedArtist]);
+
+  const handleSelect = (artist: Artist) => {
+    setSelectedArtist(artist);
+    setQuery(artist.name);
+    setShowDropdown(false);
+    onSelect(artist);
+  };
+
+  return (
+    <div className="artist-selector">
+      <input
+        ref={inputRef}
+        type="text"
+        id={id}
+        value={query}
+        onChange={(e) => {
+          const newValue = e.target.value;
+          setQuery(newValue);
+          // Clear selection if user is typing something different
+          if (selectedArtist && newValue !== selectedArtist.name) {
+            setSelectedArtist(null);
+          }
+        }}
+        onFocus={() => {
+          // Show dropdown if we have artists and input is focused
+          if (artists.length > 0) {
+            setShowDropdown(true);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown' && showDropdown && artists.length > 0) {
+            e.preventDefault();
+            const firstItem = dropdownRef.current?.querySelector('.dropdown-item') as HTMLElement;
+            firstItem?.focus();
+          } else if (e.key === 'Enter' && showDropdown && artists.length > 0) {
+            e.preventDefault();
+            handleSelect(artists[0]);
+          }
+        }}
+        placeholder={placeholder}
+        className="artist-input"
+        autoComplete="off"
+        aria-expanded={showDropdown}
+        aria-haspopup="listbox"
+      />
+
+      {isSearching && <span className="search-indicator">Searching...</span>}
+
+      {showDropdown && artists.length > 0 && (
+        <div ref={dropdownRef} className="dropdown" role="listbox">
+          {artists.map((artist, index) => (
+            <div
+              key={artist.id}
+              className="dropdown-item"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                handleSelect(artist);
+              }}
+              onMouseDown={(e) => {
+                e.preventDefault(); // Prevent input blur
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  handleSelect(artist);
+                }
+              }}
+              tabIndex={0}
+              role="option"
+              aria-selected={selectedArtist?.id === artist.id}
+            >
+              {artist.image_url && (
+                <img
+                  src={artist.image_url}
+                  alt={artist.name}
+                  className="artist-image"
+                />
+              )}
+              <span className="artist-name">{artist.name}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {selectedArtist && (
+        <div className="selected-artist">
+          Selected: <strong>{selectedArtist.name}</strong>
+        </div>
+      )}
+
+      <style jsx>{`
+        .artist-selector {
+          position: relative;
+        }
+
+        .artist-input {
+          width: 100%;
+          padding: 0.75rem;
+          border: 1px solid #ddd;
+          border-radius: 4px;
+          font-size: 1rem;
+          box-sizing: border-box;
+        }
+
+        .artist-input:focus {
+          outline: none;
+          border-color: #1db954;
+        }
+
+        .search-indicator {
+          display: block;
+          margin-top: 0.25rem;
+          font-size: 0.875rem;
+          color: #666;
+        }
+
+        .dropdown {
+          position: absolute;
+          top: 100%;
+          left: 0;
+          right: 0;
+          background: white;
+          border: 1px solid #ddd;
+          border-radius: 4px;
+          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+          max-height: 300px;
+          overflow-y: auto;
+          z-index: 9999;
+          margin-top: 0.25rem;
+          display: block !important;
+          visibility: visible !important;
+        }
+
+        .dropdown-item {
+          display: flex;
+          align-items: center;
+          padding: 0.75rem;
+          cursor: pointer;
+          transition: background 0.2s;
+        }
+
+        .dropdown-item:hover {
+          background: #f5f5f5;
+        }
+
+        .artist-image {
+          width: 40px;
+          height: 40px;
+          border-radius: 50%;
+          margin-right: 0.75rem;
+          object-fit: cover;
+        }
+
+        .artist-name {
+          font-weight: 500;
+        }
+
+        .selected-artist {
+          margin-top: 0.5rem;
+          padding: 0.5rem;
+          background: #e8f5e9;
+          border-radius: 4px;
+          font-size: 0.875rem;
+        }
+      `}</style>
+    </div>
+  );
+}
+
