@@ -623,13 +623,10 @@ def get_artist_track_ids(
                 cache.set_artist_tracks(artist_id, result)
                 return result
 
-    # Normalize include_groups for consistent caching
-    normalized_include_groups = _normalize_include_groups(include_groups)
-    
     # 2. Album tracks: paginate through albums and their tracks
     album_ids = get_artist_album_ids(
         artist_id,
-        include_groups=normalized_include_groups,
+        include_groups=include_groups,
         market=market,
     )
     

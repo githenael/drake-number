@@ -96,54 +96,6 @@ def shortest_path(
     queue_backward.append((target_artist_id, 0))
     visited_backward[target_artist_id] = (target_artist_id, "", "")  # self-loop for target
 
-    # Check for direct connection before starting BFS
-    # If source and target are directly connected, we can find it immediately
-    # Check both directions since the connection might be found from either side
-    try:
-        source_neighbors = _get_neighbors(source_artist_id)
-        if target_artist_id in source_neighbors:
-            # Direct connection found from source's side!
-            edge_info = source_neighbors[target_artist_id]
-            track_name = edge_info.get("track_name", "")
-            path = [
-                {
-                    "artist_name": get_artist_name(source_artist_id),
-                    "via_track_name": track_name,
-                    "next_artist_name": get_artist_name(target_artist_id),
-                }
-            ]
-            stats = {"nodes_visited": 2}  # Source and target
-            return path, stats
-    except (SpotifyRateLimited, SpotifyFetchFailed):
-        # If we can't fetch neighbors, continue with BFS
-        pass
-    except Exception:
-        # For other errors, try checking target's neighbors
-        pass
-    
-    # Also check target's neighbors (in case the connection is only found from target's side)
-    try:
-        target_neighbors = _get_neighbors(target_artist_id)
-        if source_artist_id in target_neighbors:
-            # Direct connection found from target's side!
-            edge_info = target_neighbors[source_artist_id]
-            track_name = edge_info.get("track_name", "")
-            path = [
-                {
-                    "artist_name": get_artist_name(source_artist_id),
-                    "via_track_name": track_name,
-                    "next_artist_name": get_artist_name(target_artist_id),
-                }
-            ]
-            stats = {"nodes_visited": 2}  # Source and target
-            return path, stats
-    except (SpotifyRateLimited, SpotifyFetchFailed):
-        # If we can't fetch neighbors, continue with BFS
-        pass
-    except Exception:
-        # For other errors, continue with BFS
-        pass
-
     while queue_forward or queue_backward:
         # Check node limit
         if nodes_expanded >= max_nodes:
@@ -172,11 +124,6 @@ def shortest_path(
         # Check depth limit (max_depth is total path length)
         # For bidirectional BFS, each side can go up to max_depth // 2 (rounded up)
         # This ensures total path length doesn't exceed max_depth
-        # Special case: if max_depth=1, we only want direct connections (already checked above)
-        # So we shouldn't expand neighbors in that case
-        if max_depth == 1:
-            # Already checked for direct connection above, so no need to expand
-            continue
         max_side_depth = (max_depth + 1) // 2
         if depth >= max_side_depth:
             continue

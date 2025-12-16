@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 
 from .bfs import shortest_path
 from .spotify_client import (
+    get_artist_neighbors,
     get_artist_track_ids,
     get_stats,
     get_tracks,
@@ -611,15 +612,15 @@ def _compute_widening(
             print(f"  ✓ Path found: {path_length} steps")
             best_path = path
 
-            # Stop early only if we found a direct connection (path length 1)
-            if path_length <= 1:
-                print(f"\n  Early stop: direct connection found (path length {path_length})")
+            # Stop early if path is very short
+            if path_length <= 2:
+                print(f"\n  Early stop: path length {path_length} <= 2")
                 break
 
             # Next phase should search for shorter paths
             current_max_depth = min(current_max_depth, path_length - 1)
-            if current_max_depth < 1:
-                print(f"\n  Stopping: max_depth would be < 1")
+            if current_max_depth < 2:
+                print(f"\n  Stopping: max_depth would be < 2")
                 break
         else:
             print(f"  ✗ No path found")
@@ -781,6 +782,53 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
 
         print(f"Source: {source_name} (id: {source_id})")
         print(f"Target: {target_name} (id: {target_id})")
+
+        # Fast path: Check if target is a direct neighbor of source
+        # Use the same code path as BFS to build neighbors
+        try:
+            if args.widen:
+                # For widen mode, check with Phase 1 parameters (most restrictive)
+                include_groups = _normalize_include_groups("album,single")
+                max_tracks = 50
+                market = getattr(args, "market", "US")
+            else:
+                include_groups = _normalize_include_groups(
+                    getattr(args, "include_groups", "album,single,appears_on,compilation")
+                )
+                max_tracks = getattr(args, "max_tracks", 100)
+                market = getattr(args, "market", "US")
+            
+            source_neighbors = get_artist_neighbors(
+                source_id,
+                max_tracks=max_tracks,
+                include_groups=include_groups,
+                market=market,
+                refresh_cache=args.refresh_cache,
+            )
+            
+            if target_id in source_neighbors:
+                # Direct connection found!
+                edge_info = source_neighbors[target_id]
+                track_name = edge_info.get("track_name", "")
+                track_id = edge_info.get("track_id", "")
+                
+                # Build 1-step path
+                path = [
+                    {
+                        "artist_name": source_name,
+                        "via_track_name": track_name,
+                        "next_artist_name": target_name,
+                    }
+                ]
+                
+                print(f"\n✓ Direct connection found!")
+                print(f"Path found (1 step):")
+                print(f"  {source_name} -> {target_name} via '{track_name}'")
+                raise SystemExit(0)
+        except (SpotifyRateLimited, SpotifyFetchFailed):
+            # If we can't fetch neighbors, continue with BFS
+            # This allows BFS to handle rate limits more gracefully
+            pass
 
         if args.widen:
             # Progressive widening mode: 3 phases
