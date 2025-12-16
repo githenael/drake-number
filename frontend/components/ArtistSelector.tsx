@@ -181,7 +181,17 @@ export default function ArtistSelector({
 
       {selectedArtist && (
         <div className="selected-artist">
-          Selected: <strong>{selectedArtist.name}</strong>
+          <span className="selected-label">Selected:</span>
+          <div className="selected-artist-info">
+            {selectedArtist.image_url && (
+              <img
+                src={selectedArtist.image_url}
+                alt={selectedArtist.name}
+                className="selected-artist-image"
+              />
+            )}
+            <strong className="selected-artist-name">{selectedArtist.name}</strong>
+          </div>
         </div>
       )}
 
@@ -254,10 +264,35 @@ export default function ArtistSelector({
 
         .selected-artist {
           margin-top: 0.5rem;
-          padding: 0.5rem;
+          padding: 0.75rem;
           background: #e8f5e9;
           border-radius: 4px;
           font-size: 0.875rem;
+          display: flex;
+          align-items: center;
+          gap: 0.75rem;
+        }
+
+        .selected-label {
+          color: #2e7d32;
+          font-weight: 600;
+        }
+
+        .selected-artist-info {
+          display: flex;
+          align-items: center;
+          gap: 0.5rem;
+        }
+
+        .selected-artist-image {
+          width: 32px;
+          height: 32px;
+          border-radius: 50%;
+          object-fit: cover;
+        }
+
+        .selected-artist-name {
+          color: #1a5e1f;
         }
       `}</style>
     </div>

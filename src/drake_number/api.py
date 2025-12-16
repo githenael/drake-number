@@ -523,6 +523,27 @@ async def compute_path(request: ComputeRequest):
 def run_api_server(host="127.0.0.1", port=8000, reload=False):
     """Run the FastAPI server using uvicorn."""
     import uvicorn
-    _load_credentials(None, None)  # Load from environment
-    uvicorn.run(app, host=host, port=port, reload=reload)
+    
+    # Load credentials before starting server
+    # Note: When using reload, credentials should be loaded from environment variables
+    # as the CLI command already calls _load_credentials before this function
+    try:
+        _load_credentials(None, None)  # Load from environment
+    except Exception:
+        # If credentials aren't in env, they should have been loaded by CLI command
+        pass
+    
+    if reload:
+        # For reload to work, we need to pass the module path as a string
+        # This allows uvicorn to reload the module when files change
+        uvicorn.run(
+            "drake_number.api:app",
+            host=host,
+            port=port,
+            reload=reload,
+            reload_dirs=["src"],
+        )
+    else:
+        # Without reload, we can pass the app instance directly
+        uvicorn.run(app, host=host, port=port, reload=False)
 
