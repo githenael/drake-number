@@ -1,0 +1,397 @@
+"""FastAPI backend for drake-number."""
+import json
+import time
+from typing import Dict, List, Optional, Literal
+
+from fastapi import FastAPI, HTTPException, status
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from .cli import (
+    _format_json_output,
+    _load_credentials,
+    _resolve_target_artist,
+    _normalize_include_groups,
+)
+from .spotify_client import (
+    get_artist_neighbors,
+    reset_stats,
+    get_stats,
+    search_artist,
+    SpotifyFetchFailed,
+    SpotifyRateLimited,
+)
+from .bfs import shortest_path
+from .cli import _compute_widening
+
+
+app = FastAPI(
+    title="Drake Number API",
+    description="API for finding collaboration paths between music artists",
+    version="0.1.0",
+)
+
+
+# Request/Response models
+class ArtistInput(BaseModel):
+    """Artist input - either ID or name."""
+    id: Optional[str] = Field(None, description="Spotify artist ID")
+    name: Optional[str] = Field(None, description="Artist name to search for")
+
+
+class ComputeRequest(BaseModel):
+    """Request model for compute endpoint."""
+    source: ArtistInput = Field(..., description="Source artist (ID or name required)")
+    target: ArtistInput = Field(
+        default_factory=lambda: ArtistInput(name="Drake"),
+        description="Target artist (default: Drake)"
+    )
+    mode: Literal["fast", "widen"] = Field("fast", description="Search mode: fast or widen")
+    max_depth: int = Field(6, ge=1, le=10, description="Maximum BFS depth")
+    max_nodes: int = Field(20000, ge=1, le=100000, description="Maximum nodes to expand")
+    max_tracks: Optional[int] = Field(None, ge=1, le=500, description="Max tracks per artist (fast mode only)")
+    include_groups: Optional[str] = Field(None, description="Album types (fast mode only)")
+    market: str = Field("US", description="Market code for track availability")
+
+
+class ErrorResponse(BaseModel):
+    """Error response model."""
+    error: str
+    error_type: str
+    source: Optional[Dict] = None
+    target: Optional[Dict] = None
+    steps: int = 0
+    path: List[Dict] = []
+    stats: Dict = {}
+
+
+@app.get("/api/health")
+async def health():
+    """Health check endpoint."""
+    return {"status": "ok"}
+
+
+@app.post("/api/compute", response_model=None)
+async def compute_path(request: ComputeRequest):
+    """
+    Compute shortest collaboration path between two artists.
+    
+    Returns JSON with path, stats, and metadata.
+    """
+    try:
+        # Validate that at least one of id or name is provided for source
+        if not request.source.id and not request.source.name:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Source artist must have either 'id' or 'name'"
+            )
+        
+        # Validate that at least one of id or name is provided for target
+        if not request.target.id and not request.target.name:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Target artist must have either 'id' or 'name'"
+            )
+        
+        # Resolve source artist
+        if request.source.id:
+            source_id = request.source.id
+            try:
+                source_info = get_artist(source_id)
+                source_name = source_info.get("name") if isinstance(source_info, dict) else source_id
+            except Exception:
+                source_name = source_id
+        else:
+            # Search by name
+            artists = search_artist(request.source.name, limit=1, refresh_cache=False)
+            if not artists:
+                return JSONResponse(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    content={
+                        "error": f"No artist found matching {request.source.name!r}",
+                        "error_type": "artist_not_found",
+                        "source": None,
+                        "target": None,
+                        "steps": 0,
+                        "path": [],
+                        "stats": {},
+                    }
+                )
+            source_artist = artists[0]
+            source_name = source_artist.get("name")
+            source_id = source_artist.get("id")
+            
+            if not source_id:
+                return JSONResponse(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    content={
+                        "error": "Resolved source artist has no id",
+                        "error_type": "invalid_artist_data",
+                        "source": None,
+                        "target": None,
+                        "steps": 0,
+                        "path": [],
+                        "stats": {},
+                    }
+                )
+        
+        # Resolve target artist
+        if request.target.id:
+            target_id = request.target.id
+            try:
+                target_info = get_artist(target_id)
+                target_name = target_info.get("name") if isinstance(target_info, dict) else target_id
+            except Exception:
+                target_name = target_id
+        else:
+            # Search by name or use default
+            target_name = request.target.name or "Drake"
+            target_id, target_name_resolved = _resolve_target_artist(
+                target_name=target_name,
+                target_id=None,
+                refresh_cache=False,
+            )
+            target_name = target_name_resolved
+        
+        # Track start time
+        start_time = time.time()
+        
+        # Determine search mode
+        use_widen = request.mode == "widen"
+        
+        # Fast path: Check if target is a direct neighbor
+        try:
+            if use_widen:
+                include_groups = _normalize_include_groups("album,single")
+                max_tracks = 50
+            else:
+                include_groups = _normalize_include_groups(
+                    request.include_groups or "album,single"
+                )
+                max_tracks = request.max_tracks or 50
+            
+            source_neighbors = get_artist_neighbors(
+                source_id,
+                max_tracks=max_tracks,
+                include_groups=include_groups,
+                market=request.market,
+                refresh_cache=False,
+            )
+            
+            if target_id in source_neighbors:
+                # Direct connection found!
+                edge_info = source_neighbors[target_id]
+                track_name = edge_info.get("track_name", "")
+                track_id = edge_info.get("track_id", "")
+                
+                path = [
+                    {
+                        "artist_name": source_name,
+                        "via_track_name": track_name,
+                        "next_artist_name": target_name,
+                        "track_id": track_id,
+                    }
+                ]
+                
+                duration = time.time() - start_time
+                reset_stats()
+                api_stats = get_stats()
+                bfs_stats = {"nodes_visited": 2}
+                phases_info = None
+                
+                result = json.loads(_format_json_output(
+                    source_id=source_id,
+                    source_name=source_name,
+                    target_id=target_id,
+                    target_name=target_name,
+                    path=path,
+                    stats=bfs_stats,
+                    api_stats=api_stats,
+                    duration=duration,
+                    phases=phases_info,
+                ))
+                return result
+        except SpotifyRateLimited as exc:
+            # Rate limited during fast path check - return error immediately
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={
+                    "error": f"Rate limited by Spotify: {exc}",
+                    "error_type": "rate_limited",
+                    "source": None,
+                    "target": None,
+                    "steps": 0,
+                    "path": [],
+                    "stats": {},
+                }
+            )
+        except SpotifyFetchFailed as exc:
+            # API error during fast path check - return error immediately
+            return JSONResponse(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                content={
+                    "error": f"Spotify API error: {exc.message}",
+                    "error_type": "spotify_api_error",
+                    "source": None,
+                    "target": None,
+                    "steps": 0,
+                    "path": [],
+                    "stats": {},
+                }
+            )
+        except Exception:
+            # Other errors - continue with BFS
+            pass
+        
+        # Reset stats before BFS
+        reset_stats()
+        
+        try:
+            if use_widen:
+                # Progressive widening mode
+                path, phases_info = _compute_widening(
+                    source_id=source_id,
+                    target_id=target_id,
+                    source_name=source_name,
+                    target_name=target_name,
+                    max_depth=request.max_depth,
+                    max_nodes=request.max_nodes,
+                    market=request.market,
+                    json_mode=True,  # Suppress output
+                )
+                duration = time.time() - start_time
+                api_stats = get_stats()
+                total_nodes = sum(phase.get("nodes_visited", 0) for phase in phases_info) if phases_info else 0
+                bfs_stats = {"nodes_visited": total_nodes}
+            else:
+                # Fast mode
+                include_groups = _normalize_include_groups(
+                    request.include_groups or "album,single"
+                )
+                max_tracks = request.max_tracks or 50
+                
+                path, stats = shortest_path(
+                    source_artist_id=source_id,
+                    target_artist_id=target_id,
+                    max_depth=request.max_depth,
+                    max_nodes=request.max_nodes,
+                    max_tracks=max_tracks,
+                    include_groups=include_groups,
+                    market=request.market,
+                )
+                duration = time.time() - start_time
+                api_stats = get_stats()
+                bfs_stats = stats
+                phases_info = None
+                
+                if path is None:
+                    result = json.loads(_format_json_output(
+                        source_id=source_id,
+                        source_name=source_name,
+                        target_id=target_id,
+                        target_name=target_name,
+                        path=None,
+                        stats=bfs_stats,
+                        api_stats=api_stats,
+                        duration=duration,
+                        phases=phases_info,
+                    ))
+                    return JSONResponse(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        content={
+                            **result,
+                            "error": "No path found between artists",
+                            "error_type": "path_not_found",
+                        }
+                    )
+        except SpotifyRateLimited as exc:
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={
+                    "error": f"Rate limited by Spotify: {exc}",
+                    "error_type": "rate_limited",
+                    "source": None,
+                    "target": None,
+                    "steps": 0,
+                    "path": [],
+                    "stats": {},
+                }
+            )
+        except SpotifyFetchFailed as exc:
+            return JSONResponse(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                content={
+                    "error": f"Spotify API error: {exc.message}",
+                    "error_type": "spotify_api_error",
+                    "source": None,
+                    "target": None,
+                    "steps": 0,
+                    "path": [],
+                    "stats": {},
+                }
+            )
+        
+        # Format and return result
+        result = json.loads(_format_json_output(
+            source_id=source_id,
+            source_name=source_name,
+            target_id=target_id,
+            target_name=target_name,
+            path=path,
+            stats=bfs_stats,
+            api_stats=api_stats,
+            duration=duration,
+            phases=phases_info,
+        ))
+        return result
+        
+    except SpotifyRateLimited as exc:
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content={
+                "error": f"Rate limited by Spotify: {exc}",
+                "error_type": "rate_limited",
+                "source": None,
+                "target": None,
+                "steps": 0,
+                "path": [],
+                "stats": {},
+            }
+        )
+    except SpotifyFetchFailed as exc:
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={
+                "error": f"Spotify API error: {exc.message}",
+                "error_type": "spotify_api_error",
+                "source": None,
+                "target": None,
+                "steps": 0,
+                "path": [],
+                "stats": {},
+            }
+        )
+    except HTTPException:
+        # Re-raise HTTP exceptions
+        raise
+    except Exception as e:
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "error": f"Internal server error: {str(e)}",
+                "error_type": "internal_error",
+                "source": None,
+                "target": None,
+                "steps": 0,
+                "path": [],
+                "stats": {},
+            }
+        )
+
+
+def run_api_server(host="127.0.0.1", port=8000, reload=False):
+    """Run the FastAPI server using uvicorn."""
+    import uvicorn
+    _load_credentials(None, None)  # Load from environment
+    uvicorn.run(app, host=host, port=port, reload=reload)
+

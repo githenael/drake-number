@@ -699,6 +699,13 @@ def _cmd_web(args: argparse.Namespace) -> NoReturn:
     )
 
 
+def _cmd_api(args: argparse.Namespace) -> NoReturn:
+    """Start the FastAPI backend server."""
+    from .api import run_api_server
+    _load_credentials(args.credentials, getattr(args, "env_file", None))
+    run_api_server(host=args.host, port=args.port, reload=args.reload)
+
+
 def _resolve_target_artist(
     target_name: Optional[str] = None,
     target_id: Optional[str] = None,
@@ -1341,6 +1348,40 @@ def build_parser() -> argparse.ArgumentParser:
         "Overrides default .env file.",
     )
     web.set_defaults(func=_cmd_web)
+
+    api = subparsers.add_parser(
+        "api",
+        help="Start the FastAPI backend server.",
+    )
+    api.add_argument(
+        "--host",
+        type=str,
+        default="127.0.0.1",
+        help="Host to bind to (default: 127.0.0.1).",
+    )
+    api.add_argument(
+        "--port",
+        type=int,
+        default=8000,
+        help="Port to bind to (default: 8000).",
+    )
+    api.add_argument(
+        "--reload",
+        action="store_true",
+        help="Enable auto-reload for development.",
+    )
+    api.add_argument(
+        "--credentials",
+        choices=["main", "dev"],
+        default="main",
+        help="Which credential set to use: 'main' (default) or 'dev'.",
+    )
+    api.add_argument(
+        "--env-file",
+        type=str,
+        help="Path to a specific .env file to load (e.g., .env.dev).",
+    )
+    api.set_defaults(func=_cmd_api)
 
     find_collab = subparsers.add_parser(
         "find-collab",
