@@ -569,6 +569,7 @@ def get_artist_track_ids(
     max_tracks: int = 100,
     market: str = "US",
     include_groups: str = "album,single,appears_on,compilation",
+    refresh_cache: bool = False,
 ) -> List[str]:
     """
     Combine top tracks and album tracks for an artist, dedupe, and clamp
@@ -578,14 +579,18 @@ def get_artist_track_ids(
     - Top tracks (Spotify's algorithm)
     - Albums based on include_groups parameter
     - Fully paginates through all albums and their tracks until max_tracks is reached
+    
+    Args:
+        refresh_cache: If True, bypass cache and fetch fresh data from Spotify.
     """
     # Check cache first (note: cache stores full track ID list; we trim locally).
     # Note: cache doesn't differentiate by include_groups, so we may get more than requested
-    cached = cache.get_artist_tracks(artist_id)
-    if cached is not None:
-        track_ids, _updated_at = cached
-        # Respect max_tracks bound
-        return track_ids[:max_tracks]
+    if not refresh_cache:
+        cached = cache.get_artist_tracks(artist_id)
+        if cached is not None:
+            track_ids, _updated_at = cached
+            # Respect max_tracks bound
+            return track_ids[:max_tracks]
 
     seen: set[str] = set()
     result: List[str] = []
