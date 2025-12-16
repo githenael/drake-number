@@ -1,7 +1,7 @@
 import argparse
 import os
 import time
-from typing import Dict, List, NoReturn, Optional
+from typing import Callable, Dict, List, NoReturn, Optional
 
 from dotenv import load_dotenv
 
@@ -394,9 +394,96 @@ def _compute_widening(
     return best_path
 
 
+def _resolve_target_artist(
+    target_name: Optional[str] = None,
+    target_id: Optional[str] = None,
+    refresh_cache: bool = False,
+    search_artist_fn: Optional[Callable] = None,
+) -> tuple[str, str]:
+    """
+    Resolve target artist to (artist_id, artist_name).
+    
+    Args:
+        target_name: Artist name to search for (if target_id not provided)
+        target_id: Direct artist ID to use (skips search if provided)
+        refresh_cache: Whether to bypass cache for search
+        search_artist_fn: Optional function to use for searching (for testing)
+    
+    Returns:
+        Tuple of (artist_id, artist_name)
+    """
+    if search_artist_fn is None:
+        search_artist_fn = search_artist
+    
+    if target_id:
+        # Use provided ID directly, but still fetch name for display
+        try:
+            from .spotify_client import get_artist
+            artist_info = get_artist(target_id)
+            artist_name = artist_info.get("name") if isinstance(artist_info, dict) else target_id
+            return target_id, artist_name
+        except Exception:
+            # If we can't fetch the name, use the ID
+            return target_id, target_id
+    
+    if not target_name:
+        target_name = "Drake"  # Default
+    
+    # Search for the target artist
+    results = search_artist_fn(target_name, limit=10, refresh_cache=refresh_cache)
+    if not results:
+        raise SystemExit(f"Could not find target artist '{target_name}' in Spotify.")
+    
+    # Deterministic selection: prefer exact case-insensitive match, else highest popularity
+    target_lower = target_name.lower()
+    exact_matches = []
+    best_popularity = -1
+    best_match = None
+    
+    for artist in results:
+        if not isinstance(artist, dict):
+            continue
+        name = artist.get("name", "")
+        popularity = artist.get("popularity", 0)
+        
+        # Check for exact case-insensitive match
+        if name.lower() == target_lower:
+            exact_matches.append(artist)
+        
+        # Track highest popularity as fallback
+        if popularity > best_popularity:
+            best_popularity = popularity
+            best_match = artist
+    
+    # If we have exact matches, prefer exact case match, else first exact match
+    if exact_matches:
+        # Prefer exact case match if available
+        for artist in exact_matches:
+            if artist.get("name", "") == target_name:
+                selected = artist
+                break
+        else:
+            # No exact case match, use first case-insensitive match
+            selected = exact_matches[0]
+    else:
+        # No exact match, use highest popularity
+        selected = best_match
+    
+    if not selected:
+        raise SystemExit(f"Could not find target artist '{target_name}' in Spotify.")
+    
+    artist_id = selected.get("id")
+    artist_name = selected.get("name", target_name)
+    
+    if not artist_id:
+        raise SystemExit(f"Target artist '{target_name}' has no id.")
+    
+    return artist_id, artist_name
+
+
 def _cmd_compute(args: argparse.Namespace) -> NoReturn:
     """
-    Compute shortest path from given artist to Drake using BFS.
+    Compute shortest path from given artist to target artist using BFS.
     """
     _load_credentials(getattr(args, "credentials", None), getattr(args, "env_file", None))
 
@@ -421,30 +508,23 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
             print("Resolved source artist has no id.")
             raise SystemExit(1)
 
-        # Resolve Drake's artist_id once (best match)
-        drake_results = search_artist("Drake", limit=1, refresh_cache=args.refresh_cache)
-        if not drake_results:
-            print("Could not find Drake in Spotify.")
-            raise SystemExit(1)
-
-        drake_artist = drake_results[0]
-        drake_name = drake_artist.get("name")
-        drake_id = drake_artist.get("id")
-
-        if not drake_id:
-            print("Drake has no id.")
-            raise SystemExit(1)
+        # Resolve target artist
+        target_id, target_name = _resolve_target_artist(
+            target_name=args.target if hasattr(args, "target") else None,
+            target_id=args.target_id if hasattr(args, "target_id") else None,
+            refresh_cache=args.refresh_cache,
+        )
 
         print(f"Source: {source_name} (id: {source_id})")
-        print(f"Target: {drake_name} (id: {drake_id})")
+        print(f"Target: {target_name} (id: {target_id})")
 
         if args.widen:
             # Progressive widening mode: 3 phases
             path = _compute_widening(
                 source_id=source_id,
-                target_id=drake_id,
+                target_id=target_id,
                 source_name=source_name,
-                target_name=drake_name,
+                target_name=target_name,
                 max_depth=args.max_depth,
                 max_nodes=args.max_nodes,
             )
@@ -456,14 +536,14 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
             )
             path, stats = shortest_path(
                 source_artist_id=source_id,
-                target_artist_id=drake_id,
+                target_artist_id=target_id,
                 max_depth=args.max_depth,
                 max_nodes=args.max_nodes,
                 max_tracks=args.max_tracks,
             )
 
             if path is None:
-                print(f"No path found from {source_name} to {drake_name} within limits.")
+                print(f"No path found from {source_name} to {target_name} within limits.")
                 raise SystemExit(1)
 
             print(f"\nPath found ({len(path)} steps):")
@@ -596,9 +676,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     compute = subparsers.add_parser(
         "compute",
-        help="Compute shortest path from an artist to Drake.",
+        help="Compute shortest path from a source artist to a target artist.",
     )
     compute.add_argument("name", help="Source artist name.")
+    compute.add_argument(
+        "--target",
+        type=str,
+        default="Drake",
+        help="Target artist name to search for (default: 'Drake').",
+    )
+    compute.add_argument(
+        "--target-id",
+        type=str,
+        default=None,
+        help="Target artist ID (skips name search if provided).",
+    )
     compute.add_argument(
         "--max-depth",
         type=int,
