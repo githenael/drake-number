@@ -611,15 +611,15 @@ def _compute_widening(
             print(f"  ✓ Path found: {path_length} steps")
             best_path = path
 
-            # Stop early if path is very short
-            if path_length <= 2:
-                print(f"\n  Early stop: path length {path_length} <= 2")
+            # Stop early only if we found a direct connection (path length 1)
+            if path_length <= 1:
+                print(f"\n  Early stop: direct connection found (path length {path_length})")
                 break
 
             # Next phase should search for shorter paths
             current_max_depth = min(current_max_depth, path_length - 1)
-            if current_max_depth < 2:
-                print(f"\n  Stopping: max_depth would be < 2")
+            if current_max_depth < 1:
+                print(f"\n  Stopping: max_depth would be < 1")
                 break
         else:
             print(f"  ✗ No path found")
