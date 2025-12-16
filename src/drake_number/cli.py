@@ -383,6 +383,113 @@ def _cmd_find_collab(args: argparse.Namespace) -> NoReturn:
         raise SystemExit(1)
 
 
+def _cmd_edge(args: argparse.Namespace) -> NoReturn:
+    """
+    Debug command to check if an edge exists between two artists.
+    
+    Uses the same neighbor generation code path as compute to verify edges.
+    """
+    _load_credentials(getattr(args, "credentials", None), getattr(args, "env_file", None))
+
+    try:
+        # Resolve artist A
+        artist_a_results = search_artist(
+            args.artist_a, limit=1, refresh_cache=args.refresh_cache
+        )
+        if not artist_a_results:
+            print(f"No artist found matching {args.artist_a!r}.")
+            raise SystemExit(1)
+
+        artist_a = artist_a_results[0]
+        artist_a_name = artist_a.get("name")
+        artist_a_id = artist_a.get("id")
+
+        if not artist_a_id:
+            print(f"Artist A '{args.artist_a}' has no id.")
+            raise SystemExit(1)
+
+        # Resolve artist B
+        artist_b_results = search_artist(
+            args.artist_b, limit=1, refresh_cache=args.refresh_cache
+        )
+        if not artist_b_results:
+            print(f"No artist found matching {args.artist_b!r}.")
+            raise SystemExit(1)
+
+        artist_b = artist_b_results[0]
+        artist_b_name = artist_b.get("name")
+        artist_b_id = artist_b.get("id")
+
+        if not artist_b_id:
+            print(f"Artist B '{args.artist_b}' has no id.")
+            raise SystemExit(1)
+
+        print(f"Artist A: {artist_a_name} (id: {artist_a_id})")
+        print(f"Artist B: {artist_b_name} (id: {artist_b_id})")
+        print()
+
+        # Build neighbors for artist A using the same code path as compute
+        from .spotify_client import get_artist_neighbors
+
+        # Track how many tracks were processed
+        # We need to manually count since get_artist_neighbors doesn't return this
+        # So we'll fetch tracks first to count them
+        track_ids = get_artist_track_ids(
+            artist_a_id,
+            max_tracks=args.max_tracks,
+            market=args.market,
+            include_groups=args.include_groups,
+            refresh_cache=args.refresh_cache,
+        )
+
+        if not track_ids:
+            print(f"No tracks found for {artist_a_name}.")
+            print("Edge not found: No tracks to process.")
+            raise SystemExit(0)
+
+        # Fetch tracks to count how many were processed (where artist A is actually on the track)
+        tracks = get_tracks_batch(track_ids)
+        tracks_processed = 0
+        for track in tracks:
+            if not isinstance(track, dict):
+                continue
+            artists_on_track = track.get("artists", []) or []
+            # Check if artist A is on this track
+            for artist in artists_on_track:
+                if not isinstance(artist, dict):
+                    continue
+                if artist.get("id") == artist_a_id:
+                    tracks_processed += 1
+                    break
+
+        # Now get neighbors using the same function compute uses
+        neighbors = get_artist_neighbors(
+            artist_a_id,
+            max_tracks=args.max_tracks,
+            include_groups=args.include_groups,
+            market=args.market,
+            refresh_cache=args.refresh_cache,
+        )
+
+        # Check if artist B is in the neighbor map
+        if artist_b_id in neighbors:
+            edge_info = neighbors[artist_b_id]
+            track_name = edge_info.get("track_name", "")
+            track_id = edge_info.get("track_id", "")
+            print(f"✓ Edge found!")
+            print(f"  Connecting track: '{track_name}'")
+            print(f"  Track ID: {track_id}")
+        else:
+            print("✗ Edge not found")
+            print(f"  Tracks processed: {tracks_processed}")
+            print(f"  Neighbors produced: {len(neighbors)}")
+
+        raise SystemExit(0)
+    except (SpotifyRateLimited, SpotifyFetchFailed) as exc:
+        print(f"\nError: {exc}")
+        raise SystemExit(1)
+
+
 def _compute_widening(
     source_id: str,
     target_id: str,
@@ -916,6 +1023,50 @@ def build_parser() -> argparse.ArgumentParser:
         "Overrides default .env file.",
     )
     find_collab.set_defaults(func=_cmd_find_collab)
+
+    edge = subparsers.add_parser(
+        "edge",
+        help="Debug command to check if an edge exists between two artists (uses same code path as compute).",
+    )
+    edge.add_argument("artist_a", help="First artist name (Artist A).")
+    edge.add_argument("artist_b", help="Second artist name (Artist B).")
+    edge.add_argument(
+        "--include-groups",
+        type=str,
+        default="album,single,appears_on,compilation",
+        help="Album types to include (default: 'album,single,appears_on,compilation').",
+    )
+    edge.add_argument(
+        "--max-tracks",
+        type=int,
+        default=100,
+        help="Maximum number of tracks to fetch for Artist A (default: 100).",
+    )
+    edge.add_argument(
+        "--market",
+        type=str,
+        default="US",
+        help="Market code for track availability (default: 'US').",
+    )
+    edge.add_argument(
+        "--refresh-cache",
+        action="store_true",
+        help="Bypass cache and fetch fresh data from Spotify.",
+    )
+    edge.add_argument(
+        "--credentials",
+        choices=["main", "dev"],
+        default="main",
+        help="Which credential set to use: 'main' (default) or 'dev'. "
+        "Dev uses SPOTIFY_CLIENT_ID_DEV and SPOTIFY_CLIENT_SECRET_DEV.",
+    )
+    edge.add_argument(
+        "--env-file",
+        type=str,
+        help="Path to a specific .env file to load (e.g., .env.dev). "
+        "Overrides default .env file.",
+    )
+    edge.set_defaults(func=_cmd_edge)
 
     return parser
 

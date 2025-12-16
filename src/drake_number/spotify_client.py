@@ -847,6 +847,8 @@ def get_artist_neighbors(
     artist_id: str,
     max_tracks: int = 100,
     include_groups: str = "album,single,appears_on,compilation",
+    market: str = "US",
+    refresh_cache: bool = False,
 ) -> Dict[str, Dict[str, str]]:
     """
     Get neighbors for an artist by fetching their tracks and building connections.
@@ -854,7 +856,11 @@ def get_artist_neighbors(
     Returns a dict: {neighbor_artist_id: {track_id: str, track_name: str}}
     """
     track_ids = get_artist_track_ids(
-        artist_id, max_tracks=max_tracks, include_groups=include_groups
+        artist_id,
+        max_tracks=max_tracks,
+        include_groups=include_groups,
+        market=market,
+        refresh_cache=refresh_cache,
     )
     if not track_ids:
         return {}

@@ -50,7 +50,11 @@ def shortest_path(
             return get_neighbors_fn(artist_id)
         else:
             return get_artist_neighbors(
-                artist_id, max_tracks=max_tracks, include_groups=include_groups
+                artist_id,
+                max_tracks=max_tracks,
+                include_groups=include_groups,
+                market="US",  # BFS uses default market
+                refresh_cache=False,  # BFS doesn't bypass cache
             )
 
     # Cache artist names to avoid repeated API calls
