@@ -1,4 +1,8 @@
 {
+  "build": {
+    "builder": "NIXPACKS",
+    "buildCommand": "pip install -e ."
+  },
   "deploy": {
     "startCommand": "uvicorn drake_number.api:app --host 0.0.0.0 --port $PORT"
   }
