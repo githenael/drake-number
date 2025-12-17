@@ -209,3 +209,215 @@ def get_artist_name(artist_id: str) -> str:
     except Exception:
         return artist_id
 
+
+def refine_path_subpaths(
+    path: List[Dict[str, str]],
+    source_id: str,
+    target_id: str,
+    max_depth: int = 6,
+    max_nodes: int = 20000,
+    max_tracks: int = 400,
+    include_groups: str = "album,single,appears_on,compilation",
+    market: str = "US",
+    time_budget_seconds: float = 8.0,
+    max_intermediate_nodes: int = 10,
+    max_pair_checks: int = 30,
+) -> Tuple[List[Dict[str, str]], Optional[str]]:
+    """
+    Refine a path by replacing subpaths with shorter alternatives.
+    
+    For each intermediate node v in the path:
+    - Compute shortest path source -> v and v -> target
+    - If len(source->v) + len(v->target) < len(current_path), use the stitched path
+    
+    Also considers pairs of intermediate nodes (vi, vj) for subpath replacement.
+    
+    Args:
+        path: List of path steps, each with "artist_name", "next_artist_name", etc.
+        source_id: Source artist ID
+        target_id: Target artist ID
+        max_depth: Maximum depth for BFS searches
+        max_nodes: Maximum nodes to explore per BFS search
+        max_tracks: Maximum tracks per artist for neighbor computation
+        include_groups: Album types to include
+        market: Market code
+        time_budget_seconds: Maximum time to spend on refinement (default 8 seconds)
+        max_intermediate_nodes: Maximum number of intermediate nodes to check (default 10)
+        max_pair_checks: Maximum number of node pairs to check (default 30)
+    
+    Returns:
+        Tuple of (refined_path, improvement_description)
+        improvement_description is None if no improvement found, otherwise describes the improvement
+    """
+    if not path or len(path) <= 2:
+        # Path too short to refine
+        return path, None
+    
+    import time
+    from .bfs import shortest_path
+    
+    start_time = time.time()
+    
+    # Extract intermediate artist IDs from path (exclude source and target)
+    # Path format: [{"artist_name": "A", "next_artist_name": "B"}, ...]
+    intermediate_ids: List[str] = []
+    name_to_id: Dict[str, str] = {}
+    name_to_id[path[0]["artist_name"]] = source_id
+    
+    # Helper to get artist ID from name
+    def get_id_from_name(name: str) -> Optional[str]:
+        if name in name_to_id:
+            return name_to_id[name]
+        try:
+            results = search_artist(name, limit=1, refresh_cache=False)
+            if results and len(results) > 0:
+                artist_id = results[0].get("id")
+                if artist_id:
+                    name_to_id[name] = artist_id
+                    return artist_id
+        except Exception:
+            pass
+        return None
+    
+    # Extract all intermediate artist IDs (skip source and target)
+    for step in path[:-1]:  # Exclude last step (target)
+        next_name = step.get("next_artist_name")
+        if next_name:
+            artist_id = get_id_from_name(next_name)
+            if artist_id and artist_id != source_id and artist_id != target_id:
+                intermediate_ids.append(artist_id)
+    
+    # Limit intermediate nodes to check
+    intermediate_ids = intermediate_ids[:max_intermediate_nodes]
+    
+    if not intermediate_ids:
+        return path, None
+    
+    # In-memory cache for subpath results: (u, v) -> (path, length)
+    path_cache: Dict[Tuple[str, str], Tuple[Optional[List[Dict[str, str]]], int]] = {}
+    
+    def get_cached_path(u_id: str, v_id: str) -> Tuple[Optional[List[Dict[str, str]]], int]:
+        """Get cached path or compute and cache it."""
+        cache_key = (u_id, v_id)
+        if cache_key in path_cache:
+            return path_cache[cache_key]
+        
+        # Check time budget
+        if time.time() - start_time > time_budget_seconds:
+            # Out of time, return None to indicate no path found
+            path_cache[cache_key] = (None, float('inf'))
+            return None, float('inf')
+        
+        try:
+            subpath, _ = shortest_path(
+                source_artist_id=u_id,
+                target_artist_id=v_id,
+                max_depth=max_depth,
+                max_nodes=max_nodes,
+                max_tracks=max_tracks,
+                include_groups=include_groups,
+                market=market,
+            )
+            path_length = len(subpath) if subpath else float('inf')
+            path_cache[cache_key] = (subpath, path_length)
+            return subpath, path_length
+        except Exception:
+            # If path search fails, cache as no path
+            path_cache[cache_key] = (None, float('inf'))
+            return None, float('inf')
+    
+    # Try single intermediate node refinement: source -> v -> target
+    best_path = path
+    best_length = len(path)
+    improvement_desc = None
+    
+    for v_id in intermediate_ids:
+        # Check time budget
+        if time.time() - start_time > time_budget_seconds:
+            break
+        
+        # Get paths: source -> v and v -> target
+        path_to_v, len_to_v = get_cached_path(source_id, v_id)
+        path_from_v, len_from_v = get_cached_path(v_id, target_id)
+        
+        if path_to_v and path_from_v:
+            # Stitch paths together
+            # path_to_v ends with a step where next_artist_name is v
+            # path_from_v starts with a step where artist_name is v
+            # They connect correctly, so just concatenate
+            stitched = path_to_v + path_from_v
+            stitched_length = len(stitched)
+            
+            if stitched_length < best_length:
+                best_path = stitched
+                best_length = stitched_length
+                # Get artist name for description
+                try:
+                    v_name = get_artist_name(v_id)
+                    improvement_desc = f"via anchor {v_name}"
+                except Exception:
+                    improvement_desc = f"via intermediate node"
+    
+    # Try pair refinement: check pairs (vi, vj) for subpath replacement
+    # Limit number of pairs to check
+    pair_checks = 0
+    for i, vi_id in enumerate(intermediate_ids):
+        if pair_checks >= max_pair_checks:
+            break
+        if time.time() - start_time > time_budget_seconds:
+            break
+        
+        for j, vj_id in enumerate(intermediate_ids[i+1:], start=i+1):
+            if pair_checks >= max_pair_checks:
+                break
+            if time.time() - start_time > time_budget_seconds:
+                break
+            
+            pair_checks += 1
+            
+            # Find positions of vi and vj in the original path
+            vi_pos = None
+            vj_pos = None
+            current_id = source_id
+            for pos, step in enumerate(path):
+                next_name = step.get("next_artist_name")
+                if next_name:
+                    next_id = get_id_from_name(next_name)
+                    if next_id == vi_id:
+                        vi_pos = pos
+                    if next_id == vj_id:
+                        vj_pos = pos
+                    current_id = next_id
+            
+            if vi_pos is None or vj_pos is None or vj_pos <= vi_pos:
+                continue
+            
+            # Get subpath vi -> vj
+            subpath_vi_vj, len_vi_vj = get_cached_path(vi_id, vj_id)
+            
+            # Calculate number of steps being replaced: from step vi_pos to step vj_pos (inclusive)
+            # This is (vj_pos - vi_pos + 1) steps
+            original_segment_length = vj_pos - vi_pos + 1
+            
+            if subpath_vi_vj and len_vi_vj < original_segment_length:
+                # Found shorter subpath! Replace segment vi_pos to vj_pos (inclusive)
+                # Build new path: path[0:vi_pos] + subpath_vi_vj + path[vj_pos+1:]
+                new_path = path[:vi_pos] + subpath_vi_vj + path[vj_pos+1:]
+                new_length = len(new_path)
+                
+                if new_length < best_length:
+                    best_path = new_path
+                    best_length = new_length
+                    try:
+                        vi_name = get_artist_name(vi_id)
+                        vj_name = get_artist_name(vj_id)
+                        improvement_desc = f"via subpath {vi_name} -> {vj_name}"
+                    except Exception:
+                        improvement_desc = f"via subpath replacement"
+    
+    # Only return improved path if it's actually shorter
+    if best_length < len(path):
+        return best_path, improvement_desc
+    
+    return path, None
+

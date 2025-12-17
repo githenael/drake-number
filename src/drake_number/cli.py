@@ -1182,6 +1182,37 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                     next_artist = step.get("next_artist_name")
                     print(f"  {idx}. {artist_name} -> {next_artist} via '{via_track}'")
 
+        # Run subpath refinement if requested
+        use_refine = getattr(args, "refine", False)
+        if use_refine and path:
+            from .path_refinement import refine_path_subpaths
+            
+            original_length = len(path)
+            if not getattr(args, "json", False):
+                print(f"\nRunning subpath refinement...")
+            
+            # Use Phase 3 parameters for refinement (most permissive)
+            refined_path, improvement_desc = refine_path_subpaths(
+                path=path,
+                source_id=source_id,
+                target_id=target_id,
+                max_depth=args.max_depth,
+                max_nodes=args.max_nodes,
+                max_tracks=400,  # Phase 3 max_tracks
+                include_groups="album,single,appears_on,compilation",  # Phase 3 include_groups
+                market=getattr(args, "market", "US"),
+                time_budget_seconds=8.0,
+            )
+            
+            if len(refined_path) < original_length and improvement_desc:
+                path = refined_path
+                if not getattr(args, "json", False):
+                    print(
+                        f"Refinement improved path from {original_length} steps → {len(refined_path)} steps {improvement_desc}"
+                    )
+            elif not getattr(args, "json", False):
+                print(f"Refinement did not find any improvements.")
+
         # Output JSON if requested
         if getattr(args, "json", False):
             json_output = _format_json_output(
@@ -1420,6 +1451,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--json",
         action="store_true",
         help="Output results as machine-readable JSON instead of formatted text.",
+    )
+    compute.add_argument(
+        "--refine",
+        action="store_true",
+        default=False,
+        help="Run subpath refinement after search completes. "
+        "Attempts to shorten the found path by replacing subpaths with shorter alternatives. "
+        "This can find paths that are shorter than the initial BFS result, but adds significant runtime. "
+        "Only effective when used with --widen.",
     )
     compute.set_defaults(func=_cmd_compute)
 
