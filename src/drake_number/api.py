@@ -3,10 +3,13 @@ import json
 import time
 from typing import Any, Dict, List, Optional, Literal
 
-from fastapi import FastAPI, HTTPException, Query, status
+from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 
 from .cli import (
     _format_json_output,
@@ -35,6 +38,11 @@ app = FastAPI(
     version="0.1.0",
 )
 
+# Initialize rate limiter (per-IP)
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
 # Add CORS middleware to allow requests from frontend
 app.add_middleware(
     CORSMiddleware,
@@ -43,6 +51,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Server-side maximums (caps that override client input)
+MAX_DEPTH_CAP = 8  # Server-side cap for max_depth
+MAX_NODES_CAP = 50000  # Server-side cap for max_nodes
+MAX_TRACKS_CAP = 400  # Server-side cap for max_tracks
 
 
 # Request/Response models
@@ -60,9 +73,9 @@ class ComputeRequest(BaseModel):
         description="Target artist (default: Drake)"
     )
     mode: Literal["fast", "widen"] = Field("fast", description="Search mode: fast or widen")
-    max_depth: int = Field(6, ge=1, le=10, description="Maximum BFS depth")
-    max_nodes: int = Field(20000, ge=1, le=100000, description="Maximum nodes to expand")
-    max_tracks: Optional[int] = Field(None, ge=1, le=500, description="Max tracks per artist (fast mode only)")
+    max_depth: int = Field(6, ge=1, le=20, description="Maximum BFS depth (server cap: 8)")
+    max_nodes: int = Field(20000, ge=1, le=200000, description="Maximum nodes to expand (server cap: 50000)")
+    max_tracks: Optional[int] = Field(None, ge=1, le=1000, description="Max tracks per artist (server cap: 400, fast mode only)")
     include_groups: Optional[str] = Field(None, description="Album types (fast mode only)")
     market: str = Field("US", description="Market code for track availability")
     refine: bool = Field(True, description="Enable subpath refinement to find shorter paths")
@@ -118,7 +131,9 @@ async def get_artist_by_id(artist_id: str):
 
 
 @app.get("/api/search")
+@limiter.limit("30/minute")  # 30 searches per minute per IP
 async def search_artists(
+    request: Request,
     q: str = Query(..., description="Search query string"),
     limit: int = Query(8, ge=1, le=50, description="Maximum number of results"),
     market: str = Query("US", description="Market code for search"),
@@ -237,7 +252,11 @@ async def search_artists(
 
 
 @app.post("/api/compute", response_model=None)
-async def compute_path(request: ComputeRequest):
+@limiter.limit("10/minute")  # 10 compute requests per minute per IP
+async def compute_path(
+    http_request: Request,
+    request: ComputeRequest,
+):
     """
     Compute shortest collaboration path between two artists.
     
@@ -324,20 +343,77 @@ async def compute_path(request: ComputeRequest):
             )
             target_name = target_name_resolved
         
+        # Apply server-side caps (override client input if necessary)
+        actual_max_depth = min(request.max_depth, MAX_DEPTH_CAP)
+        actual_max_nodes = min(request.max_nodes, MAX_NODES_CAP)
+        actual_max_tracks = min(request.max_tracks, MAX_TRACKS_CAP) if request.max_tracks else None
+        
+        # Validate that server-side caps were not exceeded
+        if request.max_depth > MAX_DEPTH_CAP:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={
+                    "code": "LIMIT_EXCEEDED",
+                    "message": f"max_depth exceeds server limit of {MAX_DEPTH_CAP}",
+                    "details": f"Requested: {request.max_depth}, Server cap: {MAX_DEPTH_CAP}",
+                    "error": f"max_depth ({request.max_depth}) exceeds server limit ({MAX_DEPTH_CAP})",
+                    "error_type": "limit_exceeded",
+                    "source": None,
+                    "target": None,
+                    "steps": 0,
+                    "path": [],
+                    "stats": {},
+                }
+            )
+        
+        if request.max_nodes > MAX_NODES_CAP:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={
+                    "code": "LIMIT_EXCEEDED",
+                    "message": f"max_nodes exceeds server limit of {MAX_NODES_CAP}",
+                    "details": f"Requested: {request.max_nodes}, Server cap: {MAX_NODES_CAP}",
+                    "error": f"max_nodes ({request.max_nodes}) exceeds server limit ({MAX_NODES_CAP})",
+                    "error_type": "limit_exceeded",
+                    "source": None,
+                    "target": None,
+                    "steps": 0,
+                    "path": [],
+                    "stats": {},
+                }
+            )
+        
+        if request.max_tracks and request.max_tracks > MAX_TRACKS_CAP:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={
+                    "code": "LIMIT_EXCEEDED",
+                    "message": f"max_tracks exceeds server limit of {MAX_TRACKS_CAP}",
+                    "details": f"Requested: {request.max_tracks}, Server cap: {MAX_TRACKS_CAP}",
+                    "error": f"max_tracks ({request.max_tracks}) exceeds server limit ({MAX_TRACKS_CAP})",
+                    "error_type": "limit_exceeded",
+                    "source": None,
+                    "target": None,
+                    "steps": 0,
+                    "path": [],
+                    "stats": {},
+                }
+            )
+        
         # Track start time
         start_time = time.time()
         
         # Determine search mode
         use_widen = request.mode == "widen"
         
-        # Check compute result cache first
+        # Check compute result cache first (using actual capped values)
         cached_result = cache.get_compute_result_cache(
             source_id=source_id,
             target_id=target_id,
             mode=request.mode,
-            max_depth=request.max_depth,
-            max_nodes=request.max_nodes,
-            max_tracks=None if use_widen else request.max_tracks,
+            max_depth=actual_max_depth,
+            max_nodes=actual_max_nodes,
+            max_tracks=None if use_widen else actual_max_tracks,
             include_groups=None if use_widen else _normalize_include_groups(
                 request.include_groups or "album,single"
             ),
@@ -400,14 +476,14 @@ async def compute_path(request: ComputeRequest):
                     phases=phases_info,
                     enrich_images=True,  # Enable image enrichment for API responses
                 ))
-                # Cache the direct connection result
+                # Cache the direct connection result (using actual capped values)
                 cache.set_compute_result_cache(
                     source_id=source_id,
                     target_id=target_id,
                     mode=request.mode,
-                    max_depth=request.max_depth,
-                    max_nodes=request.max_nodes,
-                    max_tracks=max_tracks,
+                    max_depth=actual_max_depth,
+                    max_nodes=actual_max_nodes,
+                    max_tracks=actual_max_tracks if actual_max_tracks else max_tracks,
                     include_groups=include_groups,
                     market=request.market,
                     refine=request.refine,
@@ -463,8 +539,8 @@ async def compute_path(request: ComputeRequest):
                     target_id=target_id,
                     source_name=source_name,
                     target_name=target_name,
-                    max_depth=request.max_depth,
-                    max_nodes=request.max_nodes,
+                    max_depth=actual_max_depth,
+                    max_nodes=actual_max_nodes,
                     market=request.market,
                     json_mode=True,  # Suppress output
                 )
@@ -482,9 +558,9 @@ async def compute_path(request: ComputeRequest):
                 path, stats = shortest_path(
                     source_artist_id=source_id,
                     target_artist_id=target_id,
-                    max_depth=request.max_depth,
-                    max_nodes=request.max_nodes,
-                    max_tracks=max_tracks,
+                    max_depth=actual_max_depth,
+                    max_nodes=actual_max_nodes,
+                    max_tracks=actual_max_tracks if actual_max_tracks else max_tracks,
                     include_groups=include_groups,
                     market=request.market,
                 )
@@ -505,14 +581,14 @@ async def compute_path(request: ComputeRequest):
                         duration=duration,
                         phases=phases_info,
                     ))
-                    # Cache no-path result
+                    # Cache no-path result (using actual capped values)
                     cache.set_compute_result_cache(
                         source_id=source_id,
                         target_id=target_id,
                         mode=request.mode,
-                        max_depth=request.max_depth,
-                        max_nodes=request.max_nodes,
-                        max_tracks=max_tracks,
+                        max_depth=actual_max_depth,
+                        max_nodes=actual_max_nodes,
+                        max_tracks=actual_max_tracks if actual_max_tracks else max_tracks,
                         include_groups=include_groups,
                         market=request.market,
                         refine=request.refine,
@@ -571,9 +647,9 @@ async def compute_path(request: ComputeRequest):
                     path=path,
                     source_id=source_id,
                     target_id=target_id,
-                    max_depth=request.max_depth,
-                    max_nodes=request.max_nodes,
-                    max_tracks=400,  # Phase 3 max_tracks for refinement
+                    max_depth=actual_max_depth,
+                    max_nodes=actual_max_nodes,
+                    max_tracks=min(400, MAX_TRACKS_CAP),  # Phase 3 max_tracks for refinement, capped
                     include_groups="album,single,appears_on,compilation",  # Phase 3 include_groups
                     market=request.market,
                     time_budget_seconds=8.0,
@@ -605,14 +681,14 @@ async def compute_path(request: ComputeRequest):
         if refinement_applied:
             result["refinement_applied"] = True
         
-        # Cache the result
+        # Cache the result (using actual capped values)
         cache.set_compute_result_cache(
             source_id=source_id,
             target_id=target_id,
             mode=request.mode,
-            max_depth=request.max_depth,
-            max_nodes=request.max_nodes,
-            max_tracks=None if use_widen else request.max_tracks,
+            max_depth=actual_max_depth,
+            max_nodes=actual_max_nodes,
+            max_tracks=None if use_widen else actual_max_tracks,
             include_groups=None if use_widen else _normalize_include_groups(
                 request.include_groups or "album,single"
             ),
