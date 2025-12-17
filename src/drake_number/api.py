@@ -330,6 +330,24 @@ async def compute_path(request: ComputeRequest):
         # Determine search mode
         use_widen = request.mode == "widen"
         
+        # Check compute result cache first
+        cached_result = cache.get_compute_result_cache(
+            source_id=source_id,
+            target_id=target_id,
+            mode=request.mode,
+            max_depth=request.max_depth,
+            max_nodes=request.max_nodes,
+            max_tracks=None if use_widen else request.max_tracks,
+            include_groups=None if use_widen else _normalize_include_groups(
+                request.include_groups or "album,single"
+            ),
+            market=request.market,
+            refine=request.refine,
+        )
+        if cached_result is not None:
+            # Return cached result
+            return cached_result
+        
         # Fast path: Check if target is a direct neighbor
         try:
             if use_widen:
@@ -382,6 +400,19 @@ async def compute_path(request: ComputeRequest):
                     phases=phases_info,
                     enrich_images=True,  # Enable image enrichment for API responses
                 ))
+                # Cache the direct connection result
+                cache.set_compute_result_cache(
+                    source_id=source_id,
+                    target_id=target_id,
+                    mode=request.mode,
+                    max_depth=request.max_depth,
+                    max_nodes=request.max_nodes,
+                    max_tracks=max_tracks,
+                    include_groups=include_groups,
+                    market=request.market,
+                    refine=request.refine,
+                    result=result,
+                )
                 return result
         except SpotifyRateLimited as exc:
             # Rate limited during fast path check - return error immediately
@@ -474,17 +505,30 @@ async def compute_path(request: ComputeRequest):
                         duration=duration,
                         phases=phases_info,
                     ))
-                return JSONResponse(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    content={
-                        **result,
-                        "code": "NO_PATH",
-                        "message": "No path found between artists",
-                        "details": "Try widening the search or increasing max depth.",
-                        "error": "No path found between artists",
-                        "error_type": "path_not_found",
-                    }
-                )
+                    # Cache no-path result
+                    cache.set_compute_result_cache(
+                        source_id=source_id,
+                        target_id=target_id,
+                        mode=request.mode,
+                        max_depth=request.max_depth,
+                        max_nodes=request.max_nodes,
+                        max_tracks=max_tracks,
+                        include_groups=include_groups,
+                        market=request.market,
+                        refine=request.refine,
+                        result=result,
+                    )
+                    return JSONResponse(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        content={
+                            **result,
+                            "code": "NO_PATH",
+                            "message": "No path found between artists",
+                            "details": "Try widening the search or increasing max depth.",
+                            "error": "No path found between artists",
+                            "error_type": "path_not_found",
+                        }
+                    )
         except SpotifyRateLimited as exc:
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -560,6 +604,22 @@ async def compute_path(request: ComputeRequest):
         # Add refinement info to result if applied
         if refinement_applied:
             result["refinement_applied"] = True
+        
+        # Cache the result
+        cache.set_compute_result_cache(
+            source_id=source_id,
+            target_id=target_id,
+            mode=request.mode,
+            max_depth=request.max_depth,
+            max_nodes=request.max_nodes,
+            max_tracks=None if use_widen else request.max_tracks,
+            include_groups=None if use_widen else _normalize_include_groups(
+                request.include_groups or "album,single"
+            ),
+            market=request.market,
+            refine=request.refine,
+            result=result,
+        )
         
         return result
         

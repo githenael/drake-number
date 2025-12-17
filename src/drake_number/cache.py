@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import sqlite3
@@ -7,6 +8,7 @@ from typing import Any, Dict, Iterable, Optional, Tuple
 
 
 DEFAULT_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days
+ALGO_VERSION = "1.0"  # Increment when algorithm changes to invalidate cache
 
 
 def _db_path() -> str:
@@ -90,6 +92,16 @@ def _ensure_schema() -> None:
             CREATE TABLE IF NOT EXISTS artist_neighbors (
                 cache_key TEXT PRIMARY KEY,
                 neighbors_json TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS compute_results (
+                cache_key TEXT PRIMARY KEY,
+                result_json TEXT NOT NULL,
                 updated_at REAL NOT NULL
             )
             """
@@ -327,16 +339,17 @@ def get_artist_neighbors_cache(
     include_groups: str,
     max_tracks: int,
     market: str,
+    algo_version: str = ALGO_VERSION,
     ttl_seconds: float = DEFAULT_TTL_SECONDS,
 ) -> Optional[Dict[str, Dict[str, Any]]]:
     """
     Get cached artist neighbors map.
     
-    Cache key: artist_id|include_groups|max_tracks|market
+    Cache key: artist_id|include_groups|max_tracks|market|algo_version
     Returns: {neighbor_id: {track_id, track_name, cover_url, neighbor_name, neighbor_image}} or None
     """
     _ensure_schema()
-    cache_key = f"{artist_id}|{include_groups}|{max_tracks}|{market.upper()}"
+    cache_key = f"{artist_id}|{include_groups}|{max_tracks}|{market.upper()}|{algo_version}"
     with _connect() as conn:
         cur = conn.cursor()
         cur.execute(
@@ -358,15 +371,16 @@ def set_artist_neighbors_cache(
     max_tracks: int,
     market: str,
     neighbors: Dict[str, Dict[str, Any]],
+    algo_version: str = ALGO_VERSION,
 ) -> None:
     """
     Cache artist neighbors map.
     
-    Cache key: artist_id|include_groups|max_tracks|market
+    Cache key: artist_id|include_groups|max_tracks|market|algo_version
     neighbors: {neighbor_id: {track_id, track_name, cover_url, neighbor_name, neighbor_image}}
     """
     _ensure_schema()
-    cache_key = f"{artist_id}|{include_groups}|{max_tracks}|{market.upper()}"
+    cache_key = f"{artist_id}|{include_groups}|{max_tracks}|{market.upper()}|{algo_version}"
     now = time.time()
     with _connect() as conn:
         cur = conn.cursor()
@@ -380,5 +394,156 @@ def set_artist_neighbors_cache(
             """,
             (cache_key, json.dumps(neighbors), now),
         )
+
+
+def _compute_settings_hash(
+    mode: str,
+    max_depth: int,
+    max_nodes: int,
+    max_tracks: Optional[int],
+    include_groups: Optional[str],
+    market: str,
+    refine: bool,
+) -> str:
+    """
+    Create a hash of compute settings for cache key.
+    
+    Args:
+        mode: "fast" or "widen"
+        max_depth: Maximum BFS depth
+        max_nodes: Maximum nodes to expand
+        max_tracks: Max tracks (fast mode only, None for widen)
+        include_groups: Include groups (fast mode only, None for widen)
+        market: Market code
+        refine: Whether refinement was applied
+    
+    Returns:
+        SHA256 hash of settings (first 16 chars for readability)
+    """
+    settings = {
+        "mode": mode,
+        "max_depth": max_depth,
+        "max_nodes": max_nodes,
+        "max_tracks": max_tracks,
+        "include_groups": include_groups,
+        "market": market.upper(),
+        "refine": refine,
+    }
+    settings_str = json.dumps(settings, sort_keys=True)
+    return hashlib.sha256(settings_str.encode()).hexdigest()[:16]
+
+
+def get_compute_result_cache(
+    source_id: str,
+    target_id: str,
+    mode: str,
+    max_depth: int,
+    max_nodes: int,
+    max_tracks: Optional[int],
+    include_groups: Optional[str],
+    market: str,
+    refine: bool,
+    algo_version: str = ALGO_VERSION,
+    ttl_seconds: float = DEFAULT_TTL_SECONDS,
+) -> Optional[Dict[str, Any]]:
+    """
+    Get cached compute result.
+    
+    Cache key: source_id|target_id|settings_hash|algo_version
+    Returns: Complete compute result JSON or None
+    """
+    _ensure_schema()
+    settings_hash = _compute_settings_hash(
+        mode, max_depth, max_nodes, max_tracks, include_groups, market, refine
+    )
+    cache_key = f"{source_id}|{target_id}|{settings_hash}|{algo_version}"
+    
+    with _connect() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT result_json, updated_at FROM compute_results WHERE cache_key = ?",
+            (cache_key,),
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+        result_json, updated_at = row
+        if not _is_fresh(updated_at, ttl_seconds):
+            return None
+        return json.loads(result_json)
+
+
+def set_compute_result_cache(
+    source_id: str,
+    target_id: str,
+    mode: str,
+    max_depth: int,
+    max_nodes: int,
+    max_tracks: Optional[int],
+    include_groups: Optional[str],
+    market: str,
+    refine: bool,
+    result: Dict[str, Any],
+    algo_version: str = ALGO_VERSION,
+) -> None:
+    """
+    Cache compute result.
+    
+    Cache key: source_id|target_id|settings_hash|algo_version
+    result: Complete compute result JSON
+    """
+    _ensure_schema()
+    settings_hash = _compute_settings_hash(
+        mode, max_depth, max_nodes, max_tracks, include_groups, market, refine
+    )
+    cache_key = f"{source_id}|{target_id}|{settings_hash}|{algo_version}"
+    now = time.time()
+    
+    with _connect() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO compute_results (cache_key, result_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                result_json = excluded.result_json,
+                updated_at = excluded.updated_at
+            """,
+            (cache_key, json.dumps(result), now),
+        )
+
+
+def cleanup_expired_cache(ttl_seconds: float = DEFAULT_TTL_SECONDS) -> Dict[str, int]:
+    """
+    Clean up expired cache entries from all tables.
+    
+    Returns:
+        Dict with counts of deleted entries per table
+    """
+    _ensure_schema()
+    now = time.time()
+    cutoff = now - ttl_seconds
+    
+    deleted_counts = {}
+    
+    with _connect() as conn:
+        cur = conn.cursor()
+        
+        # Clean up each table
+        tables = [
+            "artist_tracks",
+            "album_tracks",
+            "tracks",
+            "artist_search",
+            "api_search",
+            "artist_neighbors",
+            "compute_results",
+        ]
+        
+        for table in tables:
+            cur.execute(f"DELETE FROM {table} WHERE updated_at < ?", (cutoff,))
+            deleted_counts[table] = cur.rowcount
+    
+    return deleted_counts
 
 

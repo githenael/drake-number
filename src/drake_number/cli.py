@@ -6,6 +6,7 @@ from typing import Any, Callable, Dict, List, NoReturn, Optional
 
 from dotenv import load_dotenv
 
+from . import cache
 from .bfs import shortest_path
 from .spotify_client import (
     get_artist_neighbors,
@@ -1080,9 +1081,9 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                 api_stats = get_stats()
                 bfs_stats = {"nodes_visited": 2}  # Source and target
                 
+                # Cache and output direct connection result
                 if getattr(args, "json", False):
-                    # JSON output
-                    json_output = _format_json_output(
+                    json_output_str = _format_json_output(
                         source_id=source_id,
                         source_name=source_name,
                         target_id=target_id,
@@ -1093,7 +1094,20 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                         duration=duration,
                         phases=None,
                     )
-                    print(json_output)
+                    result_dict = json.loads(json_output_str)
+                    cache.set_compute_result_cache(
+                        source_id=source_id,
+                        target_id=target_id,
+                        mode="widen" if use_widen else "fast",
+                        max_depth=args.max_depth,
+                        max_nodes=args.max_nodes,
+                        max_tracks=max_tracks,
+                        include_groups=include_groups,
+                        market=market,
+                        refine=refine_enabled,
+                        result=result_dict,
+                    )
+                    print(json_output_str)
                 else:
                     print(f"\n✓ Direct connection found!")
                     print(f"Path found (1 step):")
@@ -1158,7 +1172,7 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
             if path is None:
                 if getattr(args, "json", False):
                     # JSON output for no path found
-                    json_output = _format_json_output(
+                    json_output_str = _format_json_output(
                         source_id=source_id,
                         source_name=source_name,
                         target_id=target_id,
@@ -1169,7 +1183,21 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                         duration=duration,
                         phases=phases_info,
                     )
-                    print(json_output)
+                    result_dict = json.loads(json_output_str)
+                    # Cache no-path result
+                    cache.set_compute_result_cache(
+                        source_id=source_id,
+                        target_id=target_id,
+                        mode="fast",
+                        max_depth=args.max_depth,
+                        max_nodes=args.max_nodes,
+                        max_tracks=max_tracks,
+                        include_groups=include_groups,
+                        market=market,
+                        refine=refine_enabled,
+                        result=result_dict,
+                    )
+                    print(json_output_str)
                 else:
                     print(f"No path found from {source_name} to {target_name} within limits.")
                 raise SystemExit(1)
@@ -1215,7 +1243,7 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
 
         # Output JSON if requested
         if getattr(args, "json", False):
-            json_output = _format_json_output(
+            json_output_str = _format_json_output(
                 source_id=source_id,
                 source_name=source_name,
                 target_id=target_id,
@@ -1226,7 +1254,51 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                 duration=duration,
                 phases=phases_info,
             )
-            print(json_output)
+            result_dict = json.loads(json_output_str)
+            # Cache the result
+            cache.set_compute_result_cache(
+                source_id=source_id,
+                target_id=target_id,
+                mode="widen" if use_widen else "fast",
+                max_depth=args.max_depth,
+                max_nodes=args.max_nodes,
+                max_tracks=None if use_widen else getattr(args, "max_tracks", 50),
+                include_groups=None if use_widen else _normalize_include_groups(
+                    getattr(args, "include_groups", "album,single")
+                ),
+                market=getattr(args, "market", "US"),
+                refine=refine_enabled,
+                result=result_dict,
+            )
+            print(json_output_str)
+        else:
+            # Cache the result even for non-JSON output
+            result_dict = json.loads(_format_json_output(
+                source_id=source_id,
+                source_name=source_name,
+                target_id=target_id,
+                target_name=target_name,
+                path=path,
+                stats=bfs_stats,
+                api_stats=api_stats,
+                duration=duration,
+                phases=phases_info,
+                enrich_images=False,  # Skip image enrichment for caching non-JSON results
+            ))
+            cache.set_compute_result_cache(
+                source_id=source_id,
+                target_id=target_id,
+                mode="widen" if use_widen else "fast",
+                max_depth=args.max_depth,
+                max_nodes=args.max_nodes,
+                max_tracks=None if use_widen else getattr(args, "max_tracks", 50),
+                include_groups=None if use_widen else _normalize_include_groups(
+                    getattr(args, "include_groups", "album,single")
+                ),
+                market=getattr(args, "market", "US"),
+                refine=refine_enabled,
+                result=result_dict,
+            )
 
         raise SystemExit(0)
     except SpotifyRateLimited as exc:

@@ -898,6 +898,7 @@ def get_artist_neighbors(
             include_groups=normalized_include_groups,
             max_tracks=max_tracks,
             market=market,
+            algo_version=cache.ALGO_VERSION,
         )
         if cached_neighbors is not None:
             return cached_neighbors
@@ -986,6 +987,7 @@ def get_artist_neighbors(
         max_tracks=max_tracks,
         market=market,
         neighbors=neighbors,
+        algo_version=cache.ALGO_VERSION,
     )
 
     return neighbors
