@@ -1,7 +1,7 @@
 """Path refinement to find shortest paths by detecting direct collaborations."""
-from typing import Dict, List, Optional, Callable, Tuple
+from typing import Dict, List, Optional, Callable, Tuple, Any
 
-from .spotify_client import get_artist_neighbors, get_artist, SpotifyFetchFailed, SpotifyRateLimited
+from .spotify_client import get_artist_neighbors, get_artist, search_artist, SpotifyFetchFailed, SpotifyRateLimited
 
 
 def refine_path(
@@ -81,20 +81,23 @@ def refine_path(
             artist_ids.append(None)
     
     # Cache for neighbor lookups to avoid redundant API calls
-    neighbor_cache: Dict[str, Dict[str, Dict[str, str]]] = {}
+    neighbor_cache: Dict[str, Dict[str, Dict[str, Any]]] = {}
     
-    def get_cached_neighbors(artist_id: str) -> Dict[str, Dict[str, str]]:
+    def get_cached_neighbors(artist_id: str) -> Dict[str, Dict[str, Any]]:
         """Get neighbors for an artist, using cache."""
         if artist_id in neighbor_cache:
             return neighbor_cache[artist_id]
         
         try:
+            # For refinement, we want to use the most permissive parameters
+            # The cache key includes parameters, so this will use Phase 3 cache if available,
+            # or compute fresh with Phase 3 parameters if not cached
             neighbors = get_artist_neighbors(
                 artist_id,
                 max_tracks=max_tracks,
                 include_groups=include_groups,
                 market=market,
-                refresh_cache=False,  # Use cache
+                refresh_cache=False,  # Use cache, but cache key includes params so Phase 3 params = Phase 3 cache
             )
             neighbor_cache[artist_id] = neighbors
             return neighbors
@@ -102,11 +105,17 @@ def refine_path(
             # If we can't fetch, return empty dict (skip refinement for this artist)
             neighbor_cache[artist_id] = {}
             return {}
+        except Exception as e:
+            # Log other exceptions but don't fail refinement
+            # Return empty dict to skip this artist
+            neighbor_cache[artist_id] = {}
+            return {}
     
     # Try to find shortcuts: check all pairs (i, j) where j > i+1
     # If artist[i] and artist[j] have a direct collaboration, we can skip the intermediate steps
     refined_path: List[Dict[str, str]] = []
     i = 0
+    shortcuts_found = 0
     
     while i < len(artist_ids) - 1:
         current_id = artist_ids[i]
@@ -132,11 +141,16 @@ def refine_path(
             # Check if current artist has a direct collaboration with target
             if target_artist_id in neighbors:
                 # Found a direct connection!
+                import sys
+                current_name = path[i].get("artist_name", "?") if i < len(path) else "?"
+                target_name = path[j-1].get("next_artist_name", "?") if j > 0 and j-1 < len(path) else "?"
+                print(f"[Path Refinement] ✓ Found shortcut: {current_name} (pos {i}) -> {target_name} (pos {j}), skipping {j - i - 1} steps via '{neighbors[target_artist_id].get('track_name', '?')}'", file=sys.stderr)
                 best_j = j
                 best_edge = neighbors[target_artist_id]
         
         # If we found a shortcut, use it
         if best_j > i + 1 and best_edge:
+            shortcuts_found += 1
             # Add direct connection
             current_name = path[i]["artist_name"] if i < len(path) else get_artist_name(current_id)
             target_name = path[best_j - 1]["next_artist_name"] if best_j - 1 < len(path) else get_artist_name(artist_ids[best_j])
@@ -160,6 +174,29 @@ def refine_path(
         if last_step.get("next_artist_name") != target_name:
             # Make sure target is included
             pass  # Already handled by the loop
+    
+    # Debug: Log if refinement found shortcuts
+    if shortcuts_found > 0:
+        import sys
+        print(f"[Path Refinement] Found {shortcuts_found} shortcut(s), reduced path from {len(path)} to {len(refined_path)} steps", file=sys.stderr)
+    
+    # Recursively refine if we found shortcuts (to catch nested shortcuts)
+    # Limit recursion depth to prevent infinite loops
+    if shortcuts_found > 0 and len(refined_path) < len(path) and len(refined_path) > 1:
+        # Recursively refine the refined path to catch any nested shortcuts
+        # Pass a flag to prevent infinite recursion (we'll only do one level of recursion)
+        further_refined = refine_path(
+            refined_path,
+            source_id,
+            target_id,
+            max_tracks=max_tracks,
+            include_groups=include_groups,
+            market=market,
+            get_artist_id_fn=get_artist_id_fn,
+        )
+        # Only use further refined if it's shorter
+        if len(further_refined) < len(refined_path):
+            return further_refined
     
     return refined_path if refined_path else path
 

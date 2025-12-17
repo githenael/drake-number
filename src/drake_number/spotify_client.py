@@ -879,15 +879,30 @@ def get_artist_neighbors(
     include_groups: str = "album,single,appears_on,compilation",
     market: str = "US",
     refresh_cache: bool = False,
-) -> Dict[str, Dict[str, str]]:
+) -> Dict[str, Dict[str, Any]]:
     """
     Get neighbors for an artist by fetching their tracks and building connections.
+    
+    Uses cache if available (unless refresh_cache=True). If not cached, computes
+    neighbors and stores them in cache.
 
-    Returns a dict: {neighbor_artist_id: {track_id: str, track_name: str}}
+    Returns a dict: {neighbor_artist_id: {track_id, track_name, cover_url, neighbor_name, neighbor_image}}
     """
     # Normalize include_groups for consistent caching
     normalized_include_groups = _normalize_include_groups(include_groups)
     
+    # Check cache first (unless refresh_cache is True)
+    if not refresh_cache:
+        cached_neighbors = cache.get_artist_neighbors_cache(
+            artist_id=artist_id,
+            include_groups=normalized_include_groups,
+            max_tracks=max_tracks,
+            market=market,
+        )
+        if cached_neighbors is not None:
+            return cached_neighbors
+    
+    # Not in cache or refresh_cache=True - compute neighbors
     track_ids = get_artist_track_ids(
         artist_id,
         max_tracks=max_tracks,
@@ -900,24 +915,32 @@ def get_artist_neighbors(
 
     # Fetch all tracks in batch (uses cache and only requests missing ones)
     tracks = get_tracks_batch(track_ids)
-    neighbors: Dict[str, Dict[str, str]] = {}
+    neighbors: Dict[str, Dict[str, Any]] = {}
+    
+    # Track which neighbor artists we need to fetch image/name for
+    neighbor_ids_to_enrich: List[str] = []
 
     for info in tracks:
         track_id = info.get("track_id")
         track_name = info.get("track_name")
+        cover_url = info.get("album_cover_url")  # Get cover URL from track
         artists_on_track = info.get("artists", []) or []
 
         # Verify the source artist is actually on this track
         # (needed because we might fetch tracks from albums where artist appears_on)
         artist_ids_on_track: List[str] = []
+        artist_names_on_track: Dict[str, str] = {}  # Map artist_id -> name
         source_is_on_track = False
         for a in artists_on_track:
             if not isinstance(a, dict):
                 continue
             aid = a.get("id")
+            aname = a.get("name")
             if not aid:
                 continue
             artist_ids_on_track.append(aid)
+            if aname:
+                artist_names_on_track[aid] = aname
             if aid == artist_id:
                 source_is_on_track = True
 
@@ -928,10 +951,42 @@ def get_artist_neighbors(
         # Connect the source artist to all other artists on this track
         for neighbor_id in artist_ids_on_track:
             if neighbor_id != artist_id and neighbor_id not in neighbors:
+                neighbor_name = artist_names_on_track.get(neighbor_id, neighbor_id)
                 neighbors[neighbor_id] = {
                     "track_id": track_id,
                     "track_name": track_name,
+                    "cover_url": cover_url,
+                    "neighbor_name": neighbor_name,
+                    "neighbor_image": None,  # Will be fetched below if needed
                 }
+                neighbor_ids_to_enrich.append(neighbor_id)
+    
+    # Fetch artist images for neighbors (batch fetch if possible, or individual)
+    # We'll fetch them lazily - for now, we can try to get from cache or make minimal calls
+    # For performance, we can batch fetch artist info, but for now let's keep it simple
+    # and fetch images only if we have a small number of neighbors
+    if neighbor_ids_to_enrich and len(neighbor_ids_to_enrich) <= 20:
+        # Fetch artist images for a reasonable number of neighbors
+        for neighbor_id in neighbor_ids_to_enrich:
+            try:
+                artist_info = get_artist(neighbor_id)
+                if artist_info:
+                    neighbors[neighbor_id]["neighbor_image"] = artist_info.get("image_url")
+                    # Update name if we got a better one from get_artist
+                    if artist_info.get("name"):
+                        neighbors[neighbor_id]["neighbor_name"] = artist_info.get("name")
+            except Exception:
+                # If we can't fetch artist info, continue with what we have
+                pass
+    
+    # Store in cache
+    cache.set_artist_neighbors_cache(
+        artist_id=artist_id,
+        include_groups=normalized_include_groups,
+        max_tracks=max_tracks,
+        market=market,
+        neighbors=neighbors,
+    )
 
     return neighbors
 

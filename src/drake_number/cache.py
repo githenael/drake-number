@@ -85,6 +85,16 @@ def _ensure_schema() -> None:
             """
         )
 
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS artist_neighbors (
+                cache_key TEXT PRIMARY KEY,
+                neighbors_json TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+
 
 def init_cache() -> None:
     """Initialise the SQLite cache schema."""
@@ -309,6 +319,66 @@ def set_api_search(
                 updated_at = excluded.updated_at
             """,
             (cache_key, json.dumps(payload), now),
+        )
+
+
+def get_artist_neighbors_cache(
+    artist_id: str,
+    include_groups: str,
+    max_tracks: int,
+    market: str,
+    ttl_seconds: float = DEFAULT_TTL_SECONDS,
+) -> Optional[Dict[str, Dict[str, Any]]]:
+    """
+    Get cached artist neighbors map.
+    
+    Cache key: artist_id|include_groups|max_tracks|market
+    Returns: {neighbor_id: {track_id, track_name, cover_url, neighbor_name, neighbor_image}} or None
+    """
+    _ensure_schema()
+    cache_key = f"{artist_id}|{include_groups}|{max_tracks}|{market.upper()}"
+    with _connect() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT neighbors_json, updated_at FROM artist_neighbors WHERE cache_key = ?",
+            (cache_key,),
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+        neighbors_json, updated_at = row
+        if not _is_fresh(updated_at, ttl_seconds):
+            return None
+        return json.loads(neighbors_json)
+
+
+def set_artist_neighbors_cache(
+    artist_id: str,
+    include_groups: str,
+    max_tracks: int,
+    market: str,
+    neighbors: Dict[str, Dict[str, Any]],
+) -> None:
+    """
+    Cache artist neighbors map.
+    
+    Cache key: artist_id|include_groups|max_tracks|market
+    neighbors: {neighbor_id: {track_id, track_name, cover_url, neighbor_name, neighbor_image}}
+    """
+    _ensure_schema()
+    cache_key = f"{artist_id}|{include_groups}|{max_tracks}|{market.upper()}"
+    now = time.time()
+    with _connect() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO artist_neighbors (cache_key, neighbors_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                neighbors_json = excluded.neighbors_json,
+                updated_at = excluded.updated_at
+            """,
+            (cache_key, json.dumps(neighbors), now),
         )
 
 

@@ -184,20 +184,27 @@ def shortest_path(
                 )
                 if path_forward:
                     # Refine the path to find any shortcuts
+                    # Use most permissive parameters for refinement to catch all possible shortcuts
+                    # (even if the path was found with restrictive parameters)
                     from .path_refinement import refine_path
                     try:
                         refined_path = refine_path(
                             path_forward,
                             source_artist_id,
                             target_artist_id,
-                            max_tracks=max_tracks,
-                            include_groups=include_groups,
+                            max_tracks=400,  # Use Phase 3 max_tracks for refinement
+                            include_groups="album,single,appears_on,compilation",  # Use Phase 3 include_groups
                             market=market,
                             get_artist_id_fn=lambda name: get_artist_id_from_name(name),
                         )
-                        path_forward = refined_path
-                    except Exception:
+                        # Only use refined path if it's actually shorter
+                        if len(refined_path) < len(path_forward):
+                            path_forward = refined_path
+                    except Exception as e:
                         # If refinement fails, use original path
+                        # Log the error for debugging (but don't fail the whole search)
+                        import sys
+                        print(f"Warning: Path refinement failed: {e}", file=sys.stderr)
                         pass
                     
                     stats = {"nodes_visited": len(visited_forward) + len(visited_backward)}
