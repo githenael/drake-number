@@ -39,163 +39,35 @@ Get your credentials from the [Spotify Developer Dashboard](https://developer.sp
 
 ## Usage
 
-### Web Interface
-
-Start the web interface for a visual, interactive experience:
-
 ```bash
-# Start with default settings (localhost:5000)
-drake-number web
-
-# Use dev credentials to avoid rate limiting
-drake-number web --credentials dev --env-file .env.dev
-
-# Custom host and port
-drake-number web --host 0.0.0.0 --port 8080
-
-# Enable debug mode for development
-drake-number web --debug
-```
-
-Then open your browser to `http://127.0.0.1:5000` (or your custom host/port) to use the visual interface.
-
-**Web Interface Features:**
-- **Visual Path Display**: Step-by-step visualization showing how artists connect through collaboration tracks
-- **Real-time Search**: Live search with loading indicators and progress feedback
-- **Comprehensive Stats**: View duration, nodes visited, API calls, and phase information
-- **Search Modes**: Toggle between fast mode (default) and widen mode for thorough searches
-- **Responsive Design**: Works seamlessly on desktop, tablet, and mobile devices
-- **Error Handling**: Clear error messages with suggestions when searches fail
-- **Modern UI**: Spotify-inspired dark theme with smooth animations
-
-**Web Interface Architecture:**
-- Built with Flask for the backend API
-- Vanilla JavaScript for frontend interactivity (no framework dependencies)
-- RESTful API endpoint (`/api/compute`) for programmatic access
-- Reuses all CLI logic for consistency and accuracy
-
-### Example Commands
-
-**Find path from Taylor Swift to Drake (via Kendrick Lamar):**
-```bash
-# Default target is Drake
+# Find path from Taylor Swift to Drake (default target)
 drake-number compute "Taylor Swift"
 
-# Explicitly specify target
-drake-number compute "Taylor Swift" --target "Drake"
-
 # Find path between any two artists
-drake-number compute "Kendrick Lamar" --target "Drake"
-```
+drake-number compute "Taylor Swift" --target "Kendrick Lamar"
 
-**Use JSON output for programmatic use:**
-```bash
+# JSON output for programmatic use
 drake-number compute "Taylor Swift" --target "Kendrick Lamar" --json
-```
 
-**Use progressive widening for thorough search:**
-```bash
+# Progressive widening for thorough search
 drake-number compute "Aminé" --target "Drake" --widen --max-depth 6
 ```
 
-**Debug commands:**
-```bash
-# Check if two artists directly collaborate
-drake-number edge "Taylor Swift" "Kendrick Lamar"
+### Search Modes
 
-# Find all collaboration tracks between two artists
-drake-number find-collab "Taylor Swift" "Kendrick Lamar"
-```
+**Fast Mode (Default)**: Searches albums/singles (50 tracks). Fast, efficient.
 
-### Fast vs Widen: Search Modes Explained
+**Widen Mode (`--widen`)**: Progressive 3-phase search (50→150→400 tracks, adds appears_on/compilations). More thorough, slower.
 
-The tool offers two search modes with different trade-offs:
+### Credentials
 
-**Fast Mode (Default)**: 
-- Searches only **albums and singles** with up to **50 tracks per artist**
-- Faster execution, fewer API calls, lower risk of rate limits
-- Best for finding common collaboration paths
-- May miss paths that require "appears_on" tracks or compilation albums
+Supports primary/secondary Spotify credential profiles via `SPOTIFY_PROFILE` env var:
+- Primary: `SPOTIFY_CLIENT_ID_PRIMARY` / `SPOTIFY_CLIENT_SECRET_PRIMARY` (or legacy `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET`)
+- Secondary: `SPOTIFY_CLIENT_ID_SECONDARY` / `SPOTIFY_CLIENT_SECRET_SECONDARY`
 
-**Widen Mode (`--widen`)**:
-- Progressive 3-phase search strategy:
-  - **Phase 1**: Albums and singles, 50 tracks (same as fast mode)
-  - **Phase 2**: Adds "appears_on" tracks, 150 tracks
-  - **Phase 3**: Adds compilation albums, 400 tracks
-- Each phase searches for shorter paths than the previous phase found
-- Stops early if a very short path (≤2 steps) is found
-- More thorough but slower, with higher API call volume
-- Use when fast mode doesn't find a path or you need the shortest possible path
+### Limitations
 
-**When to use each:**
-- Use **fast mode** for quick searches and common artists
-- Use **widen mode** when fast mode returns "No path found" or you need the absolute shortest path
-
-### Caching + Rate Limit Strategy
-
-The tool implements a multi-layered strategy to handle Spotify's rate limits efficiently:
-
-**SQLite Cache**: 
-- Caches artist search results, track payloads, and album-track mappings
-- Reduces redundant API calls when searching the same artists multiple times
-- Cache entries have TTL (time-to-live) to balance freshness with efficiency
-- Use `--refresh-cache` to bypass cache when needed
-
-**Request Throttling**:
-- Enforces a minimum delay between requests (default: 0.2s, configurable via `--request-delay`)
-- Prevents rapid-fire requests that could trigger rate limits
-- Configurable via `SPOTIFY_REQUEST_DELAY` environment variable
-
-**Intelligent Retry**:
-- Automatically retries on 429 (rate limit) responses using the `Retry-After` header
-- Exponential backoff for 5xx errors and network timeouts
-- Maximum 5 retries before failing gracefully
-- Fails fast on very long rate limits (≥60s) to avoid long waits
-
-**Batch Operations**:
-- Fetches tracks in batches of 50 (Spotify's maximum)
-- Checks cache first, only requests missing tracks
-- Minimizes network round-trips
-
-**Dual Credentials**:
-- Supports separate "main" and "dev" credential sets
-- Manually switch when one app is rate limited (use `--credentials dev --env-file .env.dev`)
-- **Important**: Manual switching only — do not automate to avoid account bans
-
-### Known Limitations
-
-**Market Availability**: 
-- Track availability varies by market (default: US)
-- Some tracks may be unavailable in certain regions
-- Use `--market` flag to specify a different market code
-
-**Catalog Completeness**:
-- Not all tracks are indexed in Spotify's catalog
-- Remixes, live versions, and alternate takes may be missing
-- Some collaborations might only exist on physical releases or other platforms
-- "Appears_on" tracks and compilation albums may not always be complete
-
-**Search Space Limits**:
-- Very popular artists can have thousands of connections, making exhaustive searches impractical
-- The tool uses `--max-nodes` (default: 20,000) and `--max-depth` (default: 6) to bound the search
-- Paths longer than 6 steps may not be found even if they exist
-
-**API Rate Limits**:
-- Even with caching and throttling, very large searches can hit rate limits
-- The tool will abort gracefully with clear error messages when rate limited
-- Consider using cached data (`--refresh-cache=false`) or reducing `--max-tracks` if rate limited frequently
-
-## Command Reference
-
-- `web [--host HOST] [--port PORT]` - Start the web interface server
-- `search <artist>` - Search for artists by name
-- `tracks <artist>` - Show tracks for an artist
-- `neighbors <artist>` - Show collaborating artists
-- `compute <artist> [--target TARGET]` - Find shortest path to target artist (default: Drake)
-- `edge <artist_a> <artist_b>` - Debug: Check if two artists directly collaborate
-- `find-collab <artist_a> <artist_b>` - Find all collaboration tracks between two artists
-
-See `drake-number --help` for full options and `drake-number compute --help` for compute-specific options.
+Track availability varies by market. Some collaborations may be missing from Spotify's catalog. Very popular artists may exceed search bounds (`--max-depth` default: 6, `--max-nodes` default: 20,000).
 
 ## Technical Details
 
