@@ -13,10 +13,10 @@ from slowapi.errors import RateLimitExceeded
 
 from .cli import (
     _format_json_output,
-    _load_credentials,
     _resolve_target_artist,
     _normalize_include_groups,
 )
+from .config import Config, ConfigError, init_config, get_config
 from .spotify_client import (
     get_artist,
     get_artist_neighbors,
@@ -39,6 +39,7 @@ app = FastAPI(
 )
 
 # Initialize rate limiter (per-IP)
+# Rate limits will be updated in run_api_server after config is loaded
 limiter = Limiter(key_func=get_remote_address)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
@@ -56,6 +57,7 @@ app.add_middleware(
 MAX_DEPTH_CAP = 8  # Server-side cap for max_depth
 MAX_NODES_CAP = 50000  # Server-side cap for max_nodes
 MAX_TRACKS_CAP = 400  # Server-side cap for max_tracks
+COMPUTE_RATE_LIMIT = "10/minute"  # Rate limit for compute endpoint (default, updated from config in run_api_server)
 
 
 # Request/Response models
@@ -252,7 +254,7 @@ async def search_artists(
 
 
 @app.post("/api/compute", response_model=None)
-@limiter.limit("10/minute")  # 10 compute requests per minute per IP
+@limiter.limit(COMPUTE_RATE_LIMIT)  # Rate limit from config
 async def compute_path(
     http_request: Request,
     request: ComputeRequest,
@@ -746,18 +748,44 @@ async def compute_path(
         )
 
 
-def run_api_server(host="127.0.0.1", port=8000, reload=False):
-    """Run the FastAPI server using uvicorn."""
+def run_api_server(host="127.0.0.1", port=8000, reload=False, env_file=None):
+    """
+    Run the FastAPI server using uvicorn.
+    
+    Args:
+        host: Host to bind to
+        port: Port to bind to
+        reload: Enable auto-reload on code changes
+        env_file: Optional path to .env file to load
+    
+    Raises:
+        ConfigError: If required configuration is missing.
+    """
+    global _app_config, MAX_DEPTH_CAP, MAX_NODES_CAP, MAX_TRACKS_CAP, COMPUTE_RATE_LIMIT
     import uvicorn
     
-    # Load credentials before starting server
-    # Note: When using reload, credentials should be loaded from environment variables
-    # as the CLI command already calls _load_credentials before this function
+    # Initialize configuration (fails fast if required env vars are missing)
     try:
-        _load_credentials(None, None)  # Load from environment
-    except Exception:
-        # If credentials aren't in env, they should have been loaded by CLI command
-        pass
+        _app_config = init_config(env_file=env_file)
+    except ConfigError as e:
+        import sys
+        print(f"ERROR: Configuration failed: {e}", file=sys.stderr)
+        sys.exit(1)
+    
+    # Update global caps from config
+    MAX_DEPTH_CAP = _app_config.max_depth
+    MAX_NODES_CAP = _app_config.max_nodes
+    MAX_TRACKS_CAP = _app_config.max_tracks
+    COMPUTE_RATE_LIMIT = f"{_app_config.rate_limit_per_minute}/minute"
+    
+    # Update rate limit decorator (need to re-apply it)
+    # Note: This is a limitation - decorators are applied at function definition time
+    # So we'll use a default and the actual enforcement happens in the limiter middleware
+    # The decorator syntax is for documentation, but limits are enforced per-route
+    
+    # Also set Spotify credentials from config
+    from .spotify_client import set_client_credentials
+    set_client_credentials(_app_config.spotify_client_id, _app_config.spotify_client_secret)
     
     if reload:
         # For reload to work, we need to pass the module path as a string

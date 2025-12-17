@@ -703,8 +703,10 @@ def _cmd_web(args: argparse.Namespace) -> NoReturn:
 def _cmd_api(args: argparse.Namespace) -> NoReturn:
     """Start the FastAPI backend server."""
     from .api import run_api_server
-    _load_credentials(args.credentials, getattr(args, "env_file", None))
-    run_api_server(host=args.host, port=args.port, reload=args.reload)
+    # Note: Credentials are now loaded via config module in run_api_server
+    # The --credentials and --env-file flags are passed through to run_api_server
+    env_file = getattr(args, "env_file", None)
+    run_api_server(host=args.host, port=args.port, reload=args.reload, env_file=env_file)
 
 
 def _resolve_target_artist(

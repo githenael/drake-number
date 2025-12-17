@@ -1,0 +1,236 @@
+"""Configuration module for drake-number.
+
+Loads and validates environment variables at startup.
+Fails fast with clear error messages if required configuration is missing.
+"""
+import logging
+import os
+from typing import Optional
+
+from dotenv import load_dotenv
+
+
+logger = logging.getLogger(__name__)
+
+
+class ConfigError(Exception):
+    """Raised when required configuration is missing or invalid."""
+    pass
+
+
+class Config:
+    """Application configuration loaded from environment variables."""
+    
+    # Required configuration
+    spotify_client_id: str
+    spotify_client_secret: str
+    cache_db_path: str  # Either SQLITE_PATH or CACHE_DB_URL (treated as SQLite path)
+    
+    # Optional configuration with defaults
+    env: str = "dev"  # dev|prod
+    rate_limit_per_minute: int = 10  # Per-IP rate limit for compute endpoint
+    max_depth: int = 8  # Server-side cap for max_depth
+    max_nodes: int = 50000  # Server-side cap for max_nodes
+    max_tracks: int = 400  # Server-side cap for max_tracks
+    
+    def __init__(self, env_file: Optional[str] = None):
+        """
+        Initialize configuration from environment variables.
+        
+        Args:
+            env_file: Optional path to .env file to load first.
+        
+        Raises:
+            ConfigError: If required configuration is missing or invalid.
+        """
+        # Load .env file if specified
+        if env_file:
+            load_dotenv(env_file, override=True)
+            logger.info(f"Loaded environment from: {env_file}")
+        else:
+            load_dotenv()
+        
+        # Load required configuration
+        self.spotify_client_id = self._get_required("SPOTIFY_CLIENT_ID")
+        self.spotify_client_secret = self._get_required("SPOTIFY_CLIENT_SECRET")
+        
+        # Cache DB path: CACHE_DB_URL takes precedence, then SQLITE_PATH, then DRAKE_CACHE_PATH, then default
+        cache_db_url = os.getenv("CACHE_DB_URL")
+        sqlite_path = os.getenv("SQLITE_PATH")
+        drake_cache_path = os.getenv("DRAKE_CACHE_PATH")
+        
+        if cache_db_url:
+            # For now, treat CACHE_DB_URL as a SQLite path (could be extended to support other DB URLs)
+            self.cache_db_path = cache_db_url
+        elif sqlite_path:
+            self.cache_db_path = sqlite_path
+        elif drake_cache_path:
+            self.cache_db_path = drake_cache_path
+        else:
+            # Default fallback
+            self.cache_db_path = "drake_cache.sqlite"
+            logger.warning(
+                "No cache DB path specified. Using default: drake_cache.sqlite. "
+                "Set CACHE_DB_URL, SQLITE_PATH, or DRAKE_CACHE_PATH to customize."
+            )
+        
+        # Load optional configuration
+        env_str = os.getenv("ENV", "dev").lower()
+        if env_str not in ("dev", "prod"):
+            raise ConfigError(
+                f"Invalid ENV value: {env_str}. Must be 'dev' or 'prod'."
+            )
+        self.env = env_str
+        
+        # Rate limit (per minute)
+        self.rate_limit_per_minute = self._get_int(
+            "RATE_LIMIT_PER_MIN", 
+            default=10,
+            min_value=1,
+            max_value=1000,
+        )
+        
+        # Server-side caps
+        self.max_depth = self._get_int(
+            "MAX_DEPTH",
+            default=8,
+            min_value=1,
+            max_value=20,
+        )
+        
+        self.max_nodes = self._get_int(
+            "MAX_NODES",
+            default=50000,
+            min_value=1,
+            max_value=1000000,
+        )
+        
+        self.max_tracks = self._get_int(
+            "MAX_TRACKS",
+            default=400,
+            min_value=1,
+            max_value=1000,
+        )
+        
+        # Log effective configuration on startup
+        self._log_configuration()
+    
+    def _get_required(self, var_name: str) -> str:
+        """Get a required environment variable."""
+        value = os.getenv(var_name)
+        if not value or not value.strip():
+            raise ConfigError(
+                f"Required environment variable {var_name} is not set. "
+                f"Please set {var_name} in your environment or .env file."
+            )
+        return value.strip()
+    
+    def _get_int(
+        self, 
+        var_name: str, 
+        default: int,
+        min_value: Optional[int] = None,
+        max_value: Optional[int] = None,
+    ) -> int:
+        """Get an optional integer environment variable with validation."""
+        value_str = os.getenv(var_name)
+        if not value_str:
+            return default
+        
+        try:
+            value = int(value_str)
+        except ValueError:
+            logger.warning(
+                f"Invalid integer value for {var_name}: {value_str}. Using default: {default}"
+            )
+            return default
+        
+        if min_value is not None and value < min_value:
+            logger.warning(
+                f"Value for {var_name} ({value}) is below minimum ({min_value}). "
+                f"Using minimum: {min_value}"
+            )
+            return min_value
+        
+        if max_value is not None and value > max_value:
+            logger.warning(
+                f"Value for {var_name} ({value}) is above maximum ({max_value}). "
+                f"Using maximum: {max_value}"
+            )
+            return max_value
+        
+        return value
+    
+    def _log_configuration(self) -> None:
+        """Log effective configuration on startup."""
+        logger.info("=" * 60)
+        logger.info("Drake Number Configuration")
+        logger.info("=" * 60)
+        logger.info(f"Environment: {self.env.upper()}")
+        logger.info(f"Spotify Client ID: {self.spotify_client_id[:8]}...")  # Only show first 8 chars for security
+        logger.info(f"Cache DB Path: {self.cache_db_path}")
+        logger.info("")
+        logger.info("Rate Limits:")
+        logger.info(f"  Compute endpoint: {self.rate_limit_per_minute} requests/minute per IP")
+        logger.info("")
+        logger.info("Server-Side Caps:")
+        logger.info(f"  MAX_DEPTH: {self.max_depth}")
+        logger.info(f"  MAX_NODES: {self.max_nodes}")
+        logger.info(f"  MAX_TRACKS: {self.max_tracks}")
+        logger.info("=" * 60)
+
+
+# Global config instance (initialized on import or via init_config)
+_config: Optional[Config] = None
+
+
+def init_config(env_file: Optional[str] = None) -> Config:
+    """
+    Initialize the global configuration.
+    
+    Args:
+        env_file: Optional path to .env file to load.
+    
+    Returns:
+        The initialized Config instance.
+    
+    Raises:
+        ConfigError: If required configuration is missing or invalid.
+    """
+    global _config
+    _config = Config(env_file=env_file)
+    return _config
+
+
+def get_config() -> Config:
+    """
+    Get the global configuration instance.
+    
+    Returns:
+        The global Config instance.
+    
+    Raises:
+        ConfigError: If configuration has not been initialized.
+    """
+    if _config is None:
+        raise ConfigError(
+            "Configuration not initialized. Call init_config() first."
+        )
+    return _config
+
+
+def is_production() -> bool:
+    """Check if running in production mode."""
+    try:
+        return get_config().env == "prod"
+    except ConfigError:
+        return False
+
+
+def is_development() -> bool:
+    """Check if running in development mode."""
+    try:
+        return get_config().env == "dev"
+    except ConfigError:
+        return True  # Default to dev if not initialized
+
