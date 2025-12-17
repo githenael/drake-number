@@ -115,12 +115,23 @@ class Config:
                 )
         self.env = env_str
         
-        # Rate limit (per minute)
-        self.rate_limit_per_minute = self._get_int(
-            "RATE_LIMIT_PER_MIN", 
-            default=10,
+        # Rate limits (per minute per IP) - separate for each endpoint
+        # Defaults: search=60, compute=8 (conservative to stay under Spotify's ~180 req/min limit)
+        # Legacy support: RATE_LIMIT_PER_MIN maps to compute limit for backward compatibility
+        legacy_rate_limit = os.getenv("RATE_LIMIT_PER_MIN")
+        compute_default = int(legacy_rate_limit) if legacy_rate_limit is not None and legacy_rate_limit.isdigit() else 8
+        
+        self.search_rate_limit_per_minute = self._get_int(
+            "SEARCH_RATE_LIMIT_PER_MIN",
+            default=60,
             min_value=1,
-            max_value=1000,
+            max_value=180,  # Conservative cap based on Spotify's ~180 req/min limit
+        )
+        self.compute_rate_limit_per_minute = self._get_int(
+            "COMPUTE_RATE_LIMIT_PER_MIN",
+            default=compute_default,
+            min_value=1,
+            max_value=180,  # Conservative cap based on Spotify's ~180 req/min limit
         )
         
         # Server-side caps
@@ -204,8 +215,9 @@ class Config:
         logger.info(f"Spotify Client ID: {self.spotify_client_id[:8]}...")  # Only show first 8 chars for security
         logger.info(f"Cache DB Path: {self.cache_db_path}")
         logger.info("")
-        logger.info("Rate Limits:")
-        logger.info(f"  Compute endpoint: {self.rate_limit_per_minute} requests/minute per IP")
+        logger.info("Rate Limits (per IP):")
+        logger.info(f"  Search endpoint: {self.search_rate_limit_per_minute} requests/minute")
+        logger.info(f"  Compute endpoint: {self.compute_rate_limit_per_minute} requests/minute")
         logger.info("")
         logger.info("Server-Side Caps:")
         logger.info(f"  MAX_DEPTH: {self.max_depth}")

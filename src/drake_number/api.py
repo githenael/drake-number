@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request as StarletteRequest
 from pydantic import BaseModel, Field
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
@@ -50,11 +50,41 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 
-# Initialize rate limiter (per-IP)
-# Rate limits will be updated in run_api_server after config is loaded
+# Initialize rate limiter (per-IP, per-endpoint)
+# Each endpoint uses a separate rate limit counter
 limiter = Limiter(key_func=get_remote_address)
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# Custom rate limit exception handler with structured error response
+def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
+    """
+    Custom handler for rate limit exceptions.
+    Returns structured error response with retry_after_seconds.
+    """
+    # Calculate retry_after_seconds from the rate limit window
+    # slowapi uses a rolling window, so we estimate based on the limit string
+    # For "X/minute", the window is 60 seconds, so retry_after is typically ~60 seconds
+    # For simplicity, we'll use 60 seconds for per-minute limits
+    retry_after_seconds = 60
+    
+    # Try to extract from the exception message if available
+    # The limit info might be in exc.detail or similar, but slowapi doesn't expose it directly
+    # So we use a conservative 60 seconds for per-minute rate limits
+    
+    request_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
+    
+    return JSONResponse(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        content={
+            "code": "RATE_LIMITED",
+            "message": "Rate limit exceeded. Please try again later.",
+            "retry_after_seconds": retry_after_seconds,
+            "request_id": request_id,
+        },
+        headers={"Retry-After": str(retry_after_seconds)},
+    )
+
+app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
 # Add request ID middleware (must be before CORS, but add after CORS so it runs first)
 class RequestIDMiddleware(BaseHTTPMiddleware):
@@ -98,13 +128,14 @@ _app_config: Optional[Config] = None
 MAX_DEPTH_CAP = 8  # Server-side cap for max_depth (default, updated from config in startup)
 MAX_NODES_CAP = 50000  # Server-side cap for max_nodes (default, updated from config in startup)
 MAX_TRACKS_CAP = 400  # Server-side cap for max_tracks (default, updated from config in startup)
-COMPUTE_RATE_LIMIT = "10/minute"  # Rate limit for compute endpoint (default, updated from config in startup)
+SEARCH_RATE_LIMIT = "60/minute"  # Rate limit for search endpoint (default, updated from config in startup)
+COMPUTE_RATE_LIMIT = "8/minute"  # Rate limit for compute endpoint (default, updated from config in startup)
 
 # Initialize configuration on startup (for when uvicorn runs the app directly)
 @app.on_event("startup")
 async def startup_event():
     """Initialize configuration and setup on app startup."""
-    global _app_config, MAX_DEPTH_CAP, MAX_NODES_CAP, MAX_TRACKS_CAP, COMPUTE_RATE_LIMIT
+    global _app_config, MAX_DEPTH_CAP, MAX_NODES_CAP, MAX_TRACKS_CAP, SEARCH_RATE_LIMIT, COMPUTE_RATE_LIMIT
     
     try:
         _app_config = init_config(env_file=None)  # Use environment variables (Railway provides these)
@@ -117,7 +148,8 @@ async def startup_event():
     MAX_DEPTH_CAP = _app_config.max_depth
     MAX_NODES_CAP = _app_config.max_nodes
     MAX_TRACKS_CAP = _app_config.max_tracks
-    COMPUTE_RATE_LIMIT = f"{_app_config.rate_limit_per_minute}/minute"
+    SEARCH_RATE_LIMIT = f"{_app_config.search_rate_limit_per_minute}/minute"
+    COMPUTE_RATE_LIMIT = f"{_app_config.compute_rate_limit_per_minute}/minute"
     
     # Set Spotify credentials from config
     from .spotify_client import set_client_credentials
@@ -201,7 +233,7 @@ async def get_artist_by_id(artist_id: str):
 
 
 @app.get("/api/search")
-@limiter.limit("30/minute")  # 30 searches per minute per IP
+@limiter.limit(SEARCH_RATE_LIMIT)  # Rate limit from config (default: 60/minute per IP)
 async def search_artists(
     request: Request,
     q: str = Query(..., description="Search query string"),
@@ -893,7 +925,7 @@ def run_api_server(host="127.0.0.1", port=8000, reload=False, env_file=None):
     Raises:
         ConfigError: If required configuration is missing.
     """
-    global _app_config, MAX_DEPTH_CAP, MAX_NODES_CAP, MAX_TRACKS_CAP, COMPUTE_RATE_LIMIT
+    global _app_config, MAX_DEPTH_CAP, MAX_NODES_CAP, MAX_TRACKS_CAP, SEARCH_RATE_LIMIT, COMPUTE_RATE_LIMIT
     import uvicorn
     
     # Initialize configuration (fails fast if required env vars are missing)
@@ -908,7 +940,8 @@ def run_api_server(host="127.0.0.1", port=8000, reload=False, env_file=None):
     MAX_DEPTH_CAP = _app_config.max_depth
     MAX_NODES_CAP = _app_config.max_nodes
     MAX_TRACKS_CAP = _app_config.max_tracks
-    COMPUTE_RATE_LIMIT = f"{_app_config.rate_limit_per_minute}/minute"
+    SEARCH_RATE_LIMIT = f"{_app_config.search_rate_limit_per_minute}/minute"
+    COMPUTE_RATE_LIMIT = f"{_app_config.compute_rate_limit_per_minute}/minute"
     
     # Update rate limit decorator (need to re-apply it)
     # Note: This is a limitation - decorators are applied at function definition time
