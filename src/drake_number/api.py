@@ -26,6 +26,7 @@ from .spotify_client import (
 from . import cache
 from .bfs import shortest_path
 from .cli import _compute_widening
+from .path_refinement import refine_path_subpaths
 
 
 app = FastAPI(
@@ -64,6 +65,7 @@ class ComputeRequest(BaseModel):
     max_tracks: Optional[int] = Field(None, ge=1, le=500, description="Max tracks per artist (fast mode only)")
     include_groups: Optional[str] = Field(None, description="Album types (fast mode only)")
     market: str = Field("US", description="Market code for track availability")
+    refine: bool = Field(True, description="Enable subpath refinement to find shorter paths")
 
 
 class ErrorResponse(BaseModel):
@@ -484,6 +486,31 @@ async def compute_path(request: ComputeRequest):
                 }
             )
         
+        # Run subpath refinement if requested
+        refinement_applied = False
+        if request.refine and path:
+            try:
+                original_length = len(path)
+                refined_path, improvement_desc = refine_path_subpaths(
+                    path=path,
+                    source_id=source_id,
+                    target_id=target_id,
+                    max_depth=request.max_depth,
+                    max_nodes=request.max_nodes,
+                    max_tracks=400,  # Phase 3 max_tracks for refinement
+                    include_groups="album,single,appears_on,compilation",  # Phase 3 include_groups
+                    market=request.market,
+                    time_budget_seconds=8.0,
+                )
+                
+                if len(refined_path) < original_length:
+                    path = refined_path
+                    refinement_applied = True
+            except Exception:
+                # If refinement fails, continue with original path
+                # Don't fail the whole request due to refinement issues
+                pass
+        
         # Format and return result with image enrichment
         result = json.loads(_format_json_output(
             source_id=source_id,
@@ -497,6 +524,11 @@ async def compute_path(request: ComputeRequest):
             phases=phases_info,
             enrich_images=True,  # Enable image enrichment for API responses
         ))
+        
+        # Add refinement info to result if applied
+        if refinement_applied:
+            result["refinement_applied"] = True
+        
         return result
         
     except SpotifyRateLimited as exc:

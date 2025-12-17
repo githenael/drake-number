@@ -24,6 +24,7 @@ from .spotify_client import (
 )
 from .bfs import shortest_path
 from .cli import _compute_widening
+from .path_refinement import refine_path_subpaths
 
 
 import os
@@ -47,6 +48,7 @@ def compute_path_web(
     max_nodes: int = 20000,
     market: str = "US",
     refresh_cache: bool = False,
+    refine: bool = True,
 ) -> Dict:
     """
     Compute path between two artists (web-friendly version).
@@ -193,6 +195,28 @@ def compute_path_web(
                     phases=phases_info,
                 ))
         
+        # Run subpath refinement if requested
+        if refine and path:
+            try:
+                original_length = len(path)
+                refined_path, improvement_desc = refine_path_subpaths(
+                    path=path,
+                    source_id=source_id,
+                    target_id=target_id_resolved,
+                    max_depth=max_depth,
+                    max_nodes=max_nodes,
+                    max_tracks=400,  # Phase 3 max_tracks for refinement
+                    include_groups="album,single,appears_on,compilation",  # Phase 3 include_groups
+                    market=market,
+                    time_budget_seconds=8.0,
+                )
+                
+                if len(refined_path) < original_length:
+                    path = refined_path
+            except Exception:
+                # If refinement fails, continue with original path
+                pass
+        
         # Format and return result
         return json.loads(_format_json_output(
             source_id=source_id,
@@ -253,6 +277,7 @@ def api_compute():
     max_nodes = data.get("max_nodes", 20000)
     market = data.get("market", "US")
     refresh_cache = data.get("refresh_cache", False)
+    refine = data.get("refine", True)  # Default to True for web interface
     
     if not source_name:
         return jsonify({
@@ -272,6 +297,7 @@ def api_compute():
         max_nodes=max_nodes,
         market=market,
         refresh_cache=refresh_cache,
+        refine=refine,
     )
     
     if "error" in result and result["error"]:
