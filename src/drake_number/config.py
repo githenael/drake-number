@@ -26,8 +26,8 @@ class Config:
     spotify_client_secret: str
     cache_db_path: str  # Either SQLITE_PATH or CACHE_DB_URL (treated as SQLite path)
     
-    # Optional configuration with defaults
-    env: str = "dev"  # dev|prod
+        # Optional configuration with defaults
+        env: str = "dev"  # dev|prod (read from APP_ENV or ENV env var)
     rate_limit_per_minute: int = 10  # Per-IP rate limit for compute endpoint
     max_depth: int = 8  # Server-side cap for max_depth
     max_nodes: int = 50000  # Server-side cap for max_nodes
@@ -75,11 +75,23 @@ class Config:
             )
         
         # Load optional configuration
-        env_str = os.getenv("ENV", "dev").lower()
+        # Use APP_ENV to avoid conflict with system ENV variable (which can be /etc/profile)
+        env_str = os.getenv("APP_ENV") or os.getenv("ENV", "dev")
+        # Only validate if it looks like a real dev/prod value (short string, not a file path)
+        env_str = env_str.lower().strip()
         if env_str not in ("dev", "prod"):
-            raise ConfigError(
-                f"Invalid ENV value: {env_str}. Must be 'dev' or 'prod'."
-            )
+            # If it's a long string (likely a file path like /etc/profile), ignore it and use default
+            if len(env_str) > 10:
+                env_str = "dev"
+                logger.warning(
+                    f"ENV or APP_ENV contains invalid value (likely system ENV=/etc/profile). "
+                    f"Defaulting to 'dev'. Set APP_ENV='prod' for production."
+                )
+            else:
+                raise ConfigError(
+                    f"Invalid ENV/APP_ENV value: {env_str}. Must be 'dev' or 'prod'. "
+                    f"Use APP_ENV environment variable to avoid conflicts."
+                )
         self.env = env_str
         
         # Rate limit (per minute)
