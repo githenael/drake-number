@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import ArtistSelector from '@/components/ArtistSelector';
 import PathViewer from '@/components/PathViewer';
+import ComputeProgress from '@/components/ComputeProgress';
 
 function getApiUrl() {
   if (typeof window !== 'undefined') {
@@ -70,7 +71,7 @@ export default function Home() {
         body: JSON.stringify({
           source: { id: sourceArtist.id, name: sourceArtist.name },
           target: { id: targetArtist.id, name: targetArtist.name },
-          mode: 'fast',
+          mode: 'widen', // Always use widen for best path (implicit, no UI toggle)
         }),
       });
 
@@ -132,13 +133,15 @@ export default function Home() {
           </button>
         </form>
 
-        {error && (
+        {isLoading && <ComputeProgress />}
+
+        {error && !isLoading && (
           <div className="error-message" role="alert">
             <strong>Error:</strong> {error}
           </div>
         )}
 
-        {result && <PathViewer result={result} isLoading={isLoading} />}
+        {result && !isLoading && <PathViewer result={result} isLoading={false} />}
       </main>
 
       <style jsx>{`

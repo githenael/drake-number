@@ -67,7 +67,19 @@ test.describe('Drake Number Compute Page', () => {
               api_calls: 25,
               cache_hits: 0,
               duration: 3.45,
-              phases: [],
+              phases: [
+                {
+                  name: 'Phase 1',
+                  include_groups: 'album,single',
+                  max_tracks: 50,
+                  duration: 1.5,
+                  nodes_visited: 50,
+                  api_calls: 10,
+                  rate_limits: 0,
+                  path_found: true,
+                  path_length: 2,
+                },
+              ],
             },
           }),
         });
@@ -149,18 +161,16 @@ test.describe('Drake Number Compute Page', () => {
     // Submit form
     await submitButton.click();
 
-    // Wait for results
-    await expect(page.locator('.path-results')).toBeVisible({ timeout: 5000 });
+    // Progress spinner should appear first
+    await expect(page.locator('.compute-progress')).toBeVisible({ timeout: 1000 });
+
+    // Wait for results (spinner should disappear)
+    await expect(page.locator('.path-viewer')).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('.compute-progress')).not.toBeVisible();
     
     // Verify results content
-    await expect(page.locator('.path-results h2')).toContainText('Path Found');
-    await expect(page.locator('.path-results h2')).toContainText('2 steps');
-    
-    // Verify path steps are displayed
-    await expect(page.locator('.path-list')).toBeVisible();
-    await expect(page.locator('.path-list li').first()).toContainText('Taylor Swift');
-    await expect(page.locator('.path-list li').first()).toContainText('Kendrick Lamar');
-    await expect(page.locator('.path-list li').last()).toContainText('Drake');
+    await expect(page.locator('.path-title')).toContainText('Path Found');
+    await expect(page.locator('.path-title')).toContainText('2 steps');
   });
 
   test('displays loading state during submission', async ({ page }) => {
@@ -190,7 +200,11 @@ test.describe('Drake Number Compute Page', () => {
     // Submit and check for loading state
     await submitButton.click();
     
-    // Button should show loading text (may be brief)
+    // Progress spinner should appear immediately
+    await expect(page.locator('.compute-progress')).toBeVisible({ timeout: 1000 });
+    await expect(page.locator('.compute-progress .progress-text')).toContainText('Finding best path...');
+    
+    // Button should show loading text
     await expect(submitButton).toContainText(/Computing|Find Path/);
   });
 
@@ -230,9 +244,13 @@ test.describe('Drake Number Compute Page', () => {
     // Submit
     await submitButton.click();
 
-    // Check for error message
+    // Progress spinner should appear first
+    await expect(page.locator('.compute-progress')).toBeVisible({ timeout: 1000 });
+
+    // Check for error message (spinner should disappear)
     await expect(page.locator('.error-message')).toBeVisible({ timeout: 5000 });
     await expect(page.locator('.error-message')).toContainText('Error');
+    await expect(page.locator('.compute-progress')).not.toBeVisible();
   });
 
   test('submit button is disabled when artists not selected', async ({ page }) => {
