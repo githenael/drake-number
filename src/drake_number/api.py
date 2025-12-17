@@ -125,31 +125,6 @@ async def startup_event():
     
     logger.info("Configuration initialized successfully")
 
-# Initialize configuration on startup (for when uvicorn runs the app directly)
-@app.on_event("startup")
-async def startup_event():
-    """Initialize configuration and setup on app startup."""
-    global _app_config, MAX_DEPTH_CAP, MAX_NODES_CAP, MAX_TRACKS_CAP, COMPUTE_RATE_LIMIT
-    
-    try:
-        _app_config = init_config(env_file=None)  # Use environment variables (Railway provides these)
-    except ConfigError as e:
-        logger.error(f"Configuration failed on startup: {e}")
-        # Don't exit here - let uvicorn handle it
-        raise
-    
-    # Update global caps from config
-    MAX_DEPTH_CAP = _app_config.max_depth
-    MAX_NODES_CAP = _app_config.max_nodes
-    MAX_TRACKS_CAP = _app_config.max_tracks
-    COMPUTE_RATE_LIMIT = f"{_app_config.rate_limit_per_minute}/minute"
-    
-    # Set Spotify credentials from config
-    from .spotify_client import set_client_credentials
-    set_client_credentials(_app_config.spotify_client_id, _app_config.spotify_client_secret)
-    
-    logger.info("Configuration initialized successfully")
-
 
 # Request/Response models
 class ArtistInput(BaseModel):
