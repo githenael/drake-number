@@ -25,6 +25,7 @@ class Config:
     spotify_client_id: str
     spotify_client_secret: str
     cache_db_path: str  # Either SQLITE_PATH or CACHE_DB_URL (treated as SQLite path)
+    spotify_profile: str  # primary|secondary (read from SPOTIFY_PROFILE env var)
     
     # Optional configuration with defaults
     env: str = "dev"  # dev|prod (read from APP_ENV or ENV env var)
@@ -50,9 +51,29 @@ class Config:
         else:
             load_dotenv()
         
-        # Load required configuration
-        self.spotify_client_id = self._get_required("SPOTIFY_CLIENT_ID")
-        self.spotify_client_secret = self._get_required("SPOTIFY_CLIENT_SECRET")
+        # Load Spotify profile selection (default: primary)
+        profile = os.getenv("SPOTIFY_PROFILE", "primary").lower().strip()
+        if profile not in ("primary", "secondary"):
+            raise ConfigError(
+                f"Invalid SPOTIFY_PROFILE value: {profile}. Must be 'primary' or 'secondary'."
+            )
+        self.spotify_profile = profile
+        
+        # Load Spotify credentials based on selected profile
+        if profile == "primary":
+            # Primary profile: try _PRIMARY suffix first, then fallback to legacy SPOTIFY_CLIENT_ID
+            client_id_key = "SPOTIFY_CLIENT_ID_PRIMARY"
+            client_secret_key = "SPOTIFY_CLIENT_SECRET_PRIMARY"
+            # Fallback to legacy names for backward compatibility
+            if not os.getenv(client_id_key):
+                client_id_key = "SPOTIFY_CLIENT_ID"
+                client_secret_key = "SPOTIFY_CLIENT_SECRET"
+        else:  # secondary
+            client_id_key = "SPOTIFY_CLIENT_ID_SECONDARY"
+            client_secret_key = "SPOTIFY_CLIENT_SECRET_SECONDARY"
+        
+        self.spotify_client_id = self._get_required(client_id_key)
+        self.spotify_client_secret = self._get_required(client_secret_key)
         
         # Cache DB path: CACHE_DB_URL takes precedence, then SQLITE_PATH, then DRAKE_CACHE_PATH, then default
         cache_db_url = os.getenv("CACHE_DB_URL")
@@ -179,6 +200,7 @@ class Config:
         logger.info("Drake Number Configuration")
         logger.info("=" * 60)
         logger.info(f"Environment: {self.env.upper()}")
+        logger.info(f"Spotify Profile: {self.spotify_profile.upper()}")
         logger.info(f"Spotify Client ID: {self.spotify_client_id[:8]}...")  # Only show first 8 chars for security
         logger.info(f"Cache DB Path: {self.cache_db_path}")
         logger.info("")
