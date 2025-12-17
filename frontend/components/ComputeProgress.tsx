@@ -1,58 +1,91 @@
 'use client';
 
+import { useState, useEffect } from 'react';
+
 interface ComputeProgressProps {
   currentPhase?: number;
   totalPhases?: number;
 }
 
+const PROGRESS_MESSAGES = [
+  'Finding best path...',
+  'Searching collaborations...',
+  'Analyzing connections...',
+  'Exploring artist networks...',
+  'Discovering shared tracks...',
+  'Mapping connections...',
+];
+
 export default function ComputeProgress({ currentPhase, totalPhases }: ComputeProgressProps) {
+  const [messageIndex, setMessageIndex] = useState(0);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  // Rotate through progress messages every 2 seconds
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setMessageIndex((prev) => (prev + 1) % PROGRESS_MESSAGES.length);
+    }, 2000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Update elapsed time every second
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
   const progressText = currentPhase && totalPhases
     ? `Searching Phase ${currentPhase}${totalPhases > 1 ? ` of ${totalPhases}` : ''}...`
-    : 'Finding best path...';
+    : PROGRESS_MESSAGES[messageIndex];
 
   return (
     <div className="compute-progress" role="status" aria-live="polite">
       <div className="spinner" aria-hidden="true">
         <svg
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
+          width="40"
+          height="40"
+          viewBox="0 0 40 40"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
         >
           <circle
-            cx="12"
-            cy="12"
-            r="10"
-            stroke="#1db954"
-            strokeWidth="2"
+            cx="20"
+            cy="20"
+            r="18"
+            stroke="#e0e0e0"
+            strokeWidth="4"
             strokeLinecap="round"
-            strokeDasharray="31.416"
-            strokeDashoffset="31.416"
-            opacity="0.3"
           />
           <circle
-            cx="12"
-            cy="12"
-            r="10"
+            cx="20"
+            cy="20"
+            r="18"
             stroke="#1db954"
-            strokeWidth="2"
+            strokeWidth="4"
             strokeLinecap="round"
-            strokeDasharray="31.416"
-            strokeDashoffset="23.562"
+            strokeDasharray="113"
+            strokeDashoffset="85"
+            transform="rotate(-90 20 20)"
           >
             <animateTransform
               attributeName="transform"
               type="rotate"
-              from="0 12 12"
-              to="360 12 12"
+              from="0 20 20"
+              to="360 20 20"
               dur="1s"
               repeatCount="indefinite"
             />
           </circle>
         </svg>
       </div>
-      <p className="progress-text">{progressText}</p>
+      <p className="progress-text">
+        {progressText}
+        {elapsedSeconds > 0 && (
+          <span className="elapsed-time"> ({elapsedSeconds}s)</span>
+        )}
+      </p>
       <style jsx>{`
         .compute-progress {
           display: flex;
@@ -67,7 +100,10 @@ export default function ComputeProgress({ currentPhase, totalPhases }: ComputePr
         }
 
         .spinner {
-          margin-bottom: 1rem;
+          margin-bottom: 1.5rem;
+          display: flex;
+          align-items: center;
+          justify-content: center;
         }
 
         .progress-text {
@@ -75,6 +111,13 @@ export default function ComputeProgress({ currentPhase, totalPhases }: ComputePr
           font-size: 1rem;
           color: #666;
           font-weight: 500;
+          text-align: center;
+        }
+
+        .elapsed-time {
+          color: #999;
+          font-size: 0.9em;
+          margin-left: 0.5rem;
         }
       `}</style>
     </div>
