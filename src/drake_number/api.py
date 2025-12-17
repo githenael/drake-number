@@ -1,11 +1,15 @@
 """FastAPI backend for drake-number."""
 import json
+import logging
 import time
+import uuid
 from typing import Any, Dict, List, Optional, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request as StarletteRequest
 from pydantic import BaseModel, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
@@ -38,11 +42,40 @@ app = FastAPI(
     version="0.1.0",
 )
 
+# Configure logging
+logger = logging.getLogger(__name__)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+
 # Initialize rate limiter (per-IP)
 # Rate limits will be updated in run_api_server after config is loaded
 limiter = Limiter(key_func=get_remote_address)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# Add request ID middleware (must be before CORS, but add after CORS so it runs first)
+class RequestIDMiddleware(BaseHTTPMiddleware):
+    """Middleware to add request ID to requests and responses."""
+    
+    async def dispatch(self, request: StarletteRequest, call_next):
+        # Generate or retrieve request ID
+        request_id = request.headers.get("X-Request-ID")
+        if not request_id:
+            request_id = str(uuid.uuid4())
+        
+        # Set on request state
+        request.state.request_id = request_id
+        
+        # Process request
+        response = await call_next(request)
+        
+        # Add request ID to response headers
+        response.headers["X-Request-ID"] = request_id
+        
+        return response
 
 # Add CORS middleware to allow requests from frontend
 app.add_middleware(
@@ -52,6 +85,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Add request ID middleware (after CORS so it runs first - middleware runs in reverse order)
+app.add_middleware(RequestIDMiddleware)
 
 # Server-side maximums (caps that override client input)
 MAX_DEPTH_CAP = 8  # Server-side cap for max_depth
@@ -95,9 +131,11 @@ class ErrorResponse(BaseModel):
 
 
 @app.get("/api/health")
-async def health():
+async def health(request: Request):
     """Health check endpoint."""
-    return {"status": "ok"}
+    request_id = getattr(request.state, "request_id", "unknown")
+    logger.debug(f"[{request_id}] GET /api/health")
+    return {"status": "ok", "request_id": request_id}
 
 
 @app.get("/api/artist/{artist_id}")
@@ -146,6 +184,11 @@ async def search_artists(
     Returns a list of artists with id, name, image_url, and popularity.
     Results are cached for 7 days. Exact name matches are prioritized.
     """
+    request_id = getattr(request.state, "request_id", "unknown")
+    start_time = time.time()
+    
+    logger.info(f"[{request_id}] GET /api/search | q={q} | limit={limit} | market={market}")
+    
     if not q or not q.strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -159,6 +202,8 @@ async def search_artists(
     SEARCH_TTL = 7 * 24 * 60 * 60  # 7 days
     cached_results = cache.get_api_search(normalized_query, limit, market, SEARCH_TTL)
     if cached_results is not None:
+        duration = time.time() - start_time
+        logger.info(f"[{request_id}] Cache HIT | duration={duration:.3f}s | q={q}")
         return cached_results
     
     # Not in cache, fetch from Spotify
@@ -232,6 +277,11 @@ async def search_artists(
         # Cache the results
         cache.set_api_search(normalized_query, limit, market, sorted_results)
         
+        duration = time.time() - start_time
+        logger.info(
+            f"[{request_id}] Cache MISS | duration={duration:.3f}s | q={q} | results={len(sorted_results)}"
+        )
+        
         return sorted_results
         
     except SpotifyRateLimited as exc:
@@ -264,6 +314,23 @@ async def compute_path(
     
     Returns JSON with path, stats, and metadata.
     """
+    # Get request ID (with fallback to generated one if middleware didn't set it)
+    request_id = getattr(request.state, "request_id", None)
+    if not request_id:
+        # Fallback: generate one if middleware didn't run
+        request_id = str(uuid.uuid4())
+        request.state.request_id = request_id
+    
+    start_time = time.time()
+    
+    # Extract source/target identifiers for logging (safe - no secrets)
+    source_id_or_name = body.source.id or body.source.name or "unknown"
+    target_id_or_name = body.target.id or body.target.name or "unknown"
+    
+    logger.info(
+        f"[{request_id}] POST /api/compute | source={source_id_or_name} | target={target_id_or_name} | mode={body.mode}"
+    )
+    
     try:
         # Validate that at least one of id or name is provided for source
         if not body.source.id and not body.source.name:
@@ -352,58 +419,67 @@ async def compute_path(
         
         # Validate that server-side caps were not exceeded
         if body.max_depth > MAX_DEPTH_CAP:
+            duration = time.time() - start_time
+            error_response = {
+                "code": "LIMIT_EXCEEDED",
+                "message": f"max_depth exceeds server limit of {MAX_DEPTH_CAP}",
+                "details": f"Requested: {body.max_depth}, Server cap: {MAX_DEPTH_CAP}",
+                "error": f"max_depth ({body.max_depth}) exceeds server limit ({MAX_DEPTH_CAP})",
+                "error_type": "limit_exceeded",
+                "source": None,
+                "target": None,
+                "steps": 0,
+                "path": [],
+                "stats": {},
+                "request_id": request_id,
+            }
+            logger.warning(f"[{request_id}] LIMIT_EXCEEDED | duration={duration:.3f}s | max_depth={body.max_depth} > {MAX_DEPTH_CAP}")
             return JSONResponse(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                content={
-                    "code": "LIMIT_EXCEEDED",
-                    "message": f"max_depth exceeds server limit of {MAX_DEPTH_CAP}",
-                    "details": f"Requested: {body.max_depth}, Server cap: {MAX_DEPTH_CAP}",
-                    "error": f"max_depth ({body.max_depth}) exceeds server limit ({MAX_DEPTH_CAP})",
-                    "error_type": "limit_exceeded",
-                    "source": None,
-                    "target": None,
-                    "steps": 0,
-                    "path": [],
-                    "stats": {},
-                }
+                content=error_response
             )
         
         if body.max_nodes > MAX_NODES_CAP:
+            duration = time.time() - start_time
+            error_response = {
+                "code": "LIMIT_EXCEEDED",
+                "message": f"max_nodes exceeds server limit of {MAX_NODES_CAP}",
+                "details": f"Requested: {body.max_nodes}, Server cap: {MAX_NODES_CAP}",
+                "error": f"max_nodes ({body.max_nodes}) exceeds server limit ({MAX_NODES_CAP})",
+                "error_type": "limit_exceeded",
+                "source": None,
+                "target": None,
+                "steps": 0,
+                "path": [],
+                "stats": {},
+                "request_id": request_id,
+            }
+            logger.warning(f"[{request_id}] LIMIT_EXCEEDED | duration={duration:.3f}s | max_nodes={body.max_nodes} > {MAX_NODES_CAP}")
             return JSONResponse(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                content={
-                    "code": "LIMIT_EXCEEDED",
-                    "message": f"max_nodes exceeds server limit of {MAX_NODES_CAP}",
-                    "details": f"Requested: {body.max_nodes}, Server cap: {MAX_NODES_CAP}",
-                    "error": f"max_nodes ({body.max_nodes}) exceeds server limit ({MAX_NODES_CAP})",
-                    "error_type": "limit_exceeded",
-                    "source": None,
-                    "target": None,
-                    "steps": 0,
-                    "path": [],
-                    "stats": {},
-                }
+                content=error_response
             )
         
         if body.max_tracks and body.max_tracks > MAX_TRACKS_CAP:
+            duration = time.time() - start_time
+            error_response = {
+                "code": "LIMIT_EXCEEDED",
+                "message": f"max_tracks exceeds server limit of {MAX_TRACKS_CAP}",
+                "details": f"Requested: {body.max_tracks}, Server cap: {MAX_TRACKS_CAP}",
+                "error": f"max_tracks ({body.max_tracks}) exceeds server limit ({MAX_TRACKS_CAP})",
+                "error_type": "limit_exceeded",
+                "source": None,
+                "target": None,
+                "steps": 0,
+                "path": [],
+                "stats": {},
+                "request_id": request_id,
+            }
+            logger.warning(f"[{request_id}] LIMIT_EXCEEDED | duration={duration:.3f}s | max_tracks={body.max_tracks} > {MAX_TRACKS_CAP}")
             return JSONResponse(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                content={
-                    "code": "LIMIT_EXCEEDED",
-                    "message": f"max_tracks exceeds server limit of {MAX_TRACKS_CAP}",
-                    "details": f"Requested: {body.max_tracks}, Server cap: {MAX_TRACKS_CAP}",
-                    "error": f"max_tracks ({body.max_tracks}) exceeds server limit ({MAX_TRACKS_CAP})",
-                    "error_type": "limit_exceeded",
-                    "source": None,
-                    "target": None,
-                    "steps": 0,
-                    "path": [],
-                    "stats": {},
-                }
+                content=error_response
             )
-        
-        # Track start time
-        start_time = time.time()
         
         # Determine search mode
         use_widen = body.mode == "widen"
@@ -424,7 +500,15 @@ async def compute_path(
         )
         if cached_result is not None:
             # Return cached result
+            cached_result["request_id"] = request_id
+            duration = time.time() - start_time
+            steps = cached_result.get("steps", 0)
+            logger.info(
+                f"[{request_id}] Cache HIT | duration={duration:.3f}s | source_id={source_id} | target_id={target_id} | steps={steps}"
+            )
             return cached_result
+        
+        logger.info(f"[{request_id}] Cache MISS | source_id={source_id} | target_id={target_id}")
         
         # Fast path: Check if target is a direct neighbor
         try:
@@ -511,20 +595,24 @@ async def compute_path(
             )
         except SpotifyFetchFailed as exc:
             # API error during fast path check - return error immediately
+            duration = time.time() - start_time
+            error_response = {
+                "code": "SERVER_ERROR",
+                "message": "Spotify API error",
+                "details": exc.message,
+                "error": f"Spotify API error: {exc.message}",
+                "error_type": "spotify_api_error",
+                "source": None,
+                "target": None,
+                "steps": 0,
+                "path": [],
+                "stats": {},
+                "request_id": request_id,
+            }
+            logger.error(f"[{request_id}] SPOTIFY_ERROR | duration={duration:.3f}s | error={exc.message}")
             return JSONResponse(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                content={
-                    "code": "SERVER_ERROR",
-                    "message": "Spotify API error",
-                    "details": exc.message,
-                    "error": f"Spotify API error: {exc.message}",
-                    "error_type": "spotify_api_error",
-                    "source": None,
-                    "target": None,
-                    "steps": 0,
-                    "path": [],
-                    "stats": {},
-                }
+                content=error_response
             )
         except Exception:
             # Other errors - continue with BFS
@@ -697,6 +785,20 @@ async def compute_path(
             market=body.market,
             refine=body.refine,
             result=result,
+        )
+        
+        # Add request ID to result
+        result["request_id"] = request_id
+        
+        # Log successful completion
+        duration = time.time() - start_time
+        api_stats = get_stats()
+        api_calls = api_stats.get("api_calls", 0)
+        cache_hits = api_stats.get("cache_hits", 0)
+        steps = result.get("steps", 0)
+        logger.info(
+            f"[{request_id}] SUCCESS | duration={duration:.3f}s | steps={steps} | "
+            f"api_calls={api_calls} | cache_hits={cache_hits} | nodes_visited={result.get('stats', {}).get('nodes_visited', 0)}"
         )
         
         return result
