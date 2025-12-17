@@ -71,7 +71,8 @@ class TestConfig:
         
         config = Config()
         assert config.env == "dev"
-        assert config.rate_limit_per_minute == 10
+        assert config.compute_rate_limit_per_minute == 8  # Default for compute
+        assert config.search_rate_limit_per_minute == 60  # Default for search
         assert config.max_depth == 8
         assert config.max_nodes == 50000
         assert config.max_tracks == 400
@@ -81,14 +82,14 @@ class TestConfig:
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "test_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "test_secret")
         monkeypatch.setenv("ENV", "prod")
-        monkeypatch.setenv("RATE_LIMIT_PER_MIN", "20")
+        monkeypatch.setenv("RATE_LIMIT_PER_MIN", "20")  # Sets compute_rate_limit_per_minute
         monkeypatch.setenv("MAX_DEPTH", "10")
         monkeypatch.setenv("MAX_NODES", "100000")
         monkeypatch.setenv("MAX_TRACKS", "500")
         
         config = Config()
         assert config.env == "prod"
-        assert config.rate_limit_per_minute == 20
+        assert config.compute_rate_limit_per_minute == 20  # RATE_LIMIT_PER_MIN sets this
         assert config.max_depth == 10
         assert config.max_nodes == 100000
         assert config.max_tracks == 500
@@ -114,7 +115,7 @@ class TestConfig:
         
         config = Config()
         # Should use defaults
-        assert config.rate_limit_per_minute == 10
+        assert config.compute_rate_limit_per_minute == 8  # Default for compute
         assert config.max_depth == 8
     
     def test_int_bounds_enforcement(self, monkeypatch):
@@ -127,7 +128,7 @@ class TestConfig:
         config = Config()
         # Should be clamped
         assert config.max_depth == 20  # Clamped to max
-        assert config.rate_limit_per_minute == 1  # Clamped to min
+        assert config.compute_rate_limit_per_minute == 1  # Clamped to min
 
 
 class TestInitConfig:

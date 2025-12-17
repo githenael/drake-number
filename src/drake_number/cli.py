@@ -1106,7 +1106,7 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                         max_tracks=max_tracks,
                         include_groups=include_groups,
                         market=market,
-                        refine=refine_enabled,
+                        refine=getattr(args, "refine", False),
                         result=result_dict,
                     )
                     print(json_output_str)
@@ -1196,7 +1196,7 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                         max_tracks=max_tracks,
                         include_groups=include_groups,
                         market=market,
-                        refine=refine_enabled,
+                        refine=getattr(args, "refine", False),
                         result=result_dict,
                     )
                     print(json_output_str)
@@ -1269,7 +1269,7 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                     getattr(args, "include_groups", "album,single")
                 ),
                 market=getattr(args, "market", "US"),
-                refine=refine_enabled,
+                refine=getattr(args, "refine", False),
                 result=result_dict,
             )
             print(json_output_str)
@@ -1298,7 +1298,7 @@ def _cmd_compute(args: argparse.Namespace) -> NoReturn:
                     getattr(args, "include_groups", "album,single")
                 ),
                 market=getattr(args, "market", "US"),
-                refine=refine_enabled,
+                refine=getattr(args, "refine", False),
                 result=result_dict,
             )
 

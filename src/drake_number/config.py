@@ -119,7 +119,12 @@ class Config:
         # Defaults: search=60, compute=8 (conservative to stay under Spotify's ~180 req/min limit)
         # Legacy support: RATE_LIMIT_PER_MIN maps to compute limit for backward compatibility
         legacy_rate_limit = os.getenv("RATE_LIMIT_PER_MIN")
-        compute_default = int(legacy_rate_limit) if legacy_rate_limit is not None and legacy_rate_limit.isdigit() else 8
+        if legacy_rate_limit is not None and legacy_rate_limit.isdigit():
+            legacy_value = int(legacy_rate_limit)
+            # Clamp to valid range [1, 180] before using as default
+            compute_default = max(1, min(180, legacy_value))
+        else:
+            compute_default = 8
         
         self.search_rate_limit_per_minute = self._get_int(
             "SEARCH_RATE_LIMIT_PER_MIN",
@@ -154,6 +159,14 @@ class Config:
             default=400,
             min_value=1,
             max_value=1000,
+        )
+        
+        # Concurrency limits
+        self.max_concurrent_compute = self._get_int(
+            "MAX_CONCURRENT_COMPUTE",
+            default=2,
+            min_value=1,
+            max_value=100,
         )
         
         # Log effective configuration on startup
@@ -223,6 +236,9 @@ class Config:
         logger.info(f"  MAX_DEPTH: {self.max_depth}")
         logger.info(f"  MAX_NODES: {self.max_nodes}")
         logger.info(f"  MAX_TRACKS: {self.max_tracks}")
+        logger.info("")
+        logger.info("Concurrency Limits:")
+        logger.info(f"  MAX_CONCURRENT_COMPUTE: {self.max_concurrent_compute}")
         logger.info("=" * 60)
 
 

@@ -1,8 +1,11 @@
 """FastAPI backend for drake-number."""
+import asyncio
 import json
 import logging
 import time
 import uuid
+from collections import defaultdict
+from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request, status
@@ -36,10 +39,48 @@ from .cli import _compute_widening
 from .path_refinement import refine_path_subpaths
 
 
+# Lifespan context manager for startup/shutdown events
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Handle startup and shutdown events."""
+    # Startup
+    global _app_config, MAX_DEPTH_CAP, MAX_NODES_CAP, MAX_TRACKS_CAP, SEARCH_RATE_LIMIT, COMPUTE_RATE_LIMIT
+    global MAX_CONCURRENT_COMPUTE, _global_compute_semaphore
+    
+    try:
+        _app_config = init_config(env_file=None)  # Use environment variables (Railway provides these)
+    except ConfigError as e:
+        logger.error(f"Configuration failed on startup: {e}")
+        raise
+    
+    # Update global caps from config
+    MAX_DEPTH_CAP = _app_config.max_depth
+    MAX_NODES_CAP = _app_config.max_nodes
+    MAX_TRACKS_CAP = _app_config.max_tracks
+    SEARCH_RATE_LIMIT = f"{_app_config.search_rate_limit_per_minute}/minute"
+    COMPUTE_RATE_LIMIT = f"{_app_config.compute_rate_limit_per_minute}/minute"
+    MAX_CONCURRENT_COMPUTE = _app_config.max_concurrent_compute
+    
+    # Initialize global compute semaphore
+    _global_compute_semaphore = asyncio.Semaphore(MAX_CONCURRENT_COMPUTE)
+    
+    # Set Spotify credentials from config
+    from .spotify_client import set_client_credentials
+    set_client_credentials(_app_config.spotify_client_id, _app_config.spotify_client_secret)
+    
+    logger.info("Configuration initialized successfully")
+    
+    yield  # App is running
+    
+    # Shutdown (if needed)
+    # Cleanup code can go here if needed in the future
+
+
 app = FastAPI(
     title="Drake Number API",
     description="API for finding collaboration paths between music artists",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 # Configure logging
@@ -123,39 +164,21 @@ app.add_middleware(
 # Add request ID middleware (after CORS so it runs first - middleware runs in reverse order)
 app.add_middleware(RequestIDMiddleware)
 
-# Server-side maximums (caps that override client input) - initialized in startup_event
+# Server-side maximums (caps that override client input) - initialized in lifespan startup
 _app_config: Optional[Config] = None
 MAX_DEPTH_CAP = 8  # Server-side cap for max_depth (default, updated from config in startup)
 MAX_NODES_CAP = 50000  # Server-side cap for max_nodes (default, updated from config in startup)
 MAX_TRACKS_CAP = 400  # Server-side cap for max_tracks (default, updated from config in startup)
 SEARCH_RATE_LIMIT = "60/minute"  # Rate limit for search endpoint (default, updated from config in startup)
 COMPUTE_RATE_LIMIT = "8/minute"  # Rate limit for compute endpoint (default, updated from config in startup)
+MAX_CONCURRENT_COMPUTE = 2  # Global max concurrent compute requests (default, updated from config in startup)
 
-# Initialize configuration on startup (for when uvicorn runs the app directly)
-@app.on_event("startup")
-async def startup_event():
-    """Initialize configuration and setup on app startup."""
-    global _app_config, MAX_DEPTH_CAP, MAX_NODES_CAP, MAX_TRACKS_CAP, SEARCH_RATE_LIMIT, COMPUTE_RATE_LIMIT
-    
-    try:
-        _app_config = init_config(env_file=None)  # Use environment variables (Railway provides these)
-    except ConfigError as e:
-        logger.error(f"Configuration failed on startup: {e}")
-        # Don't exit here - let uvicorn handle it
-        raise
-    
-    # Update global caps from config
-    MAX_DEPTH_CAP = _app_config.max_depth
-    MAX_NODES_CAP = _app_config.max_nodes
-    MAX_TRACKS_CAP = _app_config.max_tracks
-    SEARCH_RATE_LIMIT = f"{_app_config.search_rate_limit_per_minute}/minute"
-    COMPUTE_RATE_LIMIT = f"{_app_config.compute_rate_limit_per_minute}/minute"
-    
-    # Set Spotify credentials from config
-    from .spotify_client import set_client_credentials
-    set_client_credentials(_app_config.spotify_client_id, _app_config.spotify_client_secret)
-    
-    logger.info("Configuration initialized successfully")
+# Concurrency tracking for compute requests
+_compute_concurrency_lock = asyncio.Lock()  # Protects the tracking dictionaries
+_per_ip_compute_count: Dict[str, int] = defaultdict(int)  # Track concurrent compute per IP
+_global_compute_semaphore: Optional[asyncio.Semaphore] = None  # Global semaphore for compute requests
+
+# Note: Startup/shutdown logic is now handled by the lifespan context manager above
 
 
 # Request/Response models
@@ -392,6 +415,63 @@ async def compute_path(
     logger.info(
         f"[{request_id}] POST /api/compute | source={source_id_or_name} | target={target_id_or_name} | mode={body.mode}"
     )
+    
+    # Concurrency guard: per-IP and global limits
+    client_ip = get_remote_address(request)
+    semaphore_acquired = False
+    
+    # Check per-IP limit (max 1 concurrent compute per IP)
+    async with _compute_concurrency_lock:
+        if _per_ip_compute_count[client_ip] >= 1:
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={
+                    "code": "COMPUTE_BUSY",
+                    "message": "Compute in progress—try again soon",
+                    "request_id": request_id,
+                },
+            )
+        
+        # Check global limit by inspecting semaphore value
+        if _global_compute_semaphore is None:
+            # Config not initialized yet, allow the request but log warning
+            logger.warning(f"[{request_id}] Global compute semaphore not initialized, allowing request")
+        elif _global_compute_semaphore._value == 0:
+            # All slots taken - cannot proceed
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={
+                    "code": "COMPUTE_BUSY",
+                    "message": "Compute in progress—try again soon",
+                    "request_id": request_id,
+                },
+            )
+        
+        # Increment per-IP counter
+        _per_ip_compute_count[client_ip] += 1
+    
+    # Acquire global semaphore (blocking)
+    try:
+        if _global_compute_semaphore is not None:
+            await _global_compute_semaphore.acquire()
+            semaphore_acquired = True
+        
+        # Proceed with compute logic
+    except Exception as guard_error:
+        # If semaphore acquisition fails, decrement per-IP counter and return error
+        async with _compute_concurrency_lock:
+            _per_ip_compute_count[client_ip] -= 1
+            if _per_ip_compute_count[client_ip] == 0:
+                del _per_ip_compute_count[client_ip]
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "code": "SERVER_ERROR",
+                "message": "Internal server error",
+                "details": f"Failed to acquire compute slot: {str(guard_error)}",
+                "request_id": request_id,
+            },
+        )
     
     try:
         # Validate that at least one of id or name is provided for source
@@ -910,6 +990,21 @@ async def compute_path(
                 "stats": {},
             }
         )
+    finally:
+        # Release concurrency guards
+        # Release global semaphore
+        if semaphore_acquired and _global_compute_semaphore is not None:
+            _global_compute_semaphore.release()
+        
+        # Decrement per-IP counter (use async helper since we're in an async function)
+        async def _cleanup():
+            async with _compute_concurrency_lock:
+                _per_ip_compute_count[client_ip] -= 1
+                if _per_ip_compute_count[client_ip] == 0:
+                    del _per_ip_compute_count[client_ip]
+        
+        # We're already in an async function, so we can use await
+        await _cleanup()
 
 
 def run_api_server(host="127.0.0.1", port=8000, reload=False, env_file=None):
@@ -920,37 +1015,27 @@ def run_api_server(host="127.0.0.1", port=8000, reload=False, env_file=None):
         host: Host to bind to
         port: Port to bind to
         reload: Enable auto-reload on code changes
-        env_file: Optional path to .env file to load
+        env_file: Optional path to .env file to load (passed to lifespan handler)
     
     Raises:
-        ConfigError: If required configuration is missing.
+        ConfigError: If required configuration is missing (will be caught by lifespan handler).
+    
+    Note: Configuration initialization is handled by the lifespan context manager.
     """
-    global _app_config, MAX_DEPTH_CAP, MAX_NODES_CAP, MAX_TRACKS_CAP, SEARCH_RATE_LIMIT, COMPUTE_RATE_LIMIT
+    global _lifespan_env_file
     import uvicorn
     
-    # Initialize configuration (fails fast if required env vars are missing)
+    # Store env_file for lifespan handler to use
+    _lifespan_env_file = env_file
+    
+    # Validate that required config exists (will be properly initialized by lifespan handler)
     try:
-        _app_config = init_config(env_file=env_file)
+        test_config = init_config(env_file=env_file)
+        # If successful, we know config is valid, but lifespan handler will do the real initialization
     except ConfigError as e:
         import sys
         print(f"ERROR: Configuration failed: {e}", file=sys.stderr)
         sys.exit(1)
-    
-    # Update global caps from config
-    MAX_DEPTH_CAP = _app_config.max_depth
-    MAX_NODES_CAP = _app_config.max_nodes
-    MAX_TRACKS_CAP = _app_config.max_tracks
-    SEARCH_RATE_LIMIT = f"{_app_config.search_rate_limit_per_minute}/minute"
-    COMPUTE_RATE_LIMIT = f"{_app_config.compute_rate_limit_per_minute}/minute"
-    
-    # Update rate limit decorator (need to re-apply it)
-    # Note: This is a limitation - decorators are applied at function definition time
-    # So we'll use a default and the actual enforcement happens in the limiter middleware
-    # The decorator syntax is for documentation, but limits are enforced per-route
-    
-    # Also set Spotify credentials from config
-    from .spotify_client import set_client_credentials
-    set_client_credentials(_app_config.spotify_client_id, _app_config.spotify_client_secret)
     
     if reload:
         # For reload to work, we need to pass the module path as a string

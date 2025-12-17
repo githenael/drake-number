@@ -10,9 +10,9 @@ from drake_number.path_refinement import refine_path_subpaths
 class TestSubpathRefinement:
     """Test subpath refinement logic."""
 
-    @patch("drake_number.path_refinement.shortest_path")
-    @patch("drake_number.path_refinement.search_artist")
-    @patch("drake_number.path_refinement.get_artist")
+    @patch("drake_number.bfs.shortest_path")
+    @patch("drake_number.spotify_client.search_artist")
+    @patch("drake_number.spotify_client.get_artist")
     def test_refinement_via_anchor_node(self, mock_get_artist, mock_search_artist, mock_shortest_path):
         """Test refinement finds shorter path via an anchor node.
         
@@ -78,9 +78,9 @@ class TestSubpathRefinement:
         assert improvement_desc is not None
         assert "C" in improvement_desc or "anchor" in improvement_desc
 
-    @patch("drake_number.path_refinement.shortest_path")
-    @patch("drake_number.path_refinement.search_artist")
-    @patch("drake_number.path_refinement.get_artist")
+    @patch("drake_number.bfs.shortest_path")
+    @patch("drake_number.spotify_client.search_artist")
+    @patch("drake_number.spotify_client.get_artist")
     def test_refinement_via_subpath_replacement(self, mock_get_artist, mock_search_artist, mock_shortest_path):
         """Test refinement finds shorter path via subpath replacement.
         
@@ -134,8 +134,8 @@ class TestSubpathRefinement:
         assert len(refined_path) == 3  # A -> B -> D -> E
         assert improvement_desc is not None
 
-    @patch("drake_number.path_refinement.shortest_path")
-    @patch("drake_number.path_refinement.search_artist")
+    @patch("drake_number.bfs.shortest_path")
+    @patch("drake_number.spotify_client.search_artist")
     def test_refinement_no_improvement(self, mock_search_artist, mock_shortest_path):
         """Test that refinement returns original path when no improvement is found."""
         # Original path: A -> B -> C (2 steps)
@@ -168,8 +168,8 @@ class TestSubpathRefinement:
         assert refined_path == original_path
         assert improvement_desc is None
 
-    @patch("drake_number.path_refinement.shortest_path")
-    @patch("drake_number.path_refinement.search_artist")
+    @patch("drake_number.bfs.shortest_path")
+    @patch("drake_number.spotify_client.search_artist")
     def test_refinement_time_budget(self, mock_search_artist, mock_shortest_path):
         """Test that refinement respects time budget."""
         # Original path: A -> B -> C -> D -> E (4 steps)
@@ -209,8 +209,8 @@ class TestSubpathRefinement:
         assert len(refined_path) >= len(original_path)  # Never longer
         # improvement_desc may or may not be None depending on timing
 
-    @patch("drake_number.path_refinement.shortest_path")
-    @patch("drake_number.path_refinement.search_artist")
+    @patch("drake_number.bfs.shortest_path")
+    @patch("drake_number.spotify_client.search_artist")
     def test_refinement_never_lengthens_path(self, mock_search_artist, mock_shortest_path):
         """Test that refinement never returns a longer path."""
         # Original path: A -> B -> C (2 steps)

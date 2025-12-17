@@ -9,6 +9,9 @@ from drake_number.api import app, ComputeRequest, ArtistInput
 @pytest.fixture
 def client():
     """Create a test client."""
+    # TestClient doesn't automatically run lifespan handlers
+    # For tests, we don't need to run it since everything is mocked
+    # If config is needed, tests can set env vars or mock config directly
     return TestClient(app)
 
 
@@ -23,7 +26,8 @@ def mock_compute_path():
          patch("drake_number.api.get_stats") as mock_get_stats, \
          patch("drake_number.api.reset_stats") as mock_reset_stats, \
          patch("drake_number.api._format_json_output") as mock_format, \
-         patch("drake_number.spotify_client.get_artist") as mock_get_artist:
+         patch("drake_number.spotify_client.get_artist") as mock_get_artist, \
+         patch("drake_number.api.cache.get_compute_result_cache", return_value=None):
         
         yield {
             "neighbors": mock_neighbors,
@@ -45,7 +49,9 @@ class TestHealthEndpoint:
         """Test that health endpoint returns ok."""
         response = client.get("/api/health")
         assert response.status_code == 200
-        assert response.json() == {"status": "ok"}
+        data = response.json()
+        assert data["status"] == "ok"
+        assert "request_id" in data  # Request ID is included in response
 
 
 class TestComputeEndpoint:
