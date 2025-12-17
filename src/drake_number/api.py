@@ -239,6 +239,9 @@ async def compute_path(request: ComputeRequest):
                 return JSONResponse(
                     status_code=status.HTTP_404_NOT_FOUND,
                     content={
+                        "code": "NOT_FOUND",
+                        "message": f"No artist found matching {request.source.name!r}",
+                        "details": "Please select an artist from the dropdown suggestions.",
                         "error": f"No artist found matching {request.source.name!r}",
                         "error_type": "artist_not_found",
                         "source": None,
@@ -256,6 +259,9 @@ async def compute_path(request: ComputeRequest):
                 return JSONResponse(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     content={
+                        "code": "SERVER_ERROR",
+                        "message": "Invalid artist data",
+                        "details": "Resolved source artist has no id",
                         "error": "Resolved source artist has no id",
                         "error_type": "invalid_artist_data",
                         "source": None,
@@ -348,6 +354,9 @@ async def compute_path(request: ComputeRequest):
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={
+                    "code": "RATE_LIMITED",
+                    "message": "Rate limited by Spotify",
+                    "details": "Please try again later. Your inputs have been preserved.",
                     "error": f"Rate limited by Spotify: {exc}",
                     "error_type": "rate_limited",
                     "source": None,
@@ -362,6 +371,9 @@ async def compute_path(request: ComputeRequest):
             return JSONResponse(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 content={
+                    "code": "SERVER_ERROR",
+                    "message": "Spotify API error",
+                    "details": exc.message,
                     "error": f"Spotify API error: {exc.message}",
                     "error_type": "spotify_api_error",
                     "source": None,
@@ -428,18 +440,24 @@ async def compute_path(request: ComputeRequest):
                         duration=duration,
                         phases=phases_info,
                     ))
-                    return JSONResponse(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        content={
-                            **result,
-                            "error": "No path found between artists",
-                            "error_type": "path_not_found",
-                        }
-                    )
+                return JSONResponse(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    content={
+                        **result,
+                        "code": "NO_PATH",
+                        "message": "No path found between artists",
+                        "details": "Try widening the search or increasing max depth.",
+                        "error": "No path found between artists",
+                        "error_type": "path_not_found",
+                    }
+                )
         except SpotifyRateLimited as exc:
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={
+                    "code": "RATE_LIMITED",
+                    "message": "Rate limited by Spotify",
+                    "details": "Please try again later. Your inputs have been preserved.",
                     "error": f"Rate limited by Spotify: {exc}",
                     "error_type": "rate_limited",
                     "source": None,
@@ -453,6 +471,9 @@ async def compute_path(request: ComputeRequest):
             return JSONResponse(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 content={
+                    "code": "SERVER_ERROR",
+                    "message": "Spotify API error",
+                    "details": exc.message,
                     "error": f"Spotify API error: {exc.message}",
                     "error_type": "spotify_api_error",
                     "source": None,
@@ -511,6 +532,9 @@ async def compute_path(request: ComputeRequest):
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={
+                "code": "SERVER_ERROR",
+                "message": "Internal server error",
+                "details": str(e),
                 "error": f"Internal server error: {str(e)}",
                 "error_type": "internal_error",
                 "source": None,

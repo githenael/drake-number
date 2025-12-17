@@ -7,7 +7,7 @@ test.describe('Drake Number Compute Page', () => {
       const url = new URL(route.request().url());
       const query = url.searchParams.get('q');
 
-      let mockArtists = [];
+      let mockArtists: Array<{ id: string; name: string; image_url: string; popularity: number }> = [];
       if (query?.toLowerCase().includes('taylor')) {
         mockArtists = [
           {
@@ -214,7 +214,11 @@ test.describe('Drake Number Compute Page', () => {
       await route.fulfill({
         status: 500,
         contentType: 'application/json',
-        body: JSON.stringify({ error: 'Internal server error' }),
+        body: JSON.stringify({
+          code: 'SERVER_ERROR',
+          message: 'Internal server error',
+          error: 'Internal server error',
+        }),
       });
     });
 

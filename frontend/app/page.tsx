@@ -4,6 +4,7 @@ import { useState } from 'react';
 import ArtistSelector from '@/components/ArtistSelector';
 import PathViewer from '@/components/PathViewer';
 import ComputeProgress from '@/components/ComputeProgress';
+import ErrorMessage from '@/components/ErrorMessage';
 
 function getApiUrl() {
   if (typeof window !== 'undefined') {
@@ -46,14 +47,14 @@ export default function Home() {
   const [sourceArtist, setSourceArtist] = useState<Artist | null>(null);
   const [targetArtist, setTargetArtist] = useState<Artist | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ code?: string; message: string; details?: string } | null>(null);
   const [result, setResult] = useState<ComputeResult | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
     if (!sourceArtist || !targetArtist) {
-      setError('Please select both source and target artists');
+      setError({ message: 'Please select both source and target artists' });
       return;
     }
 
@@ -77,13 +78,21 @@ export default function Home() {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
+        // Extract standardized error structure
+        setError({
+          code: errorData.code,
+          message: errorData.message || errorData.error || `HTTP error! status: ${response.status}`,
+          details: errorData.details,
+        });
+        return;
       }
 
       const data = await response.json();
       setResult(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'An unknown error occurred');
+      setError({
+        message: err instanceof Error ? err.message : 'An unknown error occurred',
+      });
     } finally {
       setIsLoading(false);
     }
@@ -136,9 +145,11 @@ export default function Home() {
         {isLoading && <ComputeProgress />}
 
         {error && !isLoading && (
-          <div className="error-message" role="alert">
-            <strong>Error:</strong> {error}
-          </div>
+          <ErrorMessage
+            code={error.code}
+            message={error.message}
+            details={error.details}
+          />
         )}
 
         {result && !isLoading && <PathViewer result={result} isLoading={false} />}
