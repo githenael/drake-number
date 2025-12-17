@@ -92,6 +92,40 @@ test.describe('Drake Number Compute Page', () => {
       }
     });
 
+    // Mock artist by ID endpoint
+    await page.route('**/api/artist/*', async (route) => {
+      const url = route.request().url();
+      const artistId = url.split('/').pop();
+      
+      const mockArtists: Record<string, any> = {
+        'taylor-id': {
+          id: 'taylor-id',
+          name: 'Taylor Swift',
+          image_url: 'https://example.com/taylor.jpg',
+        },
+        'drake-id': {
+          id: 'drake-id',
+          name: 'Drake',
+          image_url: 'https://example.com/drake.jpg',
+        },
+      };
+      
+      const artist = mockArtists[artistId || ''];
+      if (artist) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(artist),
+        });
+      } else {
+        await route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Artist not found' }),
+        });
+      }
+    });
+
     await page.goto('/');
   });
 
@@ -260,6 +294,61 @@ test.describe('Drake Number Compute Page', () => {
   test('submit button is disabled when artists not selected', async ({ page }) => {
     const submitButton = page.locator('button[type="submit"]');
     await expect(submitButton).toBeDisabled();
+  });
+
+  test('loads shareable link with query params and auto-runs compute', async ({ page }) => {
+    // Navigate to page with query params
+    await page.goto('/?src=taylor-id&tgt=drake-id&mode=widen');
+
+    // Wait for compute to auto-trigger
+    await page.waitForSelector('[data-testid="compute-progress"], .path-viewer, .error-message', {
+      timeout: 5000,
+    }).catch(() => {
+      // If none of these are found, that's okay - just verify URL params are present
+    });
+
+    // Verify URL still has params
+    const url = page.url();
+    expect(url).toContain('src=taylor-id');
+    expect(url).toContain('tgt=drake-id');
+    expect(url).toContain('mode=widen');
+
+    // Verify compute was triggered (either results or error or loading)
+    const hasResults = await page.locator('.path-viewer').isVisible().catch(() => false);
+    const hasError = await page.locator('.error-message').isVisible().catch(() => false);
+    const hasLoading = await page.locator('.compute-progress').isVisible().catch(() => false);
+    
+    expect(hasResults || hasError || hasLoading).toBe(true);
+  });
+
+  test('updates URL params when compute completes', async ({ page }) => {
+    // Search and select source artist
+    const sourceInput = page.locator('#source').getByPlaceholder(/search/i);
+    await sourceInput.fill('Taylor');
+    await page.waitForTimeout(300); // Wait for debounce
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(200);
+
+    // Search and select target artist
+    const targetInput = page.locator('#target').getByPlaceholder(/search/i);
+    await targetInput.fill('Drake');
+    await page.waitForTimeout(300); // Wait for debounce
+    await targetInput.press('ArrowDown');
+    await targetInput.press('Enter');
+    await page.waitForTimeout(200);
+
+    // Submit form
+    await page.locator('button[type="submit"]').click();
+
+    // Wait for compute to complete
+    await page.waitForSelector('.path-viewer, .error-message', { timeout: 10000 });
+
+    // Verify URL was updated with params
+    const url = page.url();
+    expect(url).toContain('src=taylor-id');
+    expect(url).toContain('tgt=drake-id');
+    expect(url).toContain('mode=widen');
   });
 });
 

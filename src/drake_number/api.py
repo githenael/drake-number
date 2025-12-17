@@ -85,6 +85,38 @@ async def health():
     return {"status": "ok"}
 
 
+@app.get("/api/artist/{artist_id}")
+async def get_artist_by_id(artist_id: str):
+    """
+    Get artist metadata by ID.
+    
+    Returns artist info with id, name, and image_url.
+    """
+    try:
+        artist_info = get_artist(artist_id)
+        return artist_info
+    except SpotifyFetchFailed as exc:
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={
+                "code": "SERVER_ERROR",
+                "message": "Failed to fetch artist from Spotify",
+                "details": str(exc),
+                "error": f"Failed to fetch artist: {exc}",
+            }
+        )
+    except Exception as e:
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "code": "SERVER_ERROR",
+                "message": "Internal server error",
+                "details": str(e),
+                "error": f"Internal server error: {str(e)}",
+            }
+        )
+
+
 @app.get("/api/search")
 async def search_artists(
     q: str = Query(..., description="Search query string"),

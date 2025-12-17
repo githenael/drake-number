@@ -19,6 +19,7 @@ interface ArtistSelectorProps {
   id: string;
   placeholder?: string;
   defaultValue?: string;
+  selectedArtist?: Artist | null;
   onSelect: (artist: Artist) => void;
 }
 
@@ -26,13 +27,14 @@ export default function ArtistSelector({
   id,
   placeholder = 'Search for an artist...',
   defaultValue,
+  selectedArtist: selectedArtistProp,
   onSelect,
 }: ArtistSelectorProps) {
   const [query, setQuery] = useState(defaultValue || '');
   const [artists, setArtists] = useState<Artist[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
-  const [selectedArtist, setSelectedArtist] = useState<Artist | null>(null);
+  const [selectedArtist, setSelectedArtist] = useState<Artist | null>(selectedArtistProp || null);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -55,6 +57,20 @@ export default function ArtistSelector({
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
   }, []);
+
+  // Sync selectedArtist from prop
+  useEffect(() => {
+    if (selectedArtistProp) {
+      setSelectedArtist(selectedArtistProp);
+      setQuery(selectedArtistProp.name);
+    } else if (selectedArtistProp === null) {
+      // Explicitly clear if prop is null
+      setSelectedArtist(null);
+      if (!defaultValue) {
+        setQuery('');
+      }
+    }
+  }, [selectedArtistProp, defaultValue]);
 
   useEffect(() => {
     // Debounce search
