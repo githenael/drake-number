@@ -26,8 +26,8 @@ class Config:
     spotify_client_secret: str
     cache_db_path: str  # Either SQLITE_PATH or CACHE_DB_URL (treated as SQLite path)
     
-        # Optional configuration with defaults
-        env: str = "dev"  # dev|prod (read from APP_ENV or ENV env var)
+    # Optional configuration with defaults
+    env: str = "dev"  # dev|prod (read from APP_ENV or ENV env var)
     rate_limit_per_minute: int = 10  # Per-IP rate limit for compute endpoint
     max_depth: int = 8  # Server-side cap for max_depth
     max_nodes: int = 50000  # Server-side cap for max_nodes
