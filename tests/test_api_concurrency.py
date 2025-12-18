@@ -12,6 +12,7 @@ def client():
     """Create a test client."""
     # Reset concurrency tracking between tests
     from drake_number.api import _per_ip_compute_count, _compute_concurrency_lock
+    from drake_number.api import limiter
     
     async def reset_concurrency():
         async with _compute_concurrency_lock:
@@ -22,6 +23,24 @@ def client():
     asyncio.set_event_loop(loop)
     loop.run_until_complete(reset_concurrency())
     loop.close()
+    
+    # Reset rate limiter storage to prevent test interference
+    if hasattr(limiter, "_storage") and hasattr(limiter._storage, "reset"):
+        try:
+            limiter._storage.reset()
+        except Exception:
+            # Fallback: try to clear entries manually
+            try:
+                storage = limiter._storage
+                if hasattr(storage, "keys"):
+                    keys = list(storage.keys())
+                    for key in keys:
+                        try:
+                            del storage[key]
+                        except (KeyError, TypeError):
+                            pass
+            except Exception:
+                pass
     
     return TestClient(app)
 

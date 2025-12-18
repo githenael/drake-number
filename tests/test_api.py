@@ -9,6 +9,27 @@ from drake_number.api import app, ComputeRequest, ArtistInput
 @pytest.fixture
 def client():
     """Create a test client."""
+    # Reset rate limiter storage between tests to ensure isolation
+    from drake_number.api import limiter
+    # Clear rate limiter storage to prevent test interference
+    # slowapi uses MemoryStorage which has a reset() method
+    if hasattr(limiter, "_storage") and hasattr(limiter._storage, "reset"):
+        try:
+            limiter._storage.reset()
+        except Exception:
+            # Fallback: try to clear entries manually
+            try:
+                storage = limiter._storage
+                if hasattr(storage, "keys"):
+                    keys = list(storage.keys())
+                    for key in keys:
+                        try:
+                            del storage[key]
+                        except (KeyError, TypeError):
+                            pass
+            except Exception:
+                pass
+    
     # TestClient doesn't automatically run lifespan handlers
     # For tests, we don't need to run it since everything is mocked
     # If config is needed, tests can set env vars or mock config directly

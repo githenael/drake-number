@@ -263,6 +263,11 @@ def refine_path_subpaths(
     intermediate_ids: List[str] = []
     name_to_id: Dict[str, str] = {}
     name_to_id[path[0]["artist_name"]] = source_id
+    # Add target name to ID mapping if available
+    if path and len(path) > 0:
+        target_name = path[-1].get("next_artist_name")
+        if target_name:
+            name_to_id[target_name] = target_id
     
     # Helper to get artist ID from name
     def get_id_from_name(name: str) -> Optional[str]:
