@@ -763,38 +763,46 @@ async def compute_path(
         # Reset stats before BFS
         reset_stats()
         
+        # Run compute in thread pool to avoid blocking the event loop
+        # This allows search and other async operations to run concurrently
+        loop = asyncio.get_event_loop()
+        
         try:
             if use_widen:
-                # Progressive widening mode
-                path, phases_info = _compute_widening(
-                    source_id=source_id,
-                    target_id=target_id,
-                    source_name=source_name,
-                    target_name=target_name,
-                    max_depth=actual_max_depth,
-                    max_nodes=actual_max_nodes,
-                    market=body.market,
-                    json_mode=True,  # Suppress output
+                # Progressive widening mode - run in thread pool
+                path, phases_info = await loop.run_in_executor(
+                    None,  # Use default executor
+                    _compute_widening,
+                    source_id,
+                    target_id,
+                    source_name,
+                    target_name,
+                    actual_max_depth,
+                    actual_max_nodes,
+                    body.market,
+                    True,  # json_mode
                 )
                 duration = time.time() - start_time
                 api_stats = get_stats()
                 total_nodes = sum(phase.get("nodes_visited", 0) for phase in phases_info) if phases_info else 0
                 bfs_stats = {"nodes_visited": total_nodes}
             else:
-                # Fast mode
+                # Fast mode - run in thread pool
                 include_groups = _normalize_include_groups(
                     body.include_groups or "album,single"
                 )
                 max_tracks = body.max_tracks or 50
                 
-                path, stats = shortest_path(
-                    source_artist_id=source_id,
-                    target_artist_id=target_id,
-                    max_depth=actual_max_depth,
-                    max_nodes=actual_max_nodes,
-                    max_tracks=actual_max_tracks if actual_max_tracks else max_tracks,
-                    include_groups=include_groups,
-                    market=body.market,
+                path, stats = await loop.run_in_executor(
+                    None,  # Use default executor
+                    shortest_path,
+                    source_id,
+                    target_id,
+                    actual_max_depth,
+                    actual_max_nodes,
+                    actual_max_tracks if actual_max_tracks else max_tracks,
+                    include_groups,
+                    body.market,
                 )
                 duration = time.time() - start_time
                 api_stats = get_stats()
@@ -870,21 +878,23 @@ async def compute_path(
                 }
             )
         
-        # Run subpath refinement if requested
+        # Run subpath refinement if requested (also in thread pool to avoid blocking)
         refinement_applied = False
         if body.refine and path:
             try:
                 original_length = len(path)
-                refined_path, improvement_desc = refine_path_subpaths(
-                    path=path,
-                    source_id=source_id,
-                    target_id=target_id,
-                    max_depth=actual_max_depth,
-                    max_nodes=actual_max_nodes,
-                    max_tracks=min(400, MAX_TRACKS_CAP),  # Phase 3 max_tracks for refinement, capped
-                    include_groups="album,single,appears_on,compilation",  # Phase 3 include_groups
-                    market=body.market,
-                    time_budget_seconds=8.0,
+                refined_path, improvement_desc = await loop.run_in_executor(
+                    None,  # Use default executor
+                    refine_path_subpaths,
+                    path,
+                    source_id,
+                    target_id,
+                    actual_max_depth,
+                    actual_max_nodes,
+                    min(400, MAX_TRACKS_CAP),  # Phase 3 max_tracks for refinement, capped
+                    "album,single,appears_on,compilation",  # Phase 3 include_groups
+                    body.market,
+                    8.0,  # time_budget_seconds
                 )
                 
                 if len(refined_path) < original_length:
