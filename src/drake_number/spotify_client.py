@@ -955,17 +955,22 @@ def get_artist_neighbors(
             continue
 
         # Connect the source artist to all other artists on this track
+        # IMPORTANT: We always use the current track's info, even if we've seen this neighbor before.
+        # This ensures we store the track that actually connects source->neighbor, not just
+        # the first track where we encountered the neighbor.
         for neighbor_id in artist_ids_on_track:
-            if neighbor_id != artist_id and neighbor_id not in neighbors:
+            if neighbor_id != artist_id:
                 neighbor_name = artist_names_on_track.get(neighbor_id, neighbor_id)
+                # Always update with current track info to ensure we use the correct connection
                 neighbors[neighbor_id] = {
                     "track_id": track_id,
                     "track_name": track_name,
                     "cover_url": cover_url,
                     "neighbor_name": neighbor_name,
-                    "neighbor_image": None,  # Will be fetched below if needed
+                    "neighbor_image": neighbors.get(neighbor_id, {}).get("neighbor_image"),  # Preserve image if already fetched
                 }
-                neighbor_ids_to_enrich.append(neighbor_id)
+                if neighbor_id not in neighbor_ids_to_enrich:
+                    neighbor_ids_to_enrich.append(neighbor_id)
     
     # Fetch artist images for neighbors (batch fetch if possible, or individual)
     # We'll fetch them lazily - for now, we can try to get from cache or make minimal calls
