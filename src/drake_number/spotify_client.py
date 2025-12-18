@@ -955,21 +955,42 @@ def get_artist_neighbors(
             continue
 
         # Connect the source artist to all other artists on this track
-        # IMPORTANT: Only add neighbors we haven't seen before. This ensures we use the FIRST
-        # valid connection we find, which is typically the most direct/correct one.
-        # If we've already seen this neighbor, it means we found a valid connection earlier,
-        # and we should keep that one rather than overwriting it.
+        # IMPORTANT: Prefer tracks with fewer artists (more direct collaborations).
+        # If we've already seen this neighbor, only update if the current track has
+        # fewer artists (indicating a more direct collaboration).
+        num_artists_on_track = len(artist_ids_on_track)
         for neighbor_id in artist_ids_on_track:
-            if neighbor_id != artist_id and neighbor_id not in neighbors:
-                neighbor_name = artist_names_on_track.get(neighbor_id, neighbor_id)
+            if neighbor_id == artist_id:
+                continue
+            
+            neighbor_name = artist_names_on_track.get(neighbor_id, neighbor_id)
+            
+            # If we haven't seen this neighbor, add it
+            if neighbor_id not in neighbors:
                 neighbors[neighbor_id] = {
                     "track_id": track_id,
                     "track_name": track_name,
                     "cover_url": cover_url,
                     "neighbor_name": neighbor_name,
                     "neighbor_image": None,  # Will be fetched below if needed
+                    "_artist_count": num_artists_on_track,  # Track for future comparisons
                 }
                 neighbor_ids_to_enrich.append(neighbor_id)
+            else:
+                # We've seen this neighbor before - only update if current track is more direct
+                # (has fewer artists = more direct collaboration)
+                # Store the track artist count for comparison (we'll need to track this)
+                existing_track_artists_count = neighbors[neighbor_id].get("_artist_count", float('inf'))
+                if num_artists_on_track < existing_track_artists_count:
+                    # Current track has fewer artists - prefer this more direct collaboration
+                    neighbors[neighbor_id] = {
+                        "track_id": track_id,
+                        "track_name": track_name,
+                        "cover_url": cover_url,
+                        "neighbor_name": neighbor_name,
+                        "neighbor_image": neighbors[neighbor_id].get("neighbor_image"),  # Preserve image
+                        "_artist_count": num_artists_on_track,  # Track for future comparisons
+                    }
     
     # Fetch artist images for neighbors (batch fetch if possible, or individual)
     # We'll fetch them lazily - for now, we can try to get from cache or make minimal calls
@@ -988,6 +1009,10 @@ def get_artist_neighbors(
             except Exception:
                 # If we can't fetch artist info, continue with what we have
                 pass
+    
+    # Clean up internal tracking field before returning/caching
+    for neighbor_id in neighbors:
+        neighbors[neighbor_id].pop("_artist_count", None)
     
     # Store in cache
     cache.set_artist_neighbors_cache(
