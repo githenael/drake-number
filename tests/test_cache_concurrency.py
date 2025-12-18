@@ -23,6 +23,10 @@ class TestCacheConcurrency:
         # Override DRAKE_CACHE_PATH to use temp DB
         monkeypatch.setenv("DRAKE_CACHE_PATH", db_path)
         
+        # Reset schema initialization flag for this test DB
+        import drake_number.cache as cache_module
+        cache_module._schema_initialized = False
+        
         # Initialize schema
         cache.init_cache()
         

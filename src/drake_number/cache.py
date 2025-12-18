@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from typing import Any, Dict, Iterable, Optional, Tuple
@@ -9,6 +10,10 @@ from typing import Any, Dict, Iterable, Optional, Tuple
 
 DEFAULT_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days
 ALGO_VERSION = "1.0"  # Increment when algorithm changes to invalidate cache
+
+# Thread-safe schema initialization flag
+_schema_initialized = False
+_schema_lock = threading.Lock()
 
 
 def _db_path() -> str:
@@ -44,78 +49,97 @@ def _connect() -> Iterable[sqlite3.Connection]:
 
 
 def _ensure_schema() -> None:
-    with _connect() as conn:
-        cur = conn.cursor()
+    """
+    Ensure database schema is initialized (thread-safe, idempotent).
+    
+    Uses a lock to prevent multiple threads from initializing simultaneously,
+    and a flag to skip redundant initialization.
+    """
+    global _schema_initialized
+    
+    # Fast path: schema already initialized
+    if _schema_initialized:
+        return
+    
+    # Double-checked locking pattern for thread safety
+    with _schema_lock:
+        if _schema_initialized:
+            return
+        
+        with _connect() as conn:
+            cur = conn.cursor()
 
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS artist_tracks (
-                artist_id TEXT PRIMARY KEY,
-                track_ids_json TEXT NOT NULL,
-                updated_at REAL NOT NULL
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS artist_tracks (
+                    artist_id TEXT PRIMARY KEY,
+                    track_ids_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
             )
-            """
-        )
 
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS album_tracks (
-                album_id TEXT PRIMARY KEY,
-                track_ids_json TEXT NOT NULL,
-                updated_at REAL NOT NULL
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS album_tracks (
+                    album_id TEXT PRIMARY KEY,
+                    track_ids_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
             )
-            """
-        )
 
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS tracks (
-                track_id TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                updated_at REAL NOT NULL
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS tracks (
+                    track_id TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
             )
-            """
-        )
 
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS artist_search (
-                query TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                updated_at REAL NOT NULL
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS artist_search (
+                    query TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
             )
-            """
-        )
 
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS api_search (
-                cache_key TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                updated_at REAL NOT NULL
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS api_search (
+                    cache_key TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
             )
-            """
-        )
 
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS artist_neighbors (
-                cache_key TEXT PRIMARY KEY,
-                neighbors_json TEXT NOT NULL,
-                updated_at REAL NOT NULL
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS artist_neighbors (
+                    cache_key TEXT PRIMARY KEY,
+                    neighbors_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
             )
-            """
-        )
 
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS compute_results (
-                cache_key TEXT PRIMARY KEY,
-                result_json TEXT NOT NULL,
-                updated_at REAL NOT NULL
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS compute_results (
+                    cache_key TEXT PRIMARY KEY,
+                    result_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
             )
-            """
-        )
+        
+        _schema_initialized = True
 
 
 def init_cache() -> None:
@@ -317,20 +341,11 @@ def get_api_search(
     ttl_seconds: float = 7 * 24 * 60 * 60,  # 7 days
 ) -> Optional[list[Dict[str, Any]]]:
     """Get cached API search results with query + limit + market key."""
-    _ensure_schema()
+    _ensure_schema()  # Schema check is now cached, so this is fast
     cache_key = f"{query.lower().strip()}|{limit}|{market.upper()}"
     with _connect() as conn:
         cur = conn.cursor()
-        # Ensure api_search table exists
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS api_search (
-                cache_key TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                updated_at REAL NOT NULL
-            )
-            """
-        )
+        # No need to CREATE TABLE here - _ensure_schema already did it
         cur.execute(
             "SELECT payload_json, updated_at FROM api_search WHERE cache_key = ?",
             (cache_key,),
@@ -351,21 +366,12 @@ def set_api_search(
     payload: list[Dict[str, Any]],
 ) -> None:
     """Set cached API search results with query + limit + market key."""
-    _ensure_schema()
+    _ensure_schema()  # Schema check is now cached, so this is fast
     cache_key = f"{query.lower().strip()}|{limit}|{market.upper()}"
     now = time.time()
     with _connect() as conn:
         cur = conn.cursor()
-        # Ensure table exists
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS api_search (
-                cache_key TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                updated_at REAL NOT NULL
-            )
-            """
-        )
+        # No need to CREATE TABLE here - _ensure_schema already did it
         cur.execute(
             """
             INSERT INTO api_search (cache_key, payload_json, updated_at)
