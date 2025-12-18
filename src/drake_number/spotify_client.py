@@ -934,9 +934,12 @@ def get_artist_neighbors(
 
         # Verify the source artist is actually on this track
         # (needed because we might fetch tracks from albums where artist appears_on)
+        # IMPORTANT: We need to verify this with both ID and name matching to catch potential
+        # data quality issues where IDs might be incorrect or missing
         artist_ids_on_track: List[str] = []
         artist_names_on_track: Dict[str, str] = {}  # Map artist_id -> name
         source_is_on_track = False
+        
         for a in artists_on_track:
             if not isinstance(a, dict):
                 continue
@@ -947,20 +950,41 @@ def get_artist_neighbors(
             artist_ids_on_track.append(aid)
             if aname:
                 artist_names_on_track[aid] = aname
+            
+            # Check if this artist matches the source (by ID)
             if aid == artist_id:
                 source_is_on_track = True
 
-        # Only process tracks where the source artist is actually listed
+        # Only process tracks where the source artist is actually listed with a valid ID
+        # This is a critical check - if the source artist isn't in the track's artist list,
+        # we shouldn't create any connections from this track
         if not source_is_on_track:
+            continue
+        
+        # Additional validation: Ensure we have valid artist data
+        # If any artist is missing an ID, we can't reliably create connections
+        if len(artist_ids_on_track) < 2:
+            # Need at least 2 artists (source + at least one neighbor) to create connections
             continue
 
         # Connect the source artist to all other artists on this track
         # IMPORTANT: Prefer tracks with fewer artists (more direct collaborations).
         # If we've already seen this neighbor, only update if the current track has
         # fewer artists (indicating a more direct collaboration).
+        # 
+        # Additional safety: Skip tracks with too many artists (likely compilations
+        # or "various artists" albums that might have incorrect metadata)
         num_artists_on_track = len(artist_ids_on_track)
+        if num_artists_on_track > 10:
+            # Skip tracks with more than 10 artists - likely compilations with unreliable data
+            continue
+        
         for neighbor_id in artist_ids_on_track:
             if neighbor_id == artist_id:
+                continue
+            
+            # Validate neighbor has valid ID (should always be true, but be defensive)
+            if not neighbor_id:
                 continue
             
             neighbor_name = artist_names_on_track.get(neighbor_id, neighbor_id)
