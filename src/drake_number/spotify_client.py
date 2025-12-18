@@ -818,6 +818,9 @@ def get_tracks_batch(track_ids: List[str]) -> List[Dict[str, Any]]:
         data = response.json()
         batch_tracks = data.get("tracks", []) if isinstance(data, dict) else []
 
+        # Collect all tracks from this batch for caching
+        batch_payloads: Dict[str, Dict[str, Any]] = {}
+        
         for track_data in batch_tracks:
             if not isinstance(track_data, dict):
                 continue
@@ -828,9 +831,11 @@ def get_tracks_batch(track_ids: List[str]) -> List[Dict[str, Any]]:
             # Transform to simplified shape
             simplified = _transform_track_to_simplified(track_data)
             fetched_tracks[track_id] = simplified
+            batch_payloads[track_id] = simplified
 
-            # Cache the result
-            cache.set_track_payload(track_id, simplified)
+        # Batch cache writes for this API batch (all in one transaction)
+        if batch_payloads:
+            cache.set_track_payloads_batch(batch_payloads)
 
     # Debug logging for final counts
     if _debug_http:

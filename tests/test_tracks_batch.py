@@ -71,8 +71,14 @@ class TestTracksBatchCache:
         assert len(requested_ids) == 20
         assert set(requested_ids) == set(missing_track_ids)
 
-        # Verify cache.set_track_payload was called for the 20 fetched tracks
-        assert mock_cache.set_track_payload.call_count == 20
+        # Verify cache.set_track_payloads_batch was called once for the 20 fetched tracks
+        # (We now batch writes for better performance)
+        assert mock_cache.set_track_payloads_batch.call_count == 1
+        # Verify the batch contained 20 tracks
+        call_args = mock_cache.set_track_payloads_batch.call_args
+        batch_payloads = call_args[0][0]  # First positional argument
+        assert len(batch_payloads) == 20
+        assert set(batch_payloads.keys()) == set(missing_track_ids)
 
         # Verify all 100 tracks are returned
         assert len(result) == 100

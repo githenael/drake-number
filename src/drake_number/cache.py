@@ -23,9 +23,19 @@ def _db_path() -> str:
 
 @contextmanager
 def _connect() -> Iterable[sqlite3.Connection]:
+    """
+    Create a SQLite connection with WAL mode and busy timeout for better concurrency.
+    
+    Uses Write-Ahead Logging (WAL) mode for concurrent reads/writes and sets
+    busy_timeout to 5000ms to handle concurrent access gracefully.
+    """
     conn = sqlite3.connect(_db_path())
     try:
+        # Enable WAL mode for better concurrency (allows simultaneous reads and writes)
         conn.execute("PRAGMA journal_mode=WAL")
+        # Set busy timeout to 5000ms (wait up to 5 seconds if database is locked)
+        conn.execute("PRAGMA busy_timeout=5000")
+        # Enable foreign key constraints
         conn.execute("PRAGMA foreign_keys=ON")
         yield conn
         conn.commit()
@@ -212,6 +222,11 @@ def get_track_payload(
 
 
 def set_track_payload(track_id: str, payload: Dict[str, Any]) -> None:
+    """
+    Cache a single track payload.
+    
+    Uses a short transaction (auto-committed on context exit).
+    """
     _ensure_schema()
     now = time.time()
     with _connect() as conn:
@@ -226,6 +241,35 @@ def set_track_payload(track_id: str, payload: Dict[str, Any]) -> None:
             """,
             (track_id, json.dumps(payload), now),
         )
+
+
+def set_track_payloads_batch(track_payloads: Dict[str, Dict[str, Any]]) -> None:
+    """
+    Cache multiple track payloads in a single transaction for better performance.
+    
+    Args:
+        track_payloads: Dict mapping track_id -> payload dict
+    """
+    if not track_payloads:
+        return
+    
+    _ensure_schema()
+    now = time.time()
+    # Batch insert in a single transaction
+    with _connect() as conn:
+        cur = conn.cursor()
+        for track_id, payload in track_payloads.items():
+            cur.execute(
+                """
+                INSERT INTO tracks (track_id, payload_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(track_id) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at
+                """,
+                (track_id, json.dumps(payload), now),
+            )
+        # Transaction commits automatically on context exit
 
 
 def get_artist_search(
