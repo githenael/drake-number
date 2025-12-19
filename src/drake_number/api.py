@@ -24,12 +24,10 @@ from .cli import (
     _normalize_include_groups,
 )
 from .config import Config, ConfigError, init_config, get_config
+from .provider import init_provider, search_artist, get_artist, get_artist_neighbors
 from .spotify_client import (
-    get_artist,
-    get_artist_neighbors,
     reset_stats,
     get_stats,
-    search_artist,
     SpotifyFetchFailed,
     SpotifyRateLimited,
 )
@@ -64,9 +62,13 @@ async def lifespan(app: FastAPI):
     # Initialize global compute semaphore
     _global_compute_semaphore = asyncio.Semaphore(MAX_CONCURRENT_COMPUTE)
     
-    # Set Spotify credentials from config
-    from .spotify_client import set_client_credentials
-    set_client_credentials(_app_config.spotify_client_id, _app_config.spotify_client_secret)
+    # Initialize provider (spotify or mock)
+    init_provider(_app_config)
+    
+    # Set Spotify credentials from config (only needed for spotify provider)
+    if _app_config.provider == "spotify":
+        from .spotify_client import set_client_credentials
+        set_client_credentials(_app_config.spotify_client_id, _app_config.spotify_client_secret)
     
     logger.info("Configuration initialized successfully")
     
@@ -291,53 +293,32 @@ async def search_artists(
         logger.info(f"[{request_id}] Cache HIT | duration={duration:.3f}s | q={q}")
         return cached_results
     
-    # Not in cache, fetch from Spotify
+    # Not in cache, fetch from provider
     try:
-        # Call Spotify API directly to get full data including images
-        from .spotify_client import SPOTIFY_SEARCH_URL, _spotify_request, _auth_headers
+        # Use provider to search for artists
+        provider_results = search_artist(q, limit=limit, refresh_cache=False)
         
-        params = {
-            "q": q,
-            "type": "artist",
-            "limit": limit,
-            "market": market,
-        }
-        
-        response = _spotify_request(
-            "GET",
-            SPOTIFY_SEARCH_URL,
-            headers=_auth_headers(),
-            params=params,
-        )
-        
-        if response.status_code != 200:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Spotify API returned {response.status_code}"
-            )
-        
-        data = response.json()
-        items = (
-            data.get("artists", {}).get("items", [])
-            if isinstance(data, dict)
-            else []
-        )
-        
-        # Build results with all required fields
+        # Build results with all required fields (provider returns id, name, popularity)
+        # For mock provider, we need to fetch image_url separately via get_artist
         results: List[Dict[str, Any]] = []
-        for item in items:
-            if not isinstance(item, dict):
+        for artist in provider_results:
+            artist_id = artist.get("id")
+            if not artist_id:
                 continue
             
-            # Get first image URL if available
-            images = item.get("images", [])
-            image_url = images[0].get("url") if images and len(images) > 0 else None
+            # For mock provider, get_artist includes image_url. For spotify, we'd need to fetch separately
+            # But since provider.search_artist returns minimal data, let's enhance it
+            try:
+                artist_detail = get_artist(artist_id)
+                image_url = artist_detail.get("image_url")
+            except Exception:
+                image_url = None
             
             results.append({
-                "id": item.get("id"),
-                "name": item.get("name"),
+                "id": artist_id,
+                "name": artist.get("name", ""),
                 "image_url": image_url,
-                "popularity": item.get("popularity", 0),
+                "popularity": artist.get("popularity", 0),
             })
         
         # Sort: exact name match first (case-insensitive), then by popularity

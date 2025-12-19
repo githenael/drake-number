@@ -714,6 +714,7 @@ def _resolve_target_artist(
     target_id: Optional[str] = None,
     refresh_cache: bool = False,
     search_artist_fn: Optional[Callable] = None,
+    get_artist_fn: Optional[Callable] = None,
 ) -> tuple[str, str]:
     """
     Resolve target artist to (artist_id, artist_name).
@@ -723,18 +724,28 @@ def _resolve_target_artist(
         target_id: Direct artist ID to use (skips search if provided)
         refresh_cache: Whether to bypass cache for search
         search_artist_fn: Optional function to use for searching (for testing)
+        get_artist_fn: Optional function to use for getting artist by ID (for testing)
     
     Returns:
         Tuple of (artist_id, artist_name)
     """
     if search_artist_fn is None:
-        search_artist_fn = search_artist
+        try:
+            from .provider import search_artist as search_artist_fn
+        except RuntimeError:
+            # Provider not initialized, fall back to spotify_client
+            from .spotify_client import search_artist as search_artist_fn
+    if get_artist_fn is None:
+        try:
+            from .provider import get_artist as get_artist_fn
+        except RuntimeError:
+            # Provider not initialized, fall back to spotify_client
+            from .spotify_client import get_artist as get_artist_fn
     
     if target_id:
         # Use provided ID directly, but still fetch name for display
         try:
-            from .spotify_client import get_artist
-            artist_info = get_artist(target_id)
+            artist_info = get_artist_fn(target_id)
             artist_name = artist_info.get("name") if isinstance(artist_info, dict) else target_id
             return target_id, artist_name
         except Exception:

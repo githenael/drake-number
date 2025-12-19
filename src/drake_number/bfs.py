@@ -1,9 +1,8 @@
 from collections import deque
 from typing import Callable, Dict, List, Optional, Tuple
 
+from .provider import get_artist, get_artist_neighbors
 from .spotify_client import (
-    get_artist,
-    get_artist_neighbors,
     SpotifyFetchFailed,
     SpotifyRateLimited,
 )

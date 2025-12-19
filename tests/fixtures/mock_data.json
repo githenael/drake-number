@@ -1,0 +1,134 @@
+{
+  "artists": [
+    {
+      "id": "artist-drake",
+      "name": "Drake",
+      "popularity": 95,
+      "image_url": "https://example.com/drake.jpg"
+    },
+    {
+      "id": "artist-taylor",
+      "name": "Taylor Swift",
+      "popularity": 98,
+      "image_url": "https://example.com/taylor.jpg"
+    },
+    {
+      "id": "artist-kendrick",
+      "name": "Kendrick Lamar",
+      "popularity": 90,
+      "image_url": "https://example.com/kendrick.jpg"
+    },
+    {
+      "id": "artist-weeknd",
+      "name": "The Weeknd",
+      "popularity": 92,
+      "image_url": "https://example.com/weeknd.jpg"
+    },
+    {
+      "id": "artist-rihanna",
+      "name": "Rihanna",
+      "popularity": 94,
+      "image_url": "https://example.com/rihanna.jpg"
+    }
+  ],
+  "tracks": {
+    "track-drake-kendrick": {
+      "track_id": "track-drake-kendrick",
+      "track_name": "Poetic Justice",
+      "artists": [
+        {"id": "artist-kendrick", "name": "Kendrick Lamar"},
+        {"id": "artist-drake", "name": "Drake"}
+      ],
+      "album_cover_url": "https://example.com/cover1.jpg"
+    },
+    "track-taylor-kendrick": {
+      "track_id": "track-taylor-kendrick",
+      "track_name": "Bad Blood (Remix)",
+      "artists": [
+        {"id": "artist-taylor", "name": "Taylor Swift"},
+        {"id": "artist-kendrick", "name": "Kendrick Lamar"}
+      ],
+      "album_cover_url": "https://example.com/cover2.jpg"
+    },
+    "track-drake-weeknd": {
+      "track_id": "track-drake-weeknd",
+      "track_name": "Crew Love",
+      "artists": [
+        {"id": "artist-drake", "name": "Drake"},
+        {"id": "artist-weeknd", "name": "The Weeknd"}
+      ],
+      "album_cover_url": "https://example.com/cover3.jpg"
+    },
+    "track-weeknd-rihanna": {
+      "track_id": "track-weeknd-rihanna",
+      "track_name": "Love Me",
+      "artists": [
+        {"id": "artist-weeknd", "name": "The Weeknd"},
+        {"id": "artist-rihanna", "name": "Rihanna"}
+      ],
+      "album_cover_url": "https://example.com/cover4.jpg"
+    }
+  },
+  "neighbors": {
+    "artist-drake": {
+      "artist-kendrick": {
+        "track_id": "track-drake-kendrick",
+        "track_name": "Poetic Justice",
+        "cover_url": "https://example.com/cover1.jpg",
+        "neighbor_name": "Kendrick Lamar"
+      },
+      "artist-weeknd": {
+        "track_id": "track-drake-weeknd",
+        "track_name": "Crew Love",
+        "cover_url": "https://example.com/cover3.jpg",
+        "neighbor_name": "The Weeknd"
+      }
+    },
+    "artist-taylor": {
+      "artist-kendrick": {
+        "track_id": "track-taylor-kendrick",
+        "track_name": "Bad Blood (Remix)",
+        "cover_url": "https://example.com/cover2.jpg",
+        "neighbor_name": "Kendrick Lamar"
+      }
+    },
+    "artist-kendrick": {
+      "artist-drake": {
+        "track_id": "track-drake-kendrick",
+        "track_name": "Poetic Justice",
+        "cover_url": "https://example.com/cover1.jpg",
+        "neighbor_name": "Drake"
+      },
+      "artist-taylor": {
+        "track_id": "track-taylor-kendrick",
+        "track_name": "Bad Blood (Remix)",
+        "cover_url": "https://example.com/cover2.jpg",
+        "neighbor_name": "Taylor Swift"
+      }
+    },
+    "artist-weeknd": {
+      "artist-drake": {
+        "track_id": "track-drake-weeknd",
+        "track_name": "Crew Love",
+        "cover_url": "https://example.com/cover3.jpg",
+        "neighbor_name": "Drake"
+      },
+      "artist-rihanna": {
+        "track_id": "track-weeknd-rihanna",
+        "track_name": "Love Me",
+        "cover_url": "https://example.com/cover4.jpg",
+        "neighbor_name": "Rihanna"
+      }
+    },
+    "artist-rihanna": {
+      "artist-weeknd": {
+        "track_id": "track-weeknd-rihanna",
+        "track_name": "Love Me",
+        "cover_url": "https://example.com/cover4.jpg",
+        "neighbor_name": "The Weeknd"
+      }
+    }
+  }
+}
+
+

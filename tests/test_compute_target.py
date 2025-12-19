@@ -83,18 +83,22 @@ class TestTargetArtistResolution:
 
     def test_resolve_target_with_id_skips_search(self):
         """Test that providing target_id skips search and uses get_artist."""
-        with patch("drake_number.spotify_client.get_artist") as mock_get_artist:
-            mock_get_artist.return_value = {"id": "test_id", "name": "Test Artist"}
+        call_count = {"count": 0}
+        
+        def mock_get_artist(artist_id):
+            call_count["count"] += 1
+            return {"id": "test_id", "name": "Test Artist"}
+        
+        artist_id, artist_name = _resolve_target_artist(
+            target_id="test_id",
+            search_artist_fn=lambda *args, **kwargs: [],
+            get_artist_fn=mock_get_artist,
+        )
 
-            artist_id, artist_name = _resolve_target_artist(
-                target_id="test_id",
-                search_artist_fn=lambda *args, **kwargs: [],
-            )
-
-            assert artist_id == "test_id"
-            assert artist_name == "Test Artist"
-            # Should not call search_artist, but should call get_artist
-            mock_get_artist.assert_called_once_with("test_id")
+        assert artist_id == "test_id"
+        assert artist_name == "Test Artist"
+        # Should not call search_artist, but should call get_artist
+        assert call_count["count"] == 1
 
     def test_resolve_target_with_id_fallback_to_id(self):
         """Test that if get_artist fails, we fall back to using the ID as name."""

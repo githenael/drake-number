@@ -47,9 +47,9 @@ class TestComputeFastPath:
                     with patch("drake_number.cli._load_credentials"):
                         with patch("drake_number.cli.set_request_delay"):
                             with patch("drake_number.cli.set_debug_http"):
-                                with patch("drake_number.spotify_client.get_artist") as mock_get_artist:
-                                    # Mock get_artist for target resolution
-                                    mock_get_artist.return_value = mock_target_artist
+                                # _resolve_target_artist uses provider.get_artist, so patch it there
+                                with patch("drake_number.cli._resolve_target_artist") as mock_resolve:
+                                    mock_resolve.return_value = ("target_id", "Artist B")
                                     
                                     # Should raise SystemExit(0) when fast path succeeds
                                     with pytest.raises(SystemExit) as exc_info:
@@ -102,8 +102,8 @@ class TestComputeFastPath:
                     with patch("drake_number.cli._load_credentials"):
                         with patch("drake_number.cli.set_request_delay"):
                             with patch("drake_number.cli.set_debug_http"):
-                                with patch("drake_number.spotify_client.get_artist") as mock_get_artist:
-                                    mock_get_artist.return_value = mock_target_artist
+                                with patch("drake_number.cli._resolve_target_artist") as mock_resolve:
+                                    mock_resolve.return_value = ("target_id", "Artist B")
                                     
                                     with pytest.raises(SystemExit) as exc_info:
                                         _cmd_compute(args)
@@ -170,8 +170,8 @@ class TestComputeFastPath:
                     with patch("drake_number.cli._load_credentials"):
                         with patch("drake_number.cli.set_request_delay"):
                             with patch("drake_number.cli.set_debug_http"):
-                                with patch("drake_number.spotify_client.get_artist") as mock_get_artist:
-                                    mock_get_artist.return_value = mock_target_artist
+                                with patch("drake_number.cli._resolve_target_artist") as mock_resolve:
+                                    mock_resolve.return_value = ("target_id", "Artist B")
                                     
                                     with pytest.raises(SystemExit) as exc_info:
                                         _cmd_compute(args)
@@ -219,8 +219,8 @@ class TestComputeFastPath:
                     with patch("drake_number.cli._load_credentials"):
                         with patch("drake_number.cli.set_request_delay"):
                             with patch("drake_number.cli.set_debug_http"):
-                                with patch("drake_number.spotify_client.get_artist") as mock_get_artist:
-                                    mock_get_artist.return_value = mock_target_artist
+                                with patch("drake_number.cli._resolve_target_artist") as mock_resolve:
+                                    mock_resolve.return_value = ("target_id", "Artist B")
                                     
                                     # Should fall back to BFS when rate limited
                                     with pytest.raises(SystemExit) as exc_info:

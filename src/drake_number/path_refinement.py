@@ -1,7 +1,8 @@
 """Path refinement to find shortest paths by detecting direct collaborations."""
 from typing import Dict, List, Optional, Callable, Tuple, Any
 
-from .spotify_client import get_artist_neighbors, get_artist, search_artist, SpotifyFetchFailed, SpotifyRateLimited
+from .provider import get_artist_neighbors, get_artist, search_artist
+from .spotify_client import SpotifyFetchFailed, SpotifyRateLimited
 
 
 def refine_path(

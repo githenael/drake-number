@@ -174,8 +174,8 @@ class TestComputeJSON:
                                     with patch("drake_number.cli.get_stats") as mock_get_stats:
                                         mock_get_stats.return_value = {"api_calls": 5, "rate_limits": 0}
                                         
-                                        with patch("drake_number.spotify_client.get_artist") as mock_get_artist:
-                                            mock_get_artist.return_value = mock_target_artist
+                                        with patch("drake_number.cli._resolve_target_artist") as mock_resolve:
+                                            mock_resolve.return_value = ("target_id", "Artist B")
                                             
                                             with pytest.raises(SystemExit) as exc_info:
                                                 _cmd_compute(args)
@@ -240,8 +240,8 @@ class TestComputeJSON:
                                     with patch("drake_number.cli.get_stats") as mock_get_stats:
                                         mock_get_stats.return_value = {"api_calls": 3, "rate_limits": 0}
                                         
-                                        with patch("drake_number.spotify_client.get_artist") as mock_get_artist:
-                                            mock_get_artist.return_value = mock_target_artist
+                                        with patch("drake_number.cli._resolve_target_artist") as mock_resolve:
+                                            mock_resolve.return_value = ("target_id", "Artist B")
                                             
                                             with pytest.raises(SystemExit) as exc_info:
                                                 _cmd_compute(args)
@@ -288,8 +288,8 @@ class TestComputeJSON:
                                 with patch("drake_number.cli.get_stats") as mock_get_stats:
                                     mock_get_stats.return_value = {"api_calls": 1, "rate_limits": 0}
                                     
-                                    with patch("drake_number.spotify_client.get_artist") as mock_get_artist:
-                                        mock_get_artist.return_value = mock_target_artist
+                                    with patch("drake_number.cli._resolve_target_artist") as mock_resolve:
+                                        mock_resolve.return_value = ("target_id", "Artist B")
                                         
                                         with pytest.raises(SystemExit) as exc_info:
                                             _cmd_compute(args)
@@ -339,8 +339,8 @@ class TestComputeJSON:
                                     with patch("drake_number.cli.get_stats") as mock_get_stats:
                                         mock_get_stats.return_value = {"api_calls": 5, "rate_limits": 0}
                                         
-                                        with patch("drake_number.spotify_client.get_artist") as mock_get_artist:
-                                            mock_get_artist.return_value = mock_target_artist
+                                        with patch("drake_number.cli._resolve_target_artist") as mock_resolve:
+                                            mock_resolve.return_value = ("target_id", "Artist B")
                                             
                                             with patch("builtins.print") as mock_print:
                                                 with pytest.raises(SystemExit) as exc_info:

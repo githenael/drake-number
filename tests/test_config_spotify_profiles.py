@@ -10,10 +10,11 @@ class TestSpotifyProfiles:
     
     def test_primary_profile_default(self, monkeypatch):
         """Test that primary profile is used by default."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID_PRIMARY", "primary_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET_PRIMARY", "primary_secret")
         monkeypatch.delenv("SPOTIFY_PROFILE", raising=False)
-        
+    
         config = Config()
         assert config.spotify_profile == "primary"
         assert config.spotify_client_id == "primary_id"
@@ -21,10 +22,11 @@ class TestSpotifyProfiles:
     
     def test_primary_profile_explicit(self, monkeypatch):
         """Test that primary profile can be explicitly set."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_PROFILE", "primary")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID_PRIMARY", "primary_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET_PRIMARY", "primary_secret")
-        
+    
         config = Config()
         assert config.spotify_profile == "primary"
         assert config.spotify_client_id == "primary_id"
@@ -32,10 +34,11 @@ class TestSpotifyProfiles:
     
     def test_secondary_profile(self, monkeypatch):
         """Test that secondary profile can be selected."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_PROFILE", "secondary")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID_SECONDARY", "secondary_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET_SECONDARY", "secondary_secret")
-        
+    
         config = Config()
         assert config.spotify_profile == "secondary"
         assert config.spotify_client_id == "secondary_id"
@@ -43,12 +46,13 @@ class TestSpotifyProfiles:
     
     def test_primary_profile_legacy_fallback(self, monkeypatch):
         """Test that primary profile falls back to legacy SPOTIFY_CLIENT_ID if _PRIMARY not set."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_PROFILE", "primary")
         monkeypatch.delenv("SPOTIFY_CLIENT_ID_PRIMARY", raising=False)
         monkeypatch.delenv("SPOTIFY_CLIENT_SECRET_PRIMARY", raising=False)
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "legacy_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "legacy_secret")
-        
+    
         config = Config()
         assert config.spotify_profile == "primary"
         assert config.spotify_client_id == "legacy_id"
@@ -56,12 +60,13 @@ class TestSpotifyProfiles:
     
     def test_primary_profile_prefers_primary_over_legacy(self, monkeypatch):
         """Test that _PRIMARY credentials are preferred over legacy when both exist."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_PROFILE", "primary")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID_PRIMARY", "primary_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET_PRIMARY", "primary_secret")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "legacy_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "legacy_secret")
-        
+    
         config = Config()
         assert config.spotify_profile == "primary"
         assert config.spotify_client_id == "primary_id"  # Should use _PRIMARY, not legacy
@@ -69,12 +74,13 @@ class TestSpotifyProfiles:
     
     def test_secondary_profile_requires_secondary_creds(self, monkeypatch):
         """Test that secondary profile requires _SECONDARY credentials (no fallback)."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_PROFILE", "secondary")
         monkeypatch.delenv("SPOTIFY_CLIENT_ID_SECONDARY", raising=False)
         monkeypatch.delenv("SPOTIFY_CLIENT_SECRET_SECONDARY", raising=False)
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "legacy_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "legacy_secret")
-        
+    
         with pytest.raises(ConfigError) as exc_info:
             Config()
         
@@ -96,12 +102,13 @@ class TestSpotifyProfiles:
     
     def test_missing_primary_credentials(self, monkeypatch):
         """Test that missing primary credentials raises ConfigError."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_PROFILE", "primary")
         monkeypatch.delenv("SPOTIFY_CLIENT_ID_PRIMARY", raising=False)
         monkeypatch.delenv("SPOTIFY_CLIENT_SECRET_PRIMARY", raising=False)
         monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
         monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
-        
+    
         with pytest.raises(ConfigError) as exc_info:
             Config()
         
@@ -110,10 +117,11 @@ class TestSpotifyProfiles:
     
     def test_missing_secondary_credentials(self, monkeypatch):
         """Test that missing secondary credentials raises ConfigError."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_PROFILE", "secondary")
         monkeypatch.delenv("SPOTIFY_CLIENT_ID_SECONDARY", raising=False)
         monkeypatch.delenv("SPOTIFY_CLIENT_SECRET_SECONDARY", raising=False)
-        
+    
         with pytest.raises(ConfigError) as exc_info:
             Config()
         
@@ -124,7 +132,8 @@ class TestSpotifyProfiles:
         """Test that profile is logged on startup (without secrets)."""
         import logging
         caplog.set_level(logging.INFO)
-        
+    
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_PROFILE", "secondary")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID_SECONDARY", "secondary_id_12345")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET_SECONDARY", "secondary_secret_67890")

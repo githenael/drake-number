@@ -11,6 +11,7 @@ class TestConfig:
     
     def test_missing_spotify_client_id(self, monkeypatch):
         """Test that missing SPOTIFY_CLIENT_ID raises ConfigError."""
+        monkeypatch.setenv("PROVIDER", "spotify")  # Ensure spotify provider is used
         monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
         monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
         
@@ -22,9 +23,10 @@ class TestConfig:
     
     def test_missing_spotify_client_secret(self, monkeypatch):
         """Test that missing SPOTIFY_CLIENT_SECRET raises ConfigError."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "test_id")
         monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
-        
+    
         with pytest.raises(ConfigError) as exc_info:
             Config()
         
@@ -33,6 +35,7 @@ class TestConfig:
     
     def test_caches_db_path_priority(self, monkeypatch):
         """Test that cache DB path respects priority: CACHE_DB_URL > SQLITE_PATH > DRAKE_CACHE_PATH > default."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "test_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "test_secret")
         
@@ -61,6 +64,7 @@ class TestConfig:
     
     def test_default_values(self, monkeypatch):
         """Test that optional config has correct defaults."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "test_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "test_secret")
         monkeypatch.delenv("ENV", raising=False)
@@ -79,6 +83,7 @@ class TestConfig:
     
     def test_env_var_override(self, monkeypatch):
         """Test that environment variables override defaults."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "test_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "test_secret")
         monkeypatch.setenv("ENV", "prod")
@@ -96,6 +101,7 @@ class TestConfig:
     
     def test_invalid_env_value(self, monkeypatch):
         """Test that invalid ENV value raises ConfigError."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "test_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "test_secret")
         monkeypatch.setenv("ENV", "invalid")
@@ -108,6 +114,7 @@ class TestConfig:
     
     def test_invalid_int_values(self, monkeypatch):
         """Test that invalid integer values use defaults with warnings."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "test_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "test_secret")
         monkeypatch.setenv("RATE_LIMIT_PER_MIN", "not_a_number")
@@ -136,6 +143,7 @@ class TestInitConfig:
     
     def test_init_config_success(self, monkeypatch):
         """Test successful config initialization."""
+        monkeypatch.setenv("PROVIDER", "spotify")  # Ensure spotify provider is used
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "test_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "test_secret")
         
@@ -146,9 +154,10 @@ class TestInitConfig:
     
     def test_init_config_failure(self, monkeypatch):
         """Test that init_config raises ConfigError on missing required vars."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
         monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
-        
+    
         with pytest.raises(ConfigError):
             init_config()
     
@@ -165,12 +174,13 @@ class TestInitConfig:
     
     def test_get_config_after_init(self, monkeypatch):
         """Test that get_config returns config after init."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "test_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "test_secret")
-        
+    
         config1 = init_config()
         config2 = get_config()
-        
+    
         assert config1 is config2
         assert config2.spotify_client_id == "test_id"
 
@@ -180,6 +190,7 @@ class TestEnvHelpers:
     
     def test_is_production_true(self, monkeypatch):
         """Test is_production returns True when ENV=prod."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "test_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "test_secret")
         monkeypatch.setenv("ENV", "prod")
@@ -194,6 +205,7 @@ class TestEnvHelpers:
     
     def test_is_development_true(self, monkeypatch):
         """Test is_development returns True when ENV=dev."""
+        monkeypatch.setenv("PROVIDER", "spotify")
         monkeypatch.setenv("SPOTIFY_CLIENT_ID", "test_id")
         monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "test_secret")
         monkeypatch.setenv("ENV", "dev")

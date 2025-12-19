@@ -146,22 +146,14 @@ class TestComputeConcurrency:
         # Mock search dependencies
         with patch("drake_number.api.cache.get_api_search") as mock_get_cache:
             with patch("drake_number.api.cache.set_api_search") as mock_set_cache:
-                with patch("drake_number.spotify_client._spotify_request") as mock_request:
-                    with patch("drake_number.spotify_client.get_access_token") as mock_token:
-                        from unittest.mock import MagicMock
+                with patch("drake_number.api.search_artist") as mock_search:
+                    with patch("drake_number.api.get_artist") as mock_get_artist:
                         mock_get_cache.return_value = None
-                        mock_token.return_value = "fake_token"
-                        mock_response = MagicMock()
-                        mock_response.status_code = 200
-                        mock_response.json.return_value = {
-                            "artists": {
-                                "items": [
-                                    {"id": "test1", "name": "Test Artist", "popularity": 50, "images": []}
-                                ]
-                            }
-                        }
-                        mock_request.return_value = mock_response
-                        
+                        mock_search.return_value = [
+                            {"id": "test1", "name": "Test Artist", "popularity": 50}
+                        ]
+                        mock_get_artist.return_value = {"id": "test1", "name": "Test Artist", "image_url": None}
+    
                         # Make search requests - they should not be affected by compute concurrency
                         search_response = client.get("/api/search?q=test")
                         assert search_response.status_code == 200
