@@ -31,6 +31,13 @@ export default function ErrorMessage({ code, message, details }: ErrorMessagePro
           suggestion: details || 'Please try again later. Your inputs have been preserved.',
           color: '#ef4444',
         };
+      case 'COMPUTE_BUSY':
+        return {
+          icon: '⏸️',
+          title: 'Compute Busy',
+          suggestion: details || 'A compute is already running. Wait or cancel the other tab.',
+          color: '#f59e0b',
+        };
       case 'SERVER_ERROR':
         return {
           icon: '⚠️',

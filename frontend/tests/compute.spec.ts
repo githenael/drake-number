@@ -350,5 +350,130 @@ test.describe('Drake Number Compute Page', () => {
     expect(url).toContain('tgt=drake-id');
     expect(url).toContain('mode=widen');
   });
+
+  test('displays COMPUTE_BUSY message and preserves input', async ({ page }) => {
+    // Mock COMPUTE_BUSY response
+    await page.route('**/api/compute', async (route) => {
+      await route.fulfill({
+        status: 429,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          code: 'COMPUTE_BUSY',
+          message: 'Compute in progress—try again soon',
+          request_id: 'test-request-id',
+        }),
+      });
+    });
+
+    // Select both artists
+    const sourceInput = page.locator('#source');
+    await sourceInput.fill('Taylor');
+    await page.waitForSelector('.dropdown', { timeout: 2000 });
+    await page.locator('.dropdown-item').first().click();
+    await page.waitForTimeout(200);
+    await expect(page.locator('.selected-artist').first()).toContainText('Taylor Swift');
+
+    const targetInput = page.locator('#target');
+    await targetInput.click();
+    await targetInput.clear();
+    await targetInput.fill('Drake');
+    await page.waitForSelector('.dropdown', { timeout: 2000 });
+    await page.waitForTimeout(300);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+
+    // Wait for button to be enabled
+    const submitButton = page.locator('button[type="submit"]');
+    await expect(submitButton).toBeEnabled({ timeout: 5000 });
+
+    // Submit form
+    await submitButton.click();
+
+    // Wait for error message
+    await expect(page.locator('.error-message')).toBeVisible({ timeout: 5000 });
+
+    // Verify COMPUTE_BUSY message
+    await expect(page.locator('.error-message')).toContainText('Compute Busy');
+    await expect(page.locator('.error-message')).toContainText('A compute is already running. Wait or cancel the other tab.');
+
+    // Verify input is preserved (artists should still be selected)
+    await expect(page.locator('.selected-artist').first()).toContainText('Taylor Swift');
+    await expect(page.locator('.selected-artist').last()).toContainText('Drake');
+  });
+
+  test('shows cancel button and cancels compute request', async ({ page }) => {
+    // Mock a slow compute request
+    let resolveCompute: () => void;
+    const computePromise = new Promise<void>((resolve) => {
+      resolveCompute = resolve;
+    });
+
+    await page.route('**/api/compute', async (route) => {
+      // Wait for cancellation
+      await computePromise;
+      
+      const request = route.request();
+      const postData = request.postDataJSON();
+
+      if (postData?.source?.id && postData?.target?.id) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            source: { id: postData.source.id, name: postData.source.name },
+            target: { id: postData.target.id, name: postData.target.name },
+            steps: 2,
+            path: [],
+            stats: {
+              nodes_visited: 150,
+              api_calls: 25,
+              cache_hits: 0,
+              duration: 3.45,
+              phases: [],
+            },
+          }),
+        });
+      }
+    });
+
+    // Select both artists
+    const sourceInput = page.locator('#source');
+    await sourceInput.fill('Taylor');
+    await page.waitForSelector('.dropdown', { timeout: 2000 });
+    await page.locator('.dropdown-item').first().click();
+    await page.waitForTimeout(200);
+    await expect(page.locator('.selected-artist').first()).toContainText('Taylor Swift');
+
+    const targetInput = page.locator('#target');
+    await targetInput.click();
+    await targetInput.clear();
+    await targetInput.fill('Drake');
+    await page.waitForSelector('.dropdown', { timeout: 2000 });
+    await page.waitForTimeout(300);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+
+    // Wait for button to be enabled
+    const submitButton = page.locator('button[type="submit"]');
+    await expect(submitButton).toBeEnabled({ timeout: 5000 });
+
+    // Submit form
+    await submitButton.click();
+
+    // Cancel button should appear
+    const cancelButton = page.locator('.cancel-btn');
+    await expect(cancelButton).toBeVisible({ timeout: 1000 });
+    await expect(cancelButton).toContainText('Cancel');
+
+    // Click cancel
+    await cancelButton.click();
+
+    // Loading should stop
+    await expect(page.locator('.compute-progress')).not.toBeVisible({ timeout: 2000 });
+    await expect(cancelButton).not.toBeVisible();
+
+    // Resolve the compute promise to avoid hanging
+    resolveCompute!();
+  });
 });
 

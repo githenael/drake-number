@@ -55,6 +55,7 @@ function HomeContent() {
   const [mode, setMode] = useState<'fast' | 'widen'>('widen');
   const [hasLoadedFromUrl, setHasLoadedFromUrl] = useState(false);
   const isUpdatingUrlRef = useRef(false); // Track if we're updating URL ourselves
+  const abortControllerRef = useRef<AbortController | null>(null); // For canceling requests
 
   // Update URL query params when compute completes
   const updateUrlParams = (srcId: string, tgtId: string, computeMode: 'fast' | 'widen') => {
@@ -93,6 +94,16 @@ function HomeContent() {
     }
   };
 
+  // Handle compute cancellation
+  const handleCancelCompute = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+      setIsLoading(false);
+      setError(null);
+    }
+  };
+
   // Handle compute (separated from form submission for reuse)
   const handleCompute = async (
     srcId?: string,
@@ -108,6 +119,15 @@ function HomeContent() {
       setError({ message: 'Please select both source and target artists' });
       return;
     }
+
+    // Cancel any existing request
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+
+    // Create new AbortController for this request
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
 
     setIsLoading(true);
     setError(null);
@@ -125,12 +145,27 @@ function HomeContent() {
           target: { id: targetId },
           mode: useMode,
         }),
+        signal: abortController.signal,
       });
 
       if (!response.ok) {
         const errorData = await response.json();
+        const errorCode = errorData.code;
+        
+        // Special handling for COMPUTE_BUSY - preserve input and show friendly message
+        if (errorCode === 'COMPUTE_BUSY') {
+          setError({
+            code: errorCode,
+            message: 'A compute is already running. Wait or cancel the other tab.',
+            details: errorData.details,
+          });
+          setIsLoading(false);
+          abortControllerRef.current = null;
+          return;
+        }
+        
         setError({
-          code: errorData.code,
+          code: errorCode,
           message: errorData.message || errorData.error || `HTTP error! status: ${response.status}`,
           details: errorData.details,
         });
@@ -161,11 +196,20 @@ function HomeContent() {
         updateUrlParams(data.source.id, data.target.id, useMode);
       }
     } catch (err) {
+      // Don't show error if request was aborted
+      if (err instanceof Error && err.name === 'AbortError') {
+        // Request was cancelled - silently return
+        return;
+      }
       setError({
         message: err instanceof Error ? err.message : 'An unknown error occurred',
       });
     } finally {
-      setIsLoading(false);
+      // Only clear loading state if this is still the current request
+      if (abortControllerRef.current === abortController) {
+        setIsLoading(false);
+        abortControllerRef.current = null;
+      }
     }
   };
 
@@ -259,13 +303,24 @@ function HomeContent() {
             />
           </div>
 
-          <button
-            type="submit"
-            disabled={isLoading || !sourceArtist || !targetArtist}
-            className="submit-btn"
-          >
-            {isLoading ? '⏳ Computing...' : 'Find Path'}
-          </button>
+          <div className="submit-group">
+            <button
+              type="submit"
+              disabled={isLoading || !sourceArtist || !targetArtist}
+              className="submit-btn"
+            >
+              {isLoading ? '⏳ Computing...' : 'Find Path'}
+            </button>
+            {isLoading && (
+              <button
+                type="button"
+                onClick={handleCancelCompute}
+                className="cancel-btn"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
         </form>
 
         {isLoading && <ComputeProgress />}
@@ -346,6 +401,31 @@ function HomeContent() {
         .submit-btn:disabled {
           background: #ccc;
           cursor: not-allowed;
+        }
+
+        .submit-group {
+          display: flex;
+          gap: 0.75rem;
+        }
+
+        .submit-group .submit-btn {
+          flex: 1;
+        }
+
+        .cancel-btn {
+          padding: 1rem 1.5rem;
+          background: #ef4444;
+          color: white;
+          border: none;
+          border-radius: 4px;
+          font-size: 1rem;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background 0.2s;
+        }
+
+        .cancel-btn:hover {
+          background: #dc2626;
         }
 
         .error-message {
