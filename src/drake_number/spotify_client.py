@@ -438,11 +438,15 @@ def search_artist(
     for item in items:
         if not isinstance(item, dict):
             continue
+        # Extract image URL from images array (first image if available)
+        images = item.get("images", [])
+        image_url = images[0].get("url") if images and len(images) > 0 else None
         results.append(
             {
                 "id": item.get("id"),
                 "name": item.get("name"),
-                "popularity": item.get("popularity"),
+                "popularity": item.get("popularity", 0),
+                "image_url": image_url,
             }
         )
 

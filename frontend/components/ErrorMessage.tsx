@@ -28,7 +28,7 @@ export default function ErrorMessage({ code, message, details }: ErrorMessagePro
         return {
           icon: '⏱️',
           title: 'Rate Limited',
-          suggestion: details || 'Please try again later. Your inputs have been preserved.',
+          suggestion: details || message || 'Please try again later. Your inputs have been preserved.',
           color: '#ef4444',
         };
       case 'COMPUTE_BUSY':

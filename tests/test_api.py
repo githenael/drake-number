@@ -530,7 +530,12 @@ class TestSearchEndpoint:
             response = client.get("/api/search?q=test")
             
             assert response.status_code == 429
-            assert "rate limited" in response.json()["detail"].lower()
+            error_data = response.json()
+            # Check if detail is a dict (new format) or string (old format)
+            if isinstance(error_data.get("detail"), dict):
+                assert "rate limited" in error_data["detail"].get("message", "").lower()
+            else:
+                assert "rate limited" in str(error_data.get("detail", "")).lower()
     
     def test_search_ttl_expiry(self, client):
         """Test that expired cache entries trigger refresh."""

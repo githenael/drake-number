@@ -98,6 +98,23 @@ logging.basicConfig(
 limiter = Limiter(key_func=get_remote_address)
 app.state.limiter = limiter
 
+# Helper function to format wait time
+def _format_wait_time(seconds: int) -> str:
+    """Format seconds as hours/minutes/seconds."""
+    hours = seconds // 3600
+    minutes = (seconds % 3600) // 60
+    secs = seconds % 60
+    
+    wait_time_parts = []
+    if hours > 0:
+        wait_time_parts.append(f"{hours} hour{'s' if hours != 1 else ''}")
+    if minutes > 0:
+        wait_time_parts.append(f"{minutes} minute{'s' if minutes != 1 else ''}")
+    if secs > 0 and hours == 0:  # Only show seconds if less than an hour
+        wait_time_parts.append(f"{secs} second{'s' if secs != 1 else ''}")
+    
+    return ", ".join(wait_time_parts) if wait_time_parts else "a moment"
+
 # Custom rate limit exception handler with structured error response
 def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
     """
@@ -298,21 +315,22 @@ async def search_artists(
         # Use provider to search for artists
         provider_results = search_artist(q, limit=limit, refresh_cache=False)
         
-        # Build results with all required fields (provider returns id, name, popularity)
-        # For mock provider, we need to fetch image_url separately via get_artist
+        # Build results with all required fields
+        # Provider.search_artist now returns image_url directly (for both spotify and mock)
         results: List[Dict[str, Any]] = []
         for artist in provider_results:
             artist_id = artist.get("id")
             if not artist_id:
                 continue
             
-            # For mock provider, get_artist includes image_url. For spotify, we'd need to fetch separately
-            # But since provider.search_artist returns minimal data, let's enhance it
-            try:
-                artist_detail = get_artist(artist_id)
-                image_url = artist_detail.get("image_url")
-            except Exception:
-                image_url = None
+            # If image_url is missing, try to fetch it via get_artist (fallback)
+            image_url = artist.get("image_url")
+            if not image_url:
+                try:
+                    artist_detail = get_artist(artist_id)
+                    image_url = artist_detail.get("image_url")
+                except Exception:
+                    image_url = None
             
             results.append({
                 "id": artist_id,
@@ -351,9 +369,15 @@ async def search_artists(
         return sorted_results
         
     except SpotifyRateLimited as exc:
+        wait_time_str = _format_wait_time(exc.retry_after_seconds)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Rate limited by Spotify: {exc}"
+            detail={
+                "code": "RATE_LIMITED",
+                "message": f"Rate limited by Spotify. Please try again in {wait_time_str}.",
+                "retry_after_seconds": exc.retry_after_seconds,
+                "wait_time": wait_time_str,
+            }
         )
     except SpotifyFetchFailed as exc:
         raise HTTPException(
@@ -701,12 +725,15 @@ async def compute_path(
                 return result
         except SpotifyRateLimited as exc:
             # Rate limited during fast path check - return error immediately
+            wait_time_str = _format_wait_time(exc.retry_after_seconds)
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={
                     "code": "RATE_LIMITED",
-                    "message": "Rate limited by Spotify",
-                    "details": "Please try again later. Your inputs have been preserved.",
+                    "message": f"Rate limited by Spotify. Please try again in {wait_time_str}.",
+                    "details": "Your inputs have been preserved.",
+                    "retry_after_seconds": exc.retry_after_seconds,
+                    "wait_time": wait_time_str,
                     "error": f"Rate limited by Spotify: {exc}",
                     "error_type": "rate_limited",
                     "source": None,
@@ -827,12 +854,15 @@ async def compute_path(
                         }
                     )
         except SpotifyRateLimited as exc:
+            wait_time_str = _format_wait_time(exc.retry_after_seconds)
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={
                     "code": "RATE_LIMITED",
-                    "message": "Rate limited by Spotify",
-                    "details": "Please try again later. Your inputs have been preserved.",
+                    "message": f"Rate limited by Spotify. Please try again in {wait_time_str}.",
+                    "details": "Your inputs have been preserved.",
+                    "retry_after_seconds": exc.retry_after_seconds,
+                    "wait_time": wait_time_str,
                     "error": f"Rate limited by Spotify: {exc}",
                     "error_type": "rate_limited",
                     "source": None,
@@ -937,9 +967,14 @@ async def compute_path(
         return result
         
     except SpotifyRateLimited as exc:
+        wait_time_str = _format_wait_time(exc.retry_after_seconds)
         return JSONResponse(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             content={
+                "code": "RATE_LIMITED",
+                "message": f"Rate limited by Spotify. Please try again in {wait_time_str}.",
+                "retry_after_seconds": exc.retry_after_seconds,
+                "wait_time": wait_time_str,
                 "error": f"Rate limited by Spotify: {exc}",
                 "error_type": "rate_limited",
                 "source": None,
