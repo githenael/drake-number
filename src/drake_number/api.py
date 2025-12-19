@@ -32,6 +32,12 @@ from .spotify_client import (
     SpotifyRateLimited,
 )
 from . import cache
+from .storage_factory import (
+    get_result_store,
+    get_neighbor_store,
+    get_artist_search_store,
+    init_storage,
+)
 from .bfs import shortest_path
 from .cli import _compute_widening
 from .path_refinement import refine_path_subpaths
@@ -61,6 +67,9 @@ async def lifespan(app: FastAPI):
     
     # Initialize global compute semaphore
     _global_compute_semaphore = asyncio.Semaphore(MAX_CONCURRENT_COMPUTE)
+    
+    # Initialize storage (SQLite by default, memory for testing)
+    init_storage(use_memory=False)
     
     # Initialize provider (spotify or mock)
     init_provider(_app_config)
@@ -303,8 +312,9 @@ async def search_artists(
     normalized_query = q.strip().lower()
     
     # Check cache first
+    search_store = get_artist_search_store()
     SEARCH_TTL = 7 * 24 * 60 * 60  # 7 days
-    cached_results = cache.get_api_search(normalized_query, limit, market, SEARCH_TTL)
+    cached_results = search_store.get_api_search(normalized_query, limit, market, SEARCH_TTL)
     if cached_results is not None:
         duration = time.time() - start_time
         logger.info(f"[{request_id}] Cache HIT | duration={duration:.3f}s | q={q}")
@@ -359,7 +369,7 @@ async def search_artists(
         sorted_results = exact_matches + other_results
         
         # Cache the results
-        cache.set_api_search(normalized_query, limit, market, sorted_results)
+        search_store.set_api_search(normalized_query, limit, market, sorted_results)
         
         duration = time.time() - start_time
         logger.info(
@@ -632,7 +642,8 @@ async def compute_path(
         use_widen = body.mode == "widen"
         
         # Check compute result cache first (using actual capped values)
-        cached_result = cache.get_compute_result_cache(
+        result_store = get_result_store()
+        cached_result = result_store.get_compute_result(
             source_id=source_id,
             target_id=target_id,
             mode=body.mode,
@@ -710,7 +721,7 @@ async def compute_path(
                     enrich_images=True,  # Enable image enrichment for API responses
                 ))
                 # Cache the direct connection result (using actual capped values)
-                cache.set_compute_result_cache(
+                result_store.set_compute_result(
                     source_id=source_id,
                     target_id=target_id,
                     mode=body.mode,
@@ -830,7 +841,7 @@ async def compute_path(
                         phases=phases_info,
                     ))
                     # Cache no-path result (using actual capped values)
-                    cache.set_compute_result_cache(
+                    result_store.set_compute_result(
                         source_id=source_id,
                         target_id=target_id,
                         mode=body.mode,
@@ -935,20 +946,20 @@ async def compute_path(
             result["refinement_applied"] = True
         
         # Cache the result (using actual capped values)
-        cache.set_compute_result_cache(
-            source_id=source_id,
-            target_id=target_id,
-            mode=body.mode,
-            max_depth=actual_max_depth,
-            max_nodes=actual_max_nodes,
-            max_tracks=None if use_widen else actual_max_tracks,
-            include_groups=None if use_widen else _normalize_include_groups(
-                body.include_groups or "album,single"
-            ),
-            market=body.market,
-            refine=body.refine,
-            result=result,
-        )
+        result_store.set_compute_result(
+                        source_id=source_id,
+                        target_id=target_id,
+                        mode=body.mode,
+                        max_depth=actual_max_depth,
+                        max_nodes=actual_max_nodes,
+                        max_tracks=None if use_widen else actual_max_tracks,
+                        include_groups=None if use_widen else _normalize_include_groups(
+                            body.include_groups or "album,single"
+                        ),
+                        market=body.market,
+                        refine=body.refine,
+                        result=result,
+                    )
         
         # Add request ID to result
         result["request_id"] = request_id

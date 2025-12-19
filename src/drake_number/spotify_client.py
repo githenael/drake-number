@@ -902,7 +902,9 @@ def get_artist_neighbors(
     
     # Check cache first (unless refresh_cache is True)
     if not refresh_cache:
-        cached_neighbors = cache.get_artist_neighbors_cache(
+        from .storage_factory import get_neighbor_store
+        neighbor_store = get_neighbor_store()
+        cached_neighbors = neighbor_store.get_artist_neighbors(
             artist_id=artist_id,
             include_groups=normalized_include_groups,
             max_tracks=max_tracks,
@@ -1043,7 +1045,9 @@ def get_artist_neighbors(
         neighbors[neighbor_id].pop("_artist_count", None)
     
     # Store in cache
-    cache.set_artist_neighbors_cache(
+    from .storage_factory import get_neighbor_store
+    neighbor_store = get_neighbor_store()
+    neighbor_store.set_artist_neighbors(
         artist_id=artist_id,
         include_groups=normalized_include_groups,
         max_tracks=max_tracks,

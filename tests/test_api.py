@@ -48,8 +48,12 @@ def mock_compute_path():
          patch("drake_number.api.get_stats") as mock_get_stats, \
          patch("drake_number.api.reset_stats") as mock_reset_stats, \
          patch("drake_number.api._format_json_output") as mock_format, \
-         patch("drake_number.spotify_client.get_artist") as mock_get_artist, \
-         patch("drake_number.api.cache.get_compute_result_cache", return_value=None):
+         patch("drake_number.api.get_artist") as mock_get_artist, \
+         patch("drake_number.api.get_result_store") as mock_get_result_store:
+        
+        # Mock the store's methods
+        mock_store = mock_get_result_store.return_value
+        mock_store.get_compute_result.return_value = None  # Cache miss by default
         
         yield {
             "neighbors": mock_neighbors,
@@ -61,6 +65,7 @@ def mock_compute_path():
             "reset_stats": mock_reset_stats,
             "format": mock_format,
             "get_artist": mock_get_artist,
+            "result_store": mock_store,
         }
 
 
@@ -386,11 +391,11 @@ class TestSearchEndpoint:
         """Test search endpoint with valid query."""
         with patch("drake_number.api.search_artist") as mock_search, \
              patch("drake_number.api.get_artist") as mock_get_artist, \
-             patch("drake_number.api.cache.get_api_search") as mock_get_cache, \
-             patch("drake_number.api.cache.set_api_search") as mock_set_cache:
-            
+             patch("drake_number.api.get_artist_search_store") as mock_get_store:
+    
             # Cache miss
-            mock_get_cache.return_value = None
+            mock_store = mock_get_store.return_value
+            mock_store.get_api_search.return_value = None
             mock_search.return_value = [
                 {
                     "id": "artist1",
@@ -426,12 +431,12 @@ class TestSearchEndpoint:
             assert data[0]["name"] == "Taylor Swift"
             
             # Verify cache was checked and set
-            mock_get_cache.assert_called_once()
-            mock_set_cache.assert_called_once()
+            mock_store.get_api_search.assert_called_once()
+            mock_store.set_api_search.assert_called_once()
     
     def test_search_cache_hit(self, client):
         """Test search endpoint returns cached results."""
-        with patch("drake_number.api.cache.get_api_search") as mock_get_cache:
+        with patch("drake_number.api.get_artist_search_store") as mock_get_store:
             cached_results = [
                 {
                     "id": "artist1",
@@ -440,16 +445,17 @@ class TestSearchEndpoint:
                     "popularity": 100,
                 }
             ]
-            mock_get_cache.return_value = cached_results
-            
+            mock_store = mock_get_store.return_value
+            mock_store.get_api_search.return_value = cached_results
+    
             response = client.get("/api/search?q=Drake&limit=8")
-            
+    
             assert response.status_code == 200
             data = response.json()
             assert data == cached_results
-            
-            # Verify no network call was made
-            mock_get_cache.assert_called_once()
+    
+            # Verify cache was checked
+            mock_store.get_api_search.assert_called_once()
     
     def test_search_empty_query(self, client):
         """Test search endpoint with empty query."""
@@ -462,28 +468,28 @@ class TestSearchEndpoint:
         """Test search endpoint uses default limit of 8."""
         with patch("drake_number.api.search_artist") as mock_search, \
              patch("drake_number.api.get_artist") as mock_get_artist, \
-             patch("drake_number.api.cache.get_api_search") as mock_get_cache, \
-             patch("drake_number.api.cache.set_api_search") as mock_set_cache:
-            
-            mock_get_cache.return_value = None
+             patch("drake_number.api.get_artist_search_store") as mock_get_store:
+    
+            mock_store = mock_get_store.return_value
+            mock_store.get_api_search.return_value = None
             mock_search.return_value = []
             mock_get_artist.return_value = {"id": "test", "name": "Test", "image_url": None}
-            
+    
             response = client.get("/api/search?q=test")
-            
+    
             assert response.status_code == 200
             # Verify limit=8 was used in cache key
-            cache_call = mock_get_cache.call_args[0]
+            cache_call = mock_store.get_api_search.call_args[0]
             assert cache_call[1] == 8  # limit parameter
     
     def test_search_custom_limit(self, client):
         """Test search endpoint with custom limit."""
         with patch("drake_number.api.search_artist") as mock_search, \
              patch("drake_number.api.get_artist") as mock_get_artist, \
-             patch("drake_number.api.cache.get_api_search") as mock_get_cache, \
-             patch("drake_number.api.cache.set_api_search") as mock_set_cache:
+             patch("drake_number.api.get_artist_search_store") as mock_get_store:
             
-            mock_get_cache.return_value = None
+            mock_store = mock_get_store.return_value
+            mock_store.get_api_search.return_value = None
             mock_search.return_value = []
             mock_get_artist.return_value = {"id": "test", "name": "Test", "image_url": None}
             
@@ -491,7 +497,7 @@ class TestSearchEndpoint:
             
             assert response.status_code == 200
             # Verify limit=20 was used in cache key
-            cache_call = mock_get_cache.call_args[0]
+            cache_call = mock_store.get_api_search.call_args[0]
             assert cache_call[1] == 20  # limit parameter
     
     def test_search_exact_match_ordering(self, client):
@@ -520,15 +526,16 @@ class TestSearchEndpoint:
     def test_search_rate_limited(self, client):
         """Test search endpoint handles rate limiting."""
         from drake_number.spotify_client import SpotifyRateLimited
-        
+    
         with patch("drake_number.api.search_artist") as mock_search, \
-             patch("drake_number.api.cache.get_api_search") as mock_get_cache:
-            
-            mock_get_cache.return_value = None
+             patch("drake_number.api.get_artist_search_store") as mock_get_store:
+    
+            mock_store = mock_get_store.return_value
+            mock_store.get_api_search.return_value = None
             mock_search.side_effect = SpotifyRateLimited(60, "search")
-            
+    
             response = client.get("/api/search?q=test")
-            
+    
             assert response.status_code == 429
             error_data = response.json()
             # Check if detail is a dict (new format) or string (old format)
@@ -543,11 +550,11 @@ class TestSearchEndpoint:
         
         with patch("drake_number.api.search_artist") as mock_search, \
              patch("drake_number.api.get_artist") as mock_get_artist, \
-             patch("drake_number.api.cache.get_api_search") as mock_get_cache, \
-             patch("drake_number.api.cache.set_api_search") as mock_set_cache:
+             patch("drake_number.api.get_artist_search_store") as mock_get_store:
             
-            # Simulate expired cache (get_api_search returns None because TTL expired)
-            mock_get_cache.return_value = None
+            # Create a mock store
+            mock_store = mock_get_store.return_value
+            mock_store.get_api_search.return_value = None  # Expired cache
             mock_search.return_value = []
             mock_get_artist.return_value = {"id": "test", "name": "Test", "image_url": None}
             
@@ -555,6 +562,6 @@ class TestSearchEndpoint:
             
             assert response.status_code == 200
             # Verify cache was checked and new result was cached
-            mock_get_cache.assert_called_once()
-            mock_set_cache.assert_called_once()
+            mock_store.get_api_search.assert_called_once()
+            mock_store.set_api_search.assert_called_once()
 
