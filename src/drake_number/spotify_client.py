@@ -985,6 +985,12 @@ def get_artist_neighbors(
             # Skip tracks with more than 10 artists - likely compilations with unreliable data
             continue
         
+        # Double-check: Verify source artist is actually in the list we're processing
+        # This is a defensive check to catch any edge cases where validation might have passed incorrectly
+        if artist_id not in artist_ids_on_track:
+            # This should never happen if source_is_on_track is True, but be defensive
+            continue
+        
         for neighbor_id in artist_ids_on_track:
             if neighbor_id == artist_id:
                 continue

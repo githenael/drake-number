@@ -9,7 +9,7 @@ from typing import Any, Dict, Iterable, Optional, Tuple
 
 
 DEFAULT_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days
-ALGO_VERSION = "1.1"  # Increment when algorithm changes to invalidate cache (1.1: filter compilations >10 artists, prefer direct collaborations)
+ALGO_VERSION = "1.2"  # Increment when algorithm changes to invalidate cache (1.1: filter compilations >10 artists, prefer direct collaborations; 1.2: stricter validation to ensure source artist is actually on track)
 
 # Thread-safe schema initialization flag
 _schema_initialized = False
