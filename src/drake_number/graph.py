@@ -30,6 +30,7 @@ Data-structure choices, and why:
 from __future__ import annotations
 
 from array import array
+from bisect import bisect_left
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
@@ -48,6 +49,7 @@ class ArtistGraph:
         targets: array,
         edge_tracks: array,
         track_names: List[str],
+        track_ids: Optional[List[str]] = None,
     ):
         self._ids = ids
         self._index = {aid: i for i, aid in enumerate(ids)}
@@ -56,6 +58,7 @@ class ArtistGraph:
         self._targets = targets  # len = 2 * undirected edges
         self._edge_tracks = edge_tracks  # parallel to targets: index into track_names
         self._track_names = track_names
+        self._track_ids = track_ids or [""] * len(track_names)
 
     # ----- construction ------------------------------------------------------
     @classmethod
@@ -77,6 +80,7 @@ class ArtistGraph:
 
         track_index: Dict[str, int] = {}
         track_names: List[str] = []
+        track_ids: List[str] = []
         # Deduplicate undirected edges: (min, max) -> track index.
         edges: Dict[Tuple[int, int], int] = {}
         for aid, neighbors in neighbor_maps.items():
@@ -89,10 +93,13 @@ class ArtistGraph:
                 if key in edges:
                     continue
                 tname = info.get("track_name", "") or ""
-                t = track_index.get(tname)
+                tid = info.get("track_id", "") or ""
+                tkey = tid or tname
+                t = track_index.get(tkey)
                 if t is None:
-                    t = track_index[tname] = len(track_names)
+                    t = track_index[tkey] = len(track_names)
                     track_names.append(tname)
+                    track_ids.append(tid)
                 edges[key] = t
 
         n = len(ids)
@@ -112,7 +119,14 @@ class ArtistGraph:
                 targets[pos] = b
                 edge_tracks[pos] = t
                 cursor[a] += 1
-        return cls(ids, names, offsets, targets, edge_tracks, track_names)
+        # Sort each artist's neighbor slice so edge lookups are a binary search.
+        for v in range(n):
+            lo, hi = offsets[v], offsets[v + 1]
+            if hi - lo > 1:
+                pairs = sorted(zip(targets[lo:hi], edge_tracks[lo:hi]))
+                targets[lo:hi] = array("l", (p[0] for p in pairs))
+                edge_tracks[lo:hi] = array("l", (p[1] for p in pairs))
+        return cls(ids, names, offsets, targets, edge_tracks, track_names, track_ids)
 
     # ----- queries -----------------------------------------------------------
     def __len__(self) -> int:
@@ -133,6 +147,28 @@ class ArtistGraph:
 
     def degree(self, v: int) -> int:
         return self._offsets[v + 1] - self._offsets[v]
+
+    def artist_id(self, v: int) -> str:
+        return self._ids[v]
+
+    def name(self, v: int) -> str:
+        return self._names[v]
+
+    def edge(self, u: int, v: int) -> Optional[int]:
+        """Position of edge u-v in the CSR arrays, or None: O(log degree(u))."""
+        lo, hi = self._offsets[u], self._offsets[u + 1]
+        pos = bisect_left(self._targets, v, lo, hi)
+        if pos < hi and self._targets[pos] == v:
+            return pos
+        return None
+
+    def edge_track(self, pos: int) -> Tuple[str, str]:
+        """(track_id, track_name) of the collaboration stored at CSR position ``pos``."""
+        t = self._edge_tracks[pos]
+        return self._track_ids[t], self._track_names[t]
+
+    def neighbor_positions(self, v: int) -> range:
+        return range(self._offsets[v], self._offsets[v + 1])
 
     def bfs_from(self, source_id: str) -> "DistanceTable":
         """Single-source BFS over the whole graph: O(V + E)."""

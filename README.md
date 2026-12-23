@@ -7,6 +7,8 @@
 
 Six Degrees of Drake finds the shortest collaboration chain between any two artists on Spotify, like a Bacon number for music. Every shared track is an edge in a graph, and a bidirectional breadth-first search runs from both artists at once, widening from albums and singles to features and compilations when a path is hard to find. The backend is Python and FastAPI on the Spotify Web API, with a SQLite cache, rate-limit backoff and a concurrency guard. The frontend is Next.js 14, React and TypeScript, tested with pytest, Jest and Playwright.
 
+**New: [the game](#the-game).** Race the clock to connect two artists yourself; fewer hops and rarer songs score higher.
+
 
 ## What It Does
 
@@ -74,6 +76,20 @@ Supports primary/secondary Spotify credential profiles via `SPOTIFY_PROFILE` env
 ### Limitations
 
 Track availability varies by market. Some collaborations may be missing from Spotify's catalog. Very popular artists may exceed search bounds (`--max-depth` default: 6, `--max-nodes` default: 20,000).
+
+## The game
+
+![Playing the Six Degrees game: Taylor Swift to Rihanna in four hops](docs/game.gif)
+<sub>Recorded in sample-data mode.</sub>
+
+The **Game** tab turns the graph into a race. You get two artists, a daily puzzle everyone shares or two you pick, and 90 seconds to connect them. Each turn you name an artist who made a song with the last one in your chain.
+
+- **Scoring:** reaching the target is worth 1,000. Each hop over par (the true shortest path) costs 200. Unused time is worth up to 300. Each song adds up to 100 for rarity (100 minus its Spotify popularity), so a deep cut scores more than a hit.
+- **Results:** at the end you see your chain next to the shortest one, plus a share card (🟢🟢🟢 3 hops (par 3) · 47s left · 1,392 pts).
+- **Daily puzzle:** picked deterministically from the date (a SHA-256 seeds the RNG), from well-connected artists 2–4 hops apart. No storage needed, and everyone gets the same pair.
+- **Server-side rules:** each guess is checked against the current artist's collaborators (one CSR slice, then a binary search to confirm the edge). The server keeps the clock and the chain, so neither the time limit nor the score can be faked. Runs live in a bounded LRU (`OrderedDict`), and autocomplete is a binary search into a sorted list of normalized names.
+
+Logic: `src/drake_number/game.py` (pure, tested with a fake clock in `tests/test_game.py`). API: `POST /api/game/start | guess | undo | finish`, `GET /api/game/suggest?q=`.
 
 ## Data structures and design decisions
 

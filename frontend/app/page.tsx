@@ -6,6 +6,7 @@ import ArtistSelector from '@/components/ArtistSelector';
 import PathViewer from '@/components/PathViewer';
 import ComputeProgress from '@/components/ComputeProgress';
 import ErrorMessage from '@/components/ErrorMessage';
+import NavTabs from '@/components/NavTabs';
 
 function getApiUrl() {
   if (typeof window !== 'undefined') {
@@ -273,6 +274,7 @@ function HomeContent() {
         <p className="subtitle">
           Find the shortest collaboration path between any two music artists
         </p>
+        <NavTabs />
       </header>
 
       <main>
