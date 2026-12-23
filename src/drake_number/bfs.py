@@ -1,4 +1,3 @@
-from collections import deque
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .provider import get_artist, get_artist_neighbors
@@ -22,7 +21,9 @@ def shortest_path(
     Find shortest path from source_artist_id to target_artist_id using bidirectional BFS.
 
     Expands nodes on-the-fly by fetching tracks and building neighbors.
-    Expands the smaller frontier each iteration for efficiency.
+    Level-synchronous: expands a whole level of the smaller frontier per round,
+    then picks the meeting point with the smallest total distance, so the
+    result is a true shortest path over the neighbors it fetched.
     Respects max_depth (total path length) and max_nodes limits.
 
     Args:
@@ -86,135 +87,110 @@ def shortest_path(
         """Get artist ID from name using cache."""
         return artist_id_cache.get(name)
 
-    # Bidirectional BFS: maintain two queues and parent maps
-    # Parent map stores: {artist_id: (prev_artist_id, via_track_id, via_track_name)}
-    queue_forward: deque[Tuple[str, int]] = deque()  # (artist_id, depth)
-    queue_backward: deque[Tuple[str, int]] = deque()  # (artist_id, depth)
-    
-    visited_forward: Dict[str, Tuple[str, str, str]] = {}  # artist_id -> (prev, track_id, track_name)
-    visited_backward: Dict[str, Tuple[str, str, str]] = {}  # artist_id -> (prev, track_id, track_name)
-    
+    # Level-synchronous bidirectional BFS.
+    #
+    # Each side keeps a parent map (for path reconstruction) and a distance map.
+    # On every round we expand ONE WHOLE LEVEL of the smaller frontier, and only
+    # after the level is finished do we pick the meeting point with the
+    # smallest total distance. Stopping at the first meeting while expanding
+    # node-by-node (the old approach) can return a longer path than necessary;
+    # finishing the level is what makes the result a true shortest path.
+    parents: Tuple[Dict[str, Tuple[str, str, str]], Dict[str, Tuple[str, str, str]]] = (
+        {source_artist_id: (source_artist_id, "", "")},  # forward: artist -> (prev, track_id, track_name)
+        {target_artist_id: (target_artist_id, "", "")},  # backward
+    )
+    dist: Tuple[Dict[str, int], Dict[str, int]] = (
+        {source_artist_id: 0},
+        {target_artist_id: 0},
+    )
+    frontiers: List[List[str]] = [[source_artist_id], [target_artist_id]]
+    depths = [0, 0]
     nodes_expanded = 0
+    fetch_error: Optional[Exception] = None
+    best_meeting: Optional[str] = None
+    best_length = float("inf")
 
-    # Initialize both frontiers
-    queue_forward.append((source_artist_id, 0))
-    visited_forward[source_artist_id] = (source_artist_id, "", "")  # self-loop for source
-    
-    queue_backward.append((target_artist_id, 0))
-    visited_backward[target_artist_id] = (target_artist_id, "", "")  # self-loop for target
+    def _stats() -> Dict[str, int]:
+        return {
+            "nodes_visited": len(parents[0]) + len(parents[1]),
+            "nodes_expanded": nodes_expanded,
+        }
 
-    while queue_forward or queue_backward:
-        # Check node limit
-        if nodes_expanded >= max_nodes:
+    while frontiers[0] and frontiers[1]:
+        # Every path found by the next expansion has length depths[0] + depths[1] + 1.
+        if depths[0] + depths[1] + 1 > max_depth:
             break
 
-        # Expand the smaller frontier
-        expand_forward = (
-            len(queue_forward) <= len(queue_backward) and len(queue_forward) > 0
-        ) or len(queue_backward) == 0
+        side = 0 if len(frontiers[0]) <= len(frontiers[1]) else 1
+        other = 1 - side
+        visited, other_visited = parents[side], parents[other]
+        next_frontier: List[str] = []
 
-        if expand_forward:
-            if not queue_forward:
+        for current_id in frontiers[side]:
+            if nodes_expanded >= max_nodes:
+                break
+            try:
+                neighbors = _get_neighbors(current_id)
+            except SpotifyRateLimited:
+                raise  # long wait required: abort the whole search
+            except SpotifyFetchFailed as exc:
+                # Unknown, not "no collaborators": remember it and keep going.
+                fetch_error = exc
+                nodes_expanded += 1
                 continue
-            current_id, depth = queue_forward.popleft()
-            visited_map = visited_forward
-            other_visited_map = visited_backward
-            queue = queue_forward
-        else:
-            if not queue_backward:
+            except Exception:
+                nodes_expanded += 1  # skip bad data, but count it toward the budget
                 continue
-            current_id, depth = queue_backward.popleft()
-            visited_map = visited_backward
-            other_visited_map = visited_forward
-            queue = queue_backward
-
-        # Check depth limit (max_depth is total path length)
-        # For bidirectional BFS, each side can go up to max_depth // 2 (rounded up)
-        # This ensures total path length doesn't exceed max_depth
-        max_side_depth = (max_depth + 1) // 2
-        if depth >= max_side_depth:
-            continue
-
-        # Expand current node: get neighbors on-the-fly
-        try:
-            neighbors = _get_neighbors(current_id)
-        except SpotifyRateLimited:
-            # Rate limit with long wait time - abort immediately
-            raise
-        except SpotifyFetchFailed:
-            # For bidirectional BFS, if one side fails, try to continue with the other side
-            # Only abort if both sides have failed or we've exhausted retries
-            # Mark this node as failed and continue with the other frontier
             nodes_expanded += 1
-            # Try to continue with the other frontier if available
-            if expand_forward and queue_backward:
-                continue  # Try backward frontier
-            elif not expand_forward and queue_forward:
-                continue  # Try forward frontier
-            else:
-                # Both frontiers exhausted or failed, re-raise
-                raise
-        except Exception:
-            # Skip other errors (e.g., missing data)
-            # But still increment nodes_expanded to avoid infinite loops
-            nodes_expanded += 1
-            continue
 
-        nodes_expanded += 1
-
-        # If no neighbors found, continue to next node
-        if not neighbors:
-            continue
-
-        for neighbor_id, edge_info in neighbors.items():
-            if neighbor_id in visited_map:
-                continue
-
-            # Add to visited map with parent info
-            track_id = edge_info.get("track_id", "")
-            track_name = edge_info.get("track_name", "")
-            visited_map[neighbor_id] = (current_id, track_id, track_name)
-
-            # Check if we've found a connection
-            if neighbor_id in other_visited_map:
-                # Found intersection! Reconstruct path
-                path_forward = _reconstruct_path(
-                    neighbor_id, visited_forward, visited_backward, get_artist_name
+            for neighbor_id, edge_info in (neighbors or {}).items():
+                if neighbor_id in visited:
+                    continue
+                visited[neighbor_id] = (
+                    current_id,
+                    edge_info.get("track_id", ""),
+                    edge_info.get("track_name", ""),
                 )
-                if path_forward:
-                    # Refine the path to find any shortcuts
-                    # Use most permissive parameters for refinement to catch all possible shortcuts
-                    # (even if the path was found with restrictive parameters)
-                    from .path_refinement import refine_path
-                    try:
-                        refined_path = refine_path(
-                            path_forward,
-                            source_artist_id,
-                            target_artist_id,
-                            max_tracks=400,  # Use Phase 3 max_tracks for refinement
-                            include_groups="album,single,appears_on,compilation",  # Use Phase 3 include_groups
-                            market=market,
-                            get_artist_id_fn=lambda name: get_artist_id_from_name(name),
-                        )
-                        # Only use refined path if it's actually shorter
-                        if len(refined_path) < len(path_forward):
-                            path_forward = refined_path
-                    except Exception as e:
-                        # If refinement fails, use original path
-                        # Log the error for debugging (but don't fail the whole search)
-                        import sys
-                        print(f"Warning: Path refinement failed: {e}", file=sys.stderr)
-                        pass
-                    
-                    stats = {"nodes_visited": len(visited_forward) + len(visited_backward)}
-                    return path_forward, stats
+                dist[side][neighbor_id] = depths[side] + 1
+                next_frontier.append(neighbor_id)
+                if neighbor_id in other_visited:
+                    length = depths[side] + 1 + dist[other][neighbor_id]
+                    if length < best_length:
+                        best_meeting, best_length = neighbor_id, length
 
-            # Add to queue for next expansion
-            if depth + 1 <= max_side_depth:
-                queue.append((neighbor_id, depth + 1))
+        frontiers[side] = next_frontier
+        depths[side] += 1
 
-    stats = {"nodes_visited": len(visited_forward) + len(visited_backward)}
-    return None, stats
+        if best_meeting is not None or nodes_expanded >= max_nodes:
+            break
+
+    if best_meeting is None or best_length > max_depth:
+        if fetch_error is not None:
+            raise fetch_error  # we couldn't see the whole neighborhood
+        return None, _stats()
+
+    path_forward = _reconstruct_path(best_meeting, parents[0], parents[1], get_artist_name)
+    if path_forward:
+        # Refinement re-checks consecutive hops with the most permissive fetch
+        # settings. The search itself is exact for the neighbors it was given;
+        # refinement only helps when wider settings reveal extra collaborations.
+        from .path_refinement import refine_path
+        try:
+            refined_path = refine_path(
+                path_forward,
+                source_artist_id,
+                target_artist_id,
+                max_tracks=400,
+                include_groups="album,single,appears_on,compilation",
+                market=market,
+                get_artist_id_fn=lambda name: get_artist_id_from_name(name),
+            )
+            if len(refined_path) < len(path_forward):
+                path_forward = refined_path
+        except Exception as e:
+            import sys
+            print(f"Warning: Path refinement failed: {e}", file=sys.stderr)
+    return path_forward, _stats()
 
 
 def _reconstruct_path(

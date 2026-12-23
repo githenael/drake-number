@@ -75,6 +75,28 @@ Supports primary/secondary Spotify credential profiles via `SPOTIFY_PROFILE` env
 
 Track availability varies by market. Some collaborations may be missing from Spotify's catalog. Very popular artists may exceed search bounds (`--max-depth` default: 6, `--max-nodes` default: 20,000).
 
+## Data structures and design decisions
+
+**Shortest paths that are actually shortest.** The search is a *level-synchronous* bidirectional BFS: each round expands one whole level of the smaller frontier, then picks the meeting point with the smallest total distance. The earlier version expanded node by node and stopped at the first meeting, which returned a longer-than-necessary path on 2.6% of 1,209 random test graphs. Now it matches plain BFS on all of them (`tests/test_bfs_shortest.py`). `max_depth` is now enforced as the total path length.
+
+**A compact in-memory graph** (`src/drake_number/graph.py`). Every collaboration already in the cache can be loaded into memory:
+
+- **Interning:** each 22-character Spotify id is mapped to a dense integer once.
+- **CSR adjacency:** all edges in one flat array sorted by artist, with an offsets array marking each artist's slice (no hash table per artist).
+- **Symmetric edges:** if either artist's cached data shows the collaboration, both directions exist.
+
+**Precomputed Drake numbers.** One single-source BFS from Drake fills `dist[]` and `parent[]` arrays for every cached artist. `GET /api/drake-number/{artist_id}` is then an O(1) read plus an O(d) parent walk for the path, with no Spotify calls. The table rebuilds from the cache every 10 minutes. The trade-off is that it only knows artists the cache has reached, so a miss falls back to the live search.
+
+Benchmark on a 50,000-artist synthetic network (preferential attachment, ~150K collaborations; `python scripts/bench_graph.py`):
+
+| | Before | After |
+| --- | --- | --- |
+| Graph memory | 90.9 MB (dict of dicts) | 10.0 MB (CSR) |
+| Nodes expanded per query | 336 (one-way BFS) | 12 (bidirectional) |
+| Query time | 0.29 ms (live search) | 2.9 µs (precomputed lookup; table built once in 58 ms) |
+
+Against the real API, nodes expanded is the cost that matters: each expansion is several Spotify requests.
+
 ## Technical Details
 
 - **Algorithm**: Bidirectional BFS with on-the-fly graph construction

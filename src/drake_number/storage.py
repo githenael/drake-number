@@ -3,7 +3,7 @@
 Defines interfaces for different storage backends and provides implementations.
 """
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 DEFAULT_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days
 ALGO_VERSION = "1.1"
@@ -51,6 +51,13 @@ class ResultStore(ABC):
 
 class NeighborStore(ABC):
     """Interface for storing and retrieving artist neighbor data."""
+
+    def iter_neighbor_maps(self) -> Iterable[Tuple[str, Dict[str, Dict[str, Any]]]]:
+        """Yield (artist_id, neighbors) for every cached entry, any settings, any age.
+
+        Used to load the cached part of the graph into memory (see graph.py).
+        """
+        raise NotImplementedError
     
     @abstractmethod
     def get_artist_neighbors(

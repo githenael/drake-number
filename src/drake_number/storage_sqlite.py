@@ -146,6 +146,18 @@ class SQLiteResultStore(ResultStore):
 
 class SQLiteNeighborStore(NeighborStore):
     """SQLite implementation of NeighborStore."""
+
+    def iter_neighbor_maps(self):
+        with self._connect() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='artist_neighbors'"
+            ).fetchone()
+            if not exists:
+                return
+            for cache_key, neighbors_json in conn.execute(
+                "SELECT cache_key, neighbors_json FROM artist_neighbors"
+            ):
+                yield cache_key.split("|", 1)[0], json.loads(neighbors_json)
     
     def __init__(self, db_path: str, ensure_schema_fn):
         self.db_path = db_path

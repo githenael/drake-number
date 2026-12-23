@@ -99,6 +99,10 @@ class MemoryNeighborStore(NeighborStore):
     
     def __init__(self):
         self._data: Dict[str, tuple[Dict[str, Dict[str, Any]], float]] = {}
+
+    def iter_neighbor_maps(self):
+        for cache_key, (neighbors, _updated) in list(self._data.items()):
+            yield cache_key.split("|", 1)[0], neighbors
     
     def get_artist_neighbors(
         self,
