@@ -1,6 +1,12 @@
-# drake-number
+# Six Degrees of Drake
 
-**Six degrees of separation for music artists** — Find the shortest collaboration path between any two artists on Spotify (like Bacon number, but for music).
+**Live demo:** https://drake-number.vercel.app
+
+![Six Degrees of Drake finding a two-step path from Taylor Swift to Drake](docs/screenshot.png)
+<sub>Screenshot from the app's offline sample-data mode.</sub>
+
+Six Degrees of Drake finds the shortest collaboration chain between any two artists on Spotify, like a Bacon number for music. Every shared track is an edge in a graph, and a bidirectional breadth-first search runs from both artists at once, widening from albums and singles to features and compilations when a path is hard to find. The backend is Python and FastAPI on the Spotify Web API, with a SQLite cache, rate-limit backoff and a concurrency guard. The frontend is Next.js 14, React and TypeScript, tested with pytest, Jest and Playwright.
+
 
 ## What It Does
 
