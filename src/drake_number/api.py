@@ -32,6 +32,7 @@ from .spotify_client import (
     SpotifyRateLimited,
 )
 from . import cache
+from .graph import DistanceTable, load_cached_graph
 from .storage_factory import (
     get_result_store,
     get_neighbor_store,
@@ -249,6 +250,49 @@ async def health(request: Request):
     request_id = getattr(request.state, "request_id", "unknown")
     logger.debug(f"[{request_id}] GET /api/health")
     return {"status": "ok", "request_id": request_id}
+
+
+DRAKE_ID = "3TVXtAsR1Inumwj472S9r4"
+_TABLE_TTL_SECONDS = 600
+_distance_tables: Dict[str, tuple] = {}  # target_id -> (built_at, DistanceTable)
+_distance_lock = asyncio.Lock()
+
+
+async def _distance_table(target_id: str) -> DistanceTable:
+    """Precomputed BFS from ``target_id`` over the cached graph, rebuilt every 10 min."""
+    from starlette.concurrency import run_in_threadpool
+    import time as _time
+
+    async with _distance_lock:
+        entry = _distance_tables.get(target_id)
+        if entry and _time.time() - entry[0] < _TABLE_TTL_SECONDS:
+            return entry[1]
+
+        def build() -> DistanceTable:
+            return load_cached_graph(get_neighbor_store()).bfs_from(target_id)
+
+        table = await run_in_threadpool(build)
+        _distance_tables[target_id] = (_time.time(), table)
+        return table
+
+
+@app.get("/api/drake-number/{artist_id}")
+async def drake_number(artist_id: str, target: str = Query(DRAKE_ID)):
+    """O(1) lookup of an artist's distance to ``target`` (Drake by default).
+
+    Answers from a single-source BFS over every collaboration already in the
+    cache, so it makes no API calls. Artists the cache hasn't reached yet come
+    back with ``drake_number: null``; run /api/compute for a live search.
+    """
+    table = await _distance_table(target)
+    g = table.graph
+    return {
+        "artist_id": artist_id,
+        "target_id": target,
+        "drake_number": table.distance(artist_id),
+        "path": table.path(artist_id),
+        "graph": {"artists": len(g), "collaborations": g.edge_count},
+    }
 
 
 @app.get("/api/artist/{artist_id}")
