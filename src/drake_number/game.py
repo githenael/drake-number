@@ -1,0 +1,316 @@
+"""Six Degrees game: connect two artists through songs, against the clock.
+
+Pure game logic over an ``ArtistGraph`` (no web framework, no Spotify calls),
+so every rule is unit-testable:
+
+* **Puzzles.** The daily puzzle is chosen deterministically from the date
+  (a SHA-256 of the date seeds the RNG), so everyone gets the same pair without
+  storing anything. Pairs come from a pool of well-connected artists and are
+  picked 2-4 hops apart, so they're neither trivial nor impossible. ``par`` is
+  the true shortest path, from one BFS.
+
+* **Validating a hop.** The player types an artist name. We only look among
+  the current artist's collaborators (one CSR slice), match on a normalized
+  name, and confirm the edge with a binary search. No search of the whole
+  graph, no API call.
+
+* **Autocomplete.** All artist names, normalized and sorted once; a prefix
+  query is two binary searches into that list.
+
+* **Runs live on the server.** ``start`` returns a run id; the server records
+  the start time and the chain, so the time limit and the score can't be
+  faked by the client. Runs are kept in a bounded LRU (an ``OrderedDict``):
+  O(1) get/put, oldest evicted first.
+
+* **Score.** Reaching the target is worth 1000. Each hop over par costs 200.
+  Unused time is worth up to 300. Each song adds up to 100 for rarity
+  (100 - its Spotify popularity), so a deep cut beats the radio hit.
+"""
+from __future__ import annotations
+
+import hashlib
+import random
+import re
+import secrets
+import time
+import unicodedata
+from bisect import bisect_left
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Tuple
+
+from .graph import ArtistGraph
+
+TIME_LIMIT_SECONDS = 90
+BASE_POINTS = 1000
+EXTRA_HOP_PENALTY = 200
+MAX_TIME_BONUS = 300
+MAX_RARITY_PER_HOP = 100
+UNKNOWN_POPULARITY = 50
+MAX_RUNS = 5000
+
+
+def normalize(name: str) -> str:
+    """Case-, accent- and punctuation-insensitive key: 'The Weeknd' -> 'weeknd'."""
+    s = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().casefold()
+    s = re.sub(r"[^a-z0-9 ]+", "", s).strip()
+    if s.startswith("the "):
+        s = s[4:]
+    return s.replace(" ", "")
+
+
+@dataclass(frozen=True)
+class Puzzle:
+    puzzle_id: str
+    source_id: str
+    source_name: str
+    target_id: str
+    target_name: str
+    par: Optional[int]  # None: not connected in the graph we have
+    time_limit: int = TIME_LIMIT_SECONDS
+
+
+@dataclass(frozen=True)
+class Hop:
+    artist_id: str
+    artist_name: str
+    track_id: str
+    track_name: str
+    popularity: Optional[int]
+
+
+@dataclass
+class Run:
+    run_id: str
+    puzzle: Puzzle
+    started_at: float
+    hops: List[Hop] = field(default_factory=list)
+    finished: bool = False
+
+    @property
+    def current_id(self) -> str:
+        return self.hops[-1].artist_id if self.hops else self.puzzle.source_id
+
+
+class GameError(ValueError):
+    pass
+
+
+class Game:
+    def __init__(
+        self,
+        graph: ArtistGraph,
+        *,
+        track_popularity: Callable[[str], Optional[int]] = lambda _tid: None,
+        artist_popularity: Optional[Dict[str, int]] = None,
+        min_degree: int = 2,
+        min_popularity: Optional[int] = None,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self.graph = graph
+        self._track_popularity = track_popularity
+        self._clock = clock
+        self._runs: "OrderedDict[str, Run]" = OrderedDict()
+
+        artist_popularity = artist_popularity or {}
+        self.pool: List[int] = sorted(
+            v
+            for v in range(len(graph))
+            if graph.degree(v) >= min_degree
+            and (
+                min_popularity is None
+                or artist_popularity.get(graph.artist_id(v), 0) >= min_popularity
+            )
+        )
+        # Sorted (normalized name, index) pairs for prefix autocomplete.
+        self._names = sorted((normalize(graph.name(v)), v) for v in range(len(graph)))
+        self._name_keys = [k for k, _ in self._names]
+
+    # ----- puzzles ---------------------------------------------------------------
+    def daily(self, date: str) -> Puzzle:
+        """Same pair for everyone on ``date`` (YYYY-MM-DD), 2-4 hops apart."""
+        seed = int.from_bytes(hashlib.sha256(f"drake-number:{date}".encode()).digest()[:8], "big")
+        return self._random_pair(random.Random(seed), puzzle_id=date)
+
+    def random_puzzle(self) -> Puzzle:
+        return self._random_pair(random.Random(secrets.randbits(64)), puzzle_id="random")
+
+    def custom(self, source_id: str, target_id: str) -> Puzzle:
+        g = self.graph
+        s, t = g.index_of(source_id), g.index_of(target_id)
+        if s is None or t is None:
+            raise GameError("One of those artists isn't in the game's graph yet.")
+        if s == t:
+            raise GameError("Pick two different artists.")
+        par = g.bfs_from(source_id).distance(target_id)
+        return Puzzle("custom", source_id, g.name(s), target_id, g.name(t), par)
+
+    def _random_pair(self, rng: random.Random, puzzle_id: str) -> Puzzle:
+        g = self.graph
+        if len(self.pool) < 2:
+            raise GameError("Not enough artists in the graph to make a puzzle yet.")
+        for _ in range(40):
+            s = rng.choice(self.pool)
+            table = g.bfs_from(g.artist_id(s))
+            by_distance: Dict[int, List[int]] = {}
+            for v in self.pool:
+                d = table.dist[v]
+                if 2 <= d <= 4:
+                    by_distance.setdefault(d, []).append(v)
+            for d in (3, 2, 4):  # prefer 3 hops, the most fun to solve
+                if by_distance.get(d):
+                    t = rng.choice(by_distance[d])
+                    return Puzzle(
+                        puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), d
+                    )
+        # Small graphs: fall back to any connected pair.
+        s, t = self.pool[0], self.pool[-1]
+        par = g.bfs_from(g.artist_id(s)).distance(g.artist_id(t))
+        return Puzzle(puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), par)
+
+    # ----- autocomplete ------------------------------------------------------------
+    def suggest(self, prefix: str, limit: int = 8) -> List[Dict[str, str]]:
+        key = normalize(prefix)
+        keys = [key] if key else []
+        # Names are indexed without a leading "the", so "the w" should also try "w".
+        raw = normalize("x " + prefix)[1:]  # same cleanup, but keeps a leading "the"
+        if raw.startswith("the") and raw[3:] and raw[3:] != key:
+            keys.append(raw[3:])
+        out: List[Dict[str, str]] = []
+        seen: set = set()
+        for k in keys:
+            i = bisect_left(self._name_keys, k)  # first name >= prefix
+            while i < len(self._names) and self._names[i][0].startswith(k) and len(out) < limit:
+                v = self._names[i][1]
+                if v not in seen:
+                    seen.add(v)
+                    out.append({"id": self.graph.artist_id(v), "name": self.graph.name(v)})
+                i += 1
+        return out
+
+    # ----- runs --------------------------------------------------------------------
+    def start(self, puzzle: Puzzle) -> Run:
+        run = Run(secrets.token_urlsafe(9), puzzle, self._clock())
+        self._runs[run.run_id] = run
+        while len(self._runs) > MAX_RUNS:
+            self._runs.popitem(last=False)  # evict the oldest run
+        return run
+
+    def get_run(self, run_id: str) -> Run:
+        run = self._runs.get(run_id)
+        if run is None:
+            raise GameError("That game has expired. Start a new one.")
+        self._runs.move_to_end(run_id)
+        return run
+
+    def seconds_left(self, run: Run) -> float:
+        return max(0.0, run.puzzle.time_limit - (self._clock() - run.started_at))
+
+    def guess(self, run_id: str, guess: str) -> Hop:
+        """Add the next artist if they share a song with the current one."""
+        run = self.get_run(run_id)
+        if run.finished:
+            raise GameError("This game is over.")
+        if self.seconds_left(run) <= 0:
+            run.finished = True
+            raise GameError("Time's up!")
+        g = self.graph
+        u = g.index_of(run.current_id)
+        assert u is not None
+        v = self._resolve_neighbor(u, guess)
+        if v is None:
+            raise GameError(f"No song in our graph links {g.name(u)} and {guess.strip()}.")
+        pos = g.edge(u, v)
+        assert pos is not None
+        track_id, track_name = g.edge_track(pos)
+        hop = Hop(g.artist_id(v), g.name(v), track_id, track_name, self._popularity(track_id))
+        run.hops.append(hop)
+        if hop.artist_id == run.puzzle.target_id:
+            run.finished = True
+        return hop
+
+    def undo(self, run_id: str) -> None:
+        run = self.get_run(run_id)
+        if run.hops and not run.finished:
+            run.hops.pop()
+
+    def finish(self, run_id: str) -> Dict:
+        run = self.get_run(run_id)
+        run.finished = True
+        return self.score(run)
+
+    def _resolve_neighbor(self, u: int, guess: str) -> Optional[int]:
+        g = self.graph
+        direct = g.index_of(guess)  # an exact artist id (from autocomplete)
+        if direct is not None and g.edge(u, direct) is not None:
+            return direct
+        key = normalize(guess)
+        for v in g.neighbors(u):  # only this artist's collaborators: O(degree)
+            if normalize(g.name(v)) == key:
+                return v
+        return None
+
+    def _popularity(self, track_id: str) -> Optional[int]:
+        try:
+            return self._track_popularity(track_id) if track_id else None
+        except Exception:
+            return None
+
+    # ----- scoring -----------------------------------------------------------------
+    def score(self, run: Run) -> Dict:
+        p = run.puzzle
+        reached = bool(run.hops) and run.hops[-1].artist_id == p.target_id
+        hops = len(run.hops)
+        left = self.seconds_left(run)
+
+        rarity = [rarity_points(h.popularity) for h in run.hops]
+        if reached:
+            extra = max(0, hops - (p.par or hops))
+            points = {
+                "base": BASE_POINTS,
+                "extra_hops": -EXTRA_HOP_PENALTY * extra,
+                "time_bonus": round(MAX_TIME_BONUS * left / p.time_limit),
+                "rarity": sum(rarity),
+            }
+        else:
+            points = {"base": 0, "extra_hops": 0, "time_bonus": 0, "rarity": 0}
+        total = max(0, sum(points.values()))
+
+        optimal = self.graph.bfs_from(p.target_id).path(p.source_id) or []
+        result = {
+            "reached": reached,
+            "hops": hops,
+            "par": p.par,
+            "seconds_left": round(left),
+            "points": points,
+            "score": total,
+            "chain": [
+                {
+                    "artist_name": h.artist_name,
+                    "track_name": h.track_name,
+                    "popularity": h.popularity,
+                    "rarity": r,
+                }
+                for h, r in zip(run.hops, rarity)
+            ],
+            "optimal": optimal,
+        }
+        result["share"] = share_text(p, result)
+        return result
+
+
+def rarity_points(popularity: Optional[int]) -> int:
+    """Up to 100 points for a song nobody streams, 0 for a smash hit."""
+    pop = UNKNOWN_POPULARITY if popularity is None else min(100, max(0, popularity))
+    return round(MAX_RARITY_PER_HOP * (100 - pop) / 100)
+
+
+def share_text(p: Puzzle, result: Dict) -> str:
+    label = "daily" if p.puzzle_id not in ("custom", "random") else p.puzzle_id
+    head = f"Six Degrees ({label}) {p.source_name} \u2192 {p.target_name}"
+    if not result["reached"]:
+        return f"{head}\nDidn't make it this time. Par {p.par}."
+    dots = "\U0001f7e2" * min(result["hops"], p.par or result["hops"]) + "\U0001f7e1" * max(
+        0, result["hops"] - (p.par or result["hops"])
+    )
+    return f"{head}\n{dots} {result['hops']} hops (par {p.par}) \u00b7 {result['seconds_left']}s left \u00b7 {result['score']} pts"
