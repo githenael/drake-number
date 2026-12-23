@@ -36,37 +36,65 @@
       "track_id": "track-drake-kendrick",
       "track_name": "Poetic Justice",
       "artists": [
-        {"id": "artist-kendrick", "name": "Kendrick Lamar"},
-        {"id": "artist-drake", "name": "Drake"}
+        {
+          "id": "artist-kendrick",
+          "name": "Kendrick Lamar"
+        },
+        {
+          "id": "artist-drake",
+          "name": "Drake"
+        }
       ],
-      "album_cover_url": "https://example.com/cover1.jpg"
+      "album_cover_url": "https://example.com/cover1.jpg",
+      "popularity": 61
     },
     "track-taylor-kendrick": {
       "track_id": "track-taylor-kendrick",
       "track_name": "Bad Blood (Remix)",
       "artists": [
-        {"id": "artist-taylor", "name": "Taylor Swift"},
-        {"id": "artist-kendrick", "name": "Kendrick Lamar"}
+        {
+          "id": "artist-taylor",
+          "name": "Taylor Swift"
+        },
+        {
+          "id": "artist-kendrick",
+          "name": "Kendrick Lamar"
+        }
       ],
-      "album_cover_url": "https://example.com/cover2.jpg"
+      "album_cover_url": "https://example.com/cover2.jpg",
+      "popularity": 72
     },
     "track-drake-weeknd": {
       "track_id": "track-drake-weeknd",
       "track_name": "Crew Love",
       "artists": [
-        {"id": "artist-drake", "name": "Drake"},
-        {"id": "artist-weeknd", "name": "The Weeknd"}
+        {
+          "id": "artist-drake",
+          "name": "Drake"
+        },
+        {
+          "id": "artist-weeknd",
+          "name": "The Weeknd"
+        }
       ],
-      "album_cover_url": "https://example.com/cover3.jpg"
+      "album_cover_url": "https://example.com/cover3.jpg",
+      "popularity": 68
     },
     "track-weeknd-rihanna": {
       "track_id": "track-weeknd-rihanna",
       "track_name": "Love Me",
       "artists": [
-        {"id": "artist-weeknd", "name": "The Weeknd"},
-        {"id": "artist-rihanna", "name": "Rihanna"}
+        {
+          "id": "artist-weeknd",
+          "name": "The Weeknd"
+        },
+        {
+          "id": "artist-rihanna",
+          "name": "Rihanna"
+        }
       ],
-      "album_cover_url": "https://example.com/cover4.jpg"
+      "album_cover_url": "https://example.com/cover4.jpg",
+      "popularity": 55
     }
   },
   "neighbors": {
@@ -130,5 +158,3 @@
     }
   }
 }
-
-

@@ -1,5 +1,6 @@
 """FastAPI backend for drake-number."""
 import asyncio
+import os
 import json
 import logging
 import time
@@ -32,7 +33,8 @@ from .spotify_client import (
     SpotifyRateLimited,
 )
 from . import cache
-from .graph import DistanceTable, load_cached_graph
+from .graph import ArtistGraph, DistanceTable, load_cached_graph
+from . import game as game_mod
 from .storage_factory import (
     get_result_store,
     get_neighbor_store,
@@ -293,6 +295,179 @@ async def drake_number(artist_id: str, target: str = Query(DRAKE_ID)):
         "path": table.path(artist_id),
         "graph": {"artists": len(g), "collaborations": g.edge_count},
     }
+
+
+# ----- Six Degrees game -----------------------------------------------------
+_GAME_TTL_SECONDS = 600
+_game_state: Dict[str, Any] = {"built_at": 0.0, "game": None}
+_game_lock = asyncio.Lock()
+
+
+def _game_neighbor_maps() -> Dict[str, Dict[str, Any]]:
+    maps: Dict[str, Dict[str, Any]] = {}
+    for artist_id, neighbors in get_neighbor_store().iter_neighbor_maps():
+        maps.setdefault(artist_id, {}).update(neighbors)
+    if get_config().provider == "mock":
+        from . import mock_provider
+
+        for artist_id, neighbors in mock_provider._load_fixture().get("neighbors", {}).items():
+            maps.setdefault(artist_id, {}).update(neighbors)
+    return maps
+
+
+def _track_popularity(track_id: str) -> Optional[int]:
+    if get_config().provider == "mock":
+        from . import mock_provider
+
+        return mock_provider._load_fixture().get("tracks", {}).get(track_id, {}).get("popularity")
+    payload = cache.get_track_payload(track_id)
+    return payload.get("popularity") if payload else None
+
+
+def _artist_popularity() -> Dict[str, int]:
+    if get_config().provider == "mock":
+        from . import mock_provider
+
+        return {a["id"]: a.get("popularity", 0) for a in mock_provider._load_fixture().get("artists", [])}
+    return {}
+
+
+async def _game() -> game_mod.Game:
+    """The game over the cached collaboration graph; rebuilt every 10 minutes.
+
+    Runs in progress keep working across a rebuild because they're carried over.
+    """
+    from starlette.concurrency import run_in_threadpool
+    import time as _time
+
+    async with _game_lock:
+        current = _game_state["game"]
+        if current is not None and _time.time() - _game_state["built_at"] < _GAME_TTL_SECONDS:
+            return current
+
+        def build() -> game_mod.Game:
+            graph = ArtistGraph.from_neighbor_maps(_game_neighbor_maps())
+            g = game_mod.Game(
+                graph,
+                track_popularity=_track_popularity,
+                artist_popularity=_artist_popularity(),
+                min_degree=int(os.getenv("GAME_MIN_DEGREE", "2")),
+            )
+            if current is not None:
+                g._runs = current._runs  # keep in-flight games
+            return g
+
+        _game_state["game"] = await run_in_threadpool(build)
+        _game_state["built_at"] = _time.time()
+        return _game_state["game"]
+
+
+def _new_york_date() -> str:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    return datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+
+
+class GameStartRequest(BaseModel):
+    mode: Literal["daily", "random", "custom"] = "daily"
+    source_id: Optional[str] = None
+    target_id: Optional[str] = None
+
+
+class GameGuessRequest(BaseModel):
+    run_id: str
+    guess: str = Field(..., min_length=1, max_length=200)
+
+
+class GameRunRequest(BaseModel):
+    run_id: str
+
+
+def _game_error(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=400, detail=str(exc))
+
+
+def _run_payload(g: game_mod.Game, run: game_mod.Run) -> Dict[str, Any]:
+    p = run.puzzle
+    return {
+        "run_id": run.run_id,
+        "puzzle": {
+            "puzzle_id": p.puzzle_id,
+            "source": {"id": p.source_id, "name": p.source_name},
+            "target": {"id": p.target_id, "name": p.target_name},
+            "par": p.par,
+            "time_limit": p.time_limit,
+        },
+        "seconds_left": round(g.seconds_left(run), 1),
+        "chain": [
+            {"artist_name": h.artist_name, "track_name": h.track_name,
+             "rarity": game_mod.rarity_points(h.popularity)}
+            for h in run.hops
+        ],
+        "finished": run.finished,
+    }
+
+
+@app.post("/api/game/start")
+async def game_start(body: GameStartRequest):
+    g = await _game()
+    try:
+        if body.mode == "custom":
+            if not body.source_id or not body.target_id:
+                raise game_mod.GameError("Pick two artists.")
+            puzzle = g.custom(body.source_id, body.target_id)
+        elif body.mode == "random":
+            puzzle = g.random_puzzle()
+        else:
+            puzzle = g.daily(_new_york_date())
+    except game_mod.GameError as exc:
+        raise _game_error(exc)
+    return _run_payload(g, g.start(puzzle))
+
+
+@app.post("/api/game/guess")
+async def game_guess(body: GameGuessRequest):
+    g = await _game()
+    try:
+        hop = g.guess(body.run_id, body.guess)
+    except game_mod.GameError as exc:
+        raise _game_error(exc)
+    run = g.get_run(body.run_id)
+    return {
+        "hop": {
+            "artist_id": hop.artist_id,
+            "artist_name": hop.artist_name,
+            "track_name": hop.track_name,
+            "rarity": game_mod.rarity_points(hop.popularity),
+        },
+        "reached": run.finished,
+        "seconds_left": round(g.seconds_left(run), 1),
+    }
+
+
+@app.post("/api/game/undo")
+async def game_undo(body: GameRunRequest):
+    g = await _game()
+    try:
+        g.undo(body.run_id)
+        return _run_payload(g, g.get_run(body.run_id))
+    except game_mod.GameError as exc:
+        raise _game_error(exc)
+
+
+@app.post("/api/game/finish")
+async def game_finish(body: GameRunRequest):
+    g = await _game()
+    try:
+        return g.finish(body.run_id)
+    except game_mod.GameError as exc:
+        raise _game_error(exc)
+
+
+@app.get("/api/game/suggest")
+async def game_suggest(q: str = Query("", max_length=100)):
+    return (await _game()).suggest(q)
 
 
 @app.get("/api/artist/{artist_id}")
