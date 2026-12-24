@@ -17,6 +17,7 @@ htmlcov/
 # SQLite
 *.sqlite
 *.sqlite3
+*.sqlite.backup
 drake_cache.sqlite
 
 # Environment

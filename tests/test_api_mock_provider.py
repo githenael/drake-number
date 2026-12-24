@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 os.environ["PROVIDER"] = "mock"
 os.environ["SPOTIFY_CLIENT_ID"] = "mock_client_id"
 os.environ["SPOTIFY_CLIENT_SECRET"] = "mock_client_secret"
-os.environ["CACHE_DB_URL"] = ":memory:"  # Use in-memory database for tests
 
 from drake_number.api import app
 
@@ -224,3 +223,18 @@ def test_compute_results_are_stable(client):
         track2 = step2.get("track_id") or step2.get("via_track_name", "")
         assert track1 == track2, f"Step {i} track mismatch: {track1} != {track2}"
 
+
+def test_mock_provider_results_include_artist_images(client):
+    """Images must come from the mock provider, not a real Spotify call."""
+    response = client.post(
+        "/api/compute",
+        json={
+            "source": {"id": "artist-taylor"},
+            "target": {"id": "artist-drake"},
+            "mode": "fast",
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["source"]["image_url"] == "https://example.com/taylor.jpg"
+    assert data["target"]["image_url"] == "https://example.com/drake.jpg"

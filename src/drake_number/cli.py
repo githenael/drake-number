@@ -818,7 +818,11 @@ def _enrich_path_with_images(
     Returns:
         (source_info, target_info, enriched_path)
     """
-    from .spotify_client import get_artist, get_tracks_batch
+    # Use the configured provider so sample-data mode never calls Spotify. The
+    # CLI doesn't set one up, so it falls back to the Spotify client.
+    from . import provider, spotify_client
+    get_artist = provider._get_artist_fn or spotify_client.get_artist
+    get_tracks_batch = provider._get_tracks_batch_fn or spotify_client.get_tracks_batch
     
     # Fetch source and target artist images
     source_info = None

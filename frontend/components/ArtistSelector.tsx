@@ -33,6 +33,7 @@ export default function ArtistSelector({
   const [query, setQuery] = useState(defaultValue || '');
   const [artists, setArtists] = useState<Artist[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchMessage, setSearchMessage] = useState('');
   const [showDropdown, setShowDropdown] = useState(false);
   const [selectedArtist, setSelectedArtist] = useState<Artist | null>(selectedArtistProp || null);
   const [focusedIndex, setFocusedIndex] = useState(-1);
@@ -74,6 +75,7 @@ export default function ArtistSelector({
 
   useEffect(() => {
     // Debounce search
+    setSearchMessage('');
     if (!query.trim()) {
       setArtists([]);
       setShowDropdown(false);
@@ -87,13 +89,15 @@ export default function ArtistSelector({
       return;
     }
 
+    let stale = false; // a newer search has started, so ignore this one
     const timeoutId = setTimeout(async () => {
       setIsSearching(true);
       try {
         const apiUrl = getApiUrl();
         const response = await fetch(`${apiUrl}/api/search?q=${encodeURIComponent(query)}&limit=8`);
-        if (!response.ok) throw new Error('Search failed');
+        if (!response.ok) throw new Error(`Search failed (${response.status})`);
         const data = await response.json();
+        if (stale) return;
         setArtists(data);
         // Only show dropdown if we have results
         if (data && data.length > 0) {
@@ -102,17 +106,24 @@ export default function ArtistSelector({
         } else {
           setShowDropdown(false);
           setFocusedIndex(-1);
+          setSearchMessage('No artists found.');
         }
       } catch (error) {
+        if (stale) return;
         console.error('Search error:', error);
         setArtists([]);
         setShowDropdown(false);
+        setSearchMessage("Search isn't working right now. Please try again in a minute.");
       } finally {
-        setIsSearching(false);
+        if (!stale) setIsSearching(false);
       }
     }, 300); // 300ms debounce
 
-    return () => clearTimeout(timeoutId);
+    return () => {
+      stale = true;
+      clearTimeout(timeoutId);
+      setIsSearching(false);
+    };
   }, [query, selectedArtist]);
 
   const handleSelect = (artist: Artist) => {
@@ -194,6 +205,9 @@ export default function ArtistSelector({
       />
 
       {isSearching && <span className="search-indicator">Searching...</span>}
+      {!isSearching && searchMessage && (
+        <span className="search-indicator" role="status">{searchMessage}</span>
+      )}
 
       {showDropdown && artists.length > 0 && (
         <div ref={dropdownRef} className="dropdown" role="listbox">
