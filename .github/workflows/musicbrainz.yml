@@ -1,0 +1,58 @@
+name: Refresh MusicBrainz data
+
+# Reads more artists from MusicBrainz and opens a pull request with the result.
+# Nothing reaches the site until that pull request is merged.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "How long to read for"
+        default: "120"
+      artists:
+        description: "Most artists to read"
+        default: "2000"
+  schedule:
+    - cron: "23 7 * * 1" # Mondays
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: musicbrainz
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      MINUTES: ${{ inputs.minutes || '120' }}
+      ARTISTS: ${{ inputs.artists || '2000' }}
+      BRANCH: data/musicbrainz-refresh
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests
+      - name: Continue from the last refresh if it isn't merged yet
+        run: |
+          if git fetch --depth 1 origin "$BRANCH"; then
+            git checkout FETCH_HEAD -- src/drake_number/data/musicbrainz.json || true
+          fi
+      - run: python -m drake_number.musicbrainz --minutes "$MINUTES" --artists "$ARTISTS" | tee run.log
+        env:
+          PYTHONPATH: src
+      - name: Open or update the pull request
+        run: |
+          git add src/drake_number/data/musicbrainz.json
+          if git diff --cached --quiet; then echo "Nothing new."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh MusicBrainz data" -m "$(tail -1 run.log)"
+          git push --force origin "HEAD:$BRANCH"
+          if [ -z "$(gh pr list --head "$BRANCH" --json number --jq '.[].number')" ]; then
+            gh pr create --head "$BRANCH" --base main --title "Refresh MusicBrainz data" --body "$(tail -1 run.log)" \
+              || echo "::warning::Couldn't open the pull request. Open one from the $BRANCH branch, or allow Actions to create pull requests in the repo settings."
+          fi

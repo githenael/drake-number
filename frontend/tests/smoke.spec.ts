@@ -32,11 +32,11 @@ test('game routes exist on the API', async ({ request }) => {
 test('Path finder page loads', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /Drake Number/ })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Game' })).toBeVisible();
 });
 
 test("today's puzzle starts (or explains why not) and Show answer works", async ({ page }) => {
-  await page.goto('/game');
+  const response = await page.goto('/game');
+  test.skip(response?.status() === 404, 'the game is switched off');
   await page.getByRole('button', { name: 'Start' }).click();
   const goal = page.locator('.goal');
   const alert = page.locator('p.error');

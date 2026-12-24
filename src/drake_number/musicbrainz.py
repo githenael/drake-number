@@ -1,0 +1,366 @@
+"""Collaborations from MusicBrainz, an open music database.
+
+Two halves:
+
+* ``Collaborations`` reads the data file that ships with the app and hands it to
+  the graph. No network.
+* ``Crawler`` builds that file. It starts from a list of well-known artists,
+  reads each one's recordings, and moves outward through whoever they share
+  songs with, best-connected artists first. Run it with
+  ``python -m drake_number.musicbrainz``. It can stop at any point and pick up
+  where it left off, because the data file is its only state.
+
+MusicBrainz asks for at most one request a second and a User-Agent that says who
+is calling. Its core data (artists, recordings, credits) is CC0.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import time
+from collections import Counter
+from datetime import date, timedelta
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+
+DATA_FILE = Path(__file__).parent / "data" / "musicbrainz.json"
+SEED_FILE = Path(__file__).parent / "data" / "musicbrainz_seeds.txt"
+API = "https://musicbrainz.org/ws/2"
+USER_AGENT = "SixDegreesOfDrake/0.1 (https://github.com/githenael/drake-number)"
+
+PREFIX = "mb:"  # marks MusicBrainz ids, so they are never sent to Spotify
+MAX_ARTISTS_ON_SONG = 10  # more than this is usually a compilation or charity single
+PAGE = 100
+VARIOUS_ARTISTS = "89ad4ac3-39f7-470e-963a-56509c546377"
+_ALTERNATE = re.compile(
+    r"\b(remix|mix|live|instrumental|acapella|a cappella|karaoke|edit|version|demo|sped up|slowed|mashup)\b", re.I
+)
+
+
+def is_musicbrainz_id(value: Optional[str]) -> bool:
+    return bool(value) and value.startswith(PREFIX)
+
+
+# ----- the data file ----------------------------------------------------------
+class Collaborations:
+    """Artists, and one song for each pair of artists who made one together."""
+
+    def __init__(self) -> None:
+        # mbid -> {"name", "spotify": [ids], "read": date its recordings were read, or None}
+        self.artists: Dict[str, Dict[str, Any]] = {}
+        # (mbid, mbid), sorted -> {"song", "recording", "artists": count, "date"}
+        self.pairs: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+    @classmethod
+    def load(cls, path: Path) -> "Collaborations":
+        data = cls()
+        if not path.exists():
+            return data
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        for mbid, name, spotify, read in raw["artists"]:
+            data.artists[mbid] = {"name": name, "spotify": spotify, "read": read}
+        ids = list(data.artists)
+        for a, b, song, recording, count, released in raw["pairs"]:
+            data.pairs[_pair(ids[a], ids[b])] = {
+                "song": song, "recording": recording, "artists": count, "date": released,
+            }
+        return data
+
+    def save(self, path: Path) -> None:
+        """One artist or pair per line, in a fixed order, so changes are easy to review."""
+        ids = sorted(self.artists)
+        position = {mbid: i for i, mbid in enumerate(ids)}
+
+        def dump(rows: Iterable[list]) -> str:
+            return ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows)
+
+        artists = dump([m, a["name"], a["spotify"], a["read"]] for m, a in ((m, self.artists[m]) for m in ids))
+        pairs = dump(
+            [position[a], position[b], p["song"], p["recording"], p["artists"], p["date"]]
+            for (a, b), p in sorted(self.pairs.items())
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_suffix(".tmp")
+        temp.write_text(
+            '{"source":"MusicBrainz (CC0)",\n"artists":[\n' + artists + '\n],\n"pairs":[\n' + pairs + "\n]}\n",
+            encoding="utf-8",
+        )
+        temp.replace(path)  # a crash part-way through can't leave a broken file
+
+    def degrees(self) -> Counter:
+        count: Counter = Counter()
+        for a, b in self.pairs:
+            count[a] += 1
+            count[b] += 1
+        return count
+
+    def neighbor_maps(self, known_ids: Iterable[str] = ()) -> Dict[str, Dict[str, Dict[str, Any]]]:
+        """The same shape the Spotify cache uses, so both can go into one graph.
+
+        Artists are keyed by Spotify id when we know it. Some have several; one
+        that is already in ``known_ids`` wins, so the two sources line up.
+        """
+        known = set(known_ids)
+
+        def node(mbid: str) -> str:
+            spotify = self.artists[mbid]["spotify"]
+            return next((s for s in spotify if s in known), spotify[0] if spotify else PREFIX + mbid)
+
+        key = {mbid: node(mbid) for mbid in self.artists}
+        maps: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        for (a, b), p in self.pairs.items():
+            for x, y in ((a, b), (b, a)):
+                maps.setdefault(key[x], {})[key[y]] = {
+                    "track_id": PREFIX + p["recording"],
+                    "track_name": p["song"],
+                    "neighbor_name": self.artists[y]["name"],
+                }
+        return maps
+
+    def song_popularity(self) -> Dict[str, int]:
+        """0-100 for each song, from how connected its less-connected artist is.
+
+        MusicBrainz has no play counts. This keeps the game's idea that a deeper
+        cut scores more, without using any Spotify data.
+        """
+        degree = self.degrees()
+        ranked = sorted(degree.values())
+        if not ranked:
+            return {}
+        from bisect import bisect_right
+
+        out: Dict[str, int] = {}
+        for (a, b), p in self.pairs.items():
+            low = min(degree[a], degree[b])
+            track = PREFIX + p["recording"]
+            out[track] = max(out.get(track, 0), round(100 * bisect_right(ranked, low) / len(ranked)))
+        return out
+
+
+def _pair(a: str, b: str) -> Tuple[str, str]:
+    return (a, b) if a < b else (b, a)
+
+
+@lru_cache(maxsize=1)
+def shipped() -> Collaborations:
+    """The data file that ships with the app (empty if there isn't one)."""
+    return Collaborations.load(DATA_FILE)
+
+
+def add_to(neighbor_maps: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Add the shipped collaborations to maps from the cache, which keep priority."""
+    known = set(neighbor_maps)
+    for neighbors in neighbor_maps.values():
+        known.update(neighbors)
+    for artist, neighbors in shipped().neighbor_maps(known).items():
+        mine = neighbor_maps.setdefault(artist, {})
+        for other, info in neighbors.items():
+            mine.setdefault(other, info)
+    return neighbor_maps
+
+
+# ----- reading MusicBrainz ----------------------------------------------------
+class Client:
+    """One request a second, with patience when the server is busy."""
+
+    def __init__(self, get: Optional[Callable[..., Any]] = None, sleep=time.sleep, clock=time.monotonic):
+        if get is None:
+            import requests
+
+            get = requests.get
+        self._get, self._sleep, self._clock = get, sleep, clock
+        self._last = float("-inf")
+        self.requests = 0
+
+    def fetch(self, path: str, **params: Any) -> Optional[Dict[str, Any]]:
+        """The decoded reply, or None if MusicBrainz has no such thing."""
+        problem = ""
+        for attempt in range(6):
+            wait = 1.1 - (self._clock() - self._last)
+            if wait > 0:
+                self._sleep(wait)
+            self._last = self._clock()
+            self.requests += 1
+            try:
+                reply = self._get(f"{API}/{path}", params={**params, "fmt": "json"},
+                                  headers={"User-Agent": USER_AGENT}, timeout=30)
+            except OSError as exc:  # requests' own errors are OSErrors
+                problem = str(exc)
+            else:
+                if reply.status_code == 404:
+                    return None
+                if reply.status_code == 200:
+                    return reply.json()
+                problem = f"HTTP {reply.status_code}"
+                if reply.status_code not in (429, 500, 502, 503, 504):
+                    break
+            self._sleep(2 ** attempt)
+        raise RuntimeError(f"MusicBrainz request failed ({path}): {problem}")
+
+
+def spotify_ids(artist: Dict[str, Any]) -> List[str]:
+    """Spotify artist ids linked from a MusicBrainz artist, current links only."""
+    found = []
+    for relation in artist.get("relations", []):
+        match = re.search(r"open\.spotify\.com/artist/([A-Za-z0-9]{22})", relation.get("url", {}).get("resource", ""))
+        if match and not relation.get("ended") and match.group(1) not in found:
+            found.append(match.group(1))
+    return found
+
+
+def credited_artists(recording: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """(mbid, name) for everyone credited on a released song, or [] if it doesn't count.
+
+    An ISRC is the code labels give a commercial recording. Requiring one leaves
+    out most bootlegs, fan mashups and radio rips.
+    """
+    if recording.get("video") or not recording.get("isrcs"):
+        return []
+    people: Dict[str, str] = {}
+    for credit in recording.get("artist-credit", []):
+        if re.search(r"\bvs\b|\bversus\b", credit.get("joinphrase", ""), re.I):
+            return []  # usually two separate songs mixed together
+        artist = credit.get("artist") or {}
+        name = artist.get("name", "")
+        if artist.get("id") == VARIOUS_ARTISTS or name.startswith("["):  # [unknown], [traditional]...
+            return []
+        if artist.get("id"):
+            people[artist["id"]] = name
+    return list(people.items()) if 2 <= len(people) <= MAX_ARTISTS_ON_SONG else []
+
+
+def _better(new: Dict[str, Any], old: Optional[Dict[str, Any]]) -> bool:
+    """Prefer the plainest song for a pair: fewest artists, not a remix, then oldest."""
+    def rank(p: Dict[str, Any]) -> tuple:
+        return (p["artists"], bool(_ALTERNATE.search(p["song"])), p["date"] or "9999", p["recording"])
+    return old is None or rank(new) < rank(old)
+
+
+class Crawler:
+    def __init__(self, data: Collaborations, client: Client, *, max_pages: int = 10,
+                 today: Optional[date] = None, refresh_days: int = 120):
+        self.data, self.client, self.max_pages = data, client, max_pages
+        self.today = today or date.today()
+        self.refresh_days = refresh_days
+        self.failed: Set[str] = set()
+
+    def find_seed(self, name: str) -> Optional[str]:
+        """The MusicBrainz id for a name. Needs an exact match, so a typo can't add a stranger."""
+        def plain(text: str) -> str:  # MusicBrainz uses typographic hyphens and quotes
+            return re.sub(r"[\W_]+", "", text.casefold()) or text
+
+        safe = name.replace("\\", "").replace('"', "")
+        reply = self.client.fetch("artist", query=f'artist:"{safe}"', limit=5) or {}
+        for artist in reply.get("artists", []):  # best match first
+            if plain(artist["name"]) == plain(name):
+                self.data.artists.setdefault(artist["id"], {"name": artist["name"], "spotify": [], "read": None})
+                return artist["id"]
+        return None
+
+    def read_artist(self, mbid: str) -> int:
+        """Read one artist's links and songs. Returns how many new pairs that added."""
+        artist = self.client.fetch(f"artist/{mbid}", inc="url-rels")
+        if artist is None:  # merged into another entry or deleted
+            self.failed.add(mbid)
+            return 0
+        before = len(self.data.pairs)
+        for page in range(self.max_pages):
+            reply = self.client.fetch("recording", artist=mbid, inc="artist-credits+isrcs",
+                                      limit=PAGE, offset=page * PAGE) or {}
+            for recording in reply.get("recordings", []):
+                self.add_song(recording)
+            if (page + 1) * PAGE >= reply.get("recording-count", 0):
+                break
+        # Set last, so an interrupted artist is read again next time.
+        self.data.artists[mbid] = {
+            "name": artist["name"], "spotify": spotify_ids(artist), "read": self.today.isoformat(),
+        }
+        return len(self.data.pairs) - before
+
+    def add_song(self, recording: Dict[str, Any]) -> None:
+        people = credited_artists(recording)
+        song = {
+            "song": recording["title"], "recording": recording["id"],
+            "artists": len(people), "date": recording.get("first-release-date") or "",
+        } if people else {}
+        for i, (a, name) in enumerate(people):
+            self.data.artists.setdefault(a, {"name": name, "spotify": [], "read": None})
+            for b, _ in people[i + 1:]:
+                if _better(song, self.data.pairs.get(_pair(a, b))):
+                    self.data.pairs[_pair(a, b)] = song
+
+    def next_artist(self, seeds: Iterable[str]) -> Optional[str]:
+        """Unread seeds, then the best-connected unread artist, then anyone out of date."""
+        def unread(m: str) -> bool:
+            return m in self.data.artists and self.data.artists[m]["read"] is None and m not in self.failed
+
+        for mbid in seeds:
+            if unread(mbid):
+                return mbid
+        for mbid, _ in sorted(self.data.degrees().items(), key=lambda kv: (-kv[1], kv[0])):
+            if unread(mbid):
+                return mbid
+        cutoff = (self.today - timedelta(days=self.refresh_days)).isoformat()
+        stale = [(a["read"], m) for m, a in self.data.artists.items() if a["read"] and a["read"] < cutoff]
+        return min(stale)[1] if stale else None
+
+
+def main(argv: Optional[List[str]] = None) -> None:
+    parser = argparse.ArgumentParser(description="Add collaborations from MusicBrainz to the data file.")
+    parser.add_argument("--artists", type=int, default=1000, help="most artists to read this run")
+    parser.add_argument("--minutes", type=float, default=60, help="stop after this long")
+    parser.add_argument("--file", type=Path, default=DATA_FILE)
+    args = parser.parse_args(argv)
+
+    started = time.monotonic()
+    data = Collaborations.load(args.file)
+    crawler = Crawler(data, Client())
+
+    def out_of_time() -> bool:
+        return time.monotonic() - started > args.minutes * 60
+
+    # Skip the search for seeds already read. Two artists can share a name, so
+    # take the best-connected one.
+    degrees = data.degrees()
+    known = {a["name"].casefold(): m for m, a in sorted(data.artists.items(), key=lambda kv: degrees[kv[0]]) if a["read"]}
+    seeds = []
+    for line in SEED_FILE.read_text(encoding="utf-8").splitlines():
+        name = line.split("#")[0].strip()
+        if not name or out_of_time():
+            continue
+        found = known.get(name.casefold()) or crawler.find_seed(name)
+        if found:
+            seeds.append(found)
+        else:
+            print(f"seed not found: {name}", flush=True)
+
+    read = 0
+    try:
+        while read < args.artists and not out_of_time():
+            mbid = crawler.next_artist(seeds)
+            if mbid is None:
+                break
+            try:
+                added = crawler.read_artist(mbid)
+            except RuntimeError as exc:
+                print(exc, flush=True)
+                crawler.failed.add(mbid)
+                if len(crawler.failed) >= 20:
+                    print("too many failures, stopping", flush=True)
+                    break
+                continue
+            read += 1
+            print(f"{read:5} {data.artists[mbid]['name']}: +{added}", flush=True)
+            if read % 25 == 0:
+                data.save(args.file)
+    finally:
+        data.save(args.file)
+        done = sum(1 for a in data.artists.values() if a["read"])
+        print(f"\n{len(data.artists)} artists ({done} read), {len(data.pairs)} pairs, "
+              f"{crawler.client.requests} requests", flush=True)
+
+
+if __name__ == "__main__":
+    main()

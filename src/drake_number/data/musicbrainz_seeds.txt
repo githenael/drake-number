@@ -1,0 +1,59 @@
+# Well-known artists to start from, one per line. The importer works outward from here.
+Drake
+Kendrick Lamar
+Taylor Swift
+Rihanna
+The Weeknd
+SZA
+Beyoncé
+Kanye West
+JAY-Z
+Future
+Travis Scott
+Nicki Minaj
+Lil Wayne
+Eminem
+21 Savage
+Metro Boomin
+Tyler, the Creator
+Frank Ocean
+Pharrell Williams
+Snoop Dogg
+Missy Elliott
+Ariana Grande
+Justin Bieber
+Ed Sheeran
+Bruno Mars
+Lady Gaga
+Billie Eilish
+Dua Lipa
+Doja Cat
+Bad Bunny
+Rosalía
+J Balvin
+Burna Boy
+Wizkid
+Tems
+Rema
+Black Coffee
+Major League DJz
+Kaytranada
+Fred again..
+Daft Punk
+Calvin Harris
+David Guetta
+Skrillex
+Disclosure
+Gorillaz
+Skepta
+Central Cee
+Stormzy
+Dave
+Anderson .Paak
+Quincy Jones
+Stevie Wonder
+Michael Jackson
+Elton John
+Madonna
+Coldplay
+Paul McCartney
