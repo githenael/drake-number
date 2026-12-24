@@ -432,17 +432,23 @@ async def game_start(body: GameStartRequest):
 async def game_guess(body: GameGuessRequest):
     g = await _game()
     try:
-        hop = g.guess(body.run_id, body.guess)
+        before = len(g.get_run(body.run_id).hops)
+        g.guess(body.run_id, body.guess)
     except game_mod.GameError as exc:
         raise _game_error(exc)
     run = g.get_run(body.run_id)
+    added = [
+        {
+            "artist_id": h.artist_id,
+            "artist_name": h.artist_name,
+            "track_name": h.track_name,
+            "rarity": game_mod.rarity_points(h.popularity),
+        }
+        for h in run.hops[before:]
+    ]
     return {
-        "hop": {
-            "artist_id": hop.artist_id,
-            "artist_name": hop.artist_name,
-            "track_name": hop.track_name,
-            "rarity": game_mod.rarity_points(hop.popularity),
-        },
+        "hop": added[0],
+        "hops": added,  # 2 when the last step to the end artist was filled in for you
         "reached": run.finished,
         "seconds_left": round(g.seconds_left(run), 1),
     }

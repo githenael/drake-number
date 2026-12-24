@@ -28,7 +28,7 @@ interface Puzzle {
 }
 interface ChainStep { artist_name: string; track_name: string; rarity: number }
 interface RunPayload { run_id: string; puzzle: Puzzle; seconds_left: number; chain: ChainStep[]; finished: boolean }
-interface GuessPayload { hop: ChainStep & { artist_id: string }; reached: boolean; seconds_left: number }
+interface GuessPayload { hop: ChainStep & { artist_id: string }; hops?: (ChainStep & { artist_id: string })[]; reached: boolean; seconds_left: number }
 interface Result {
   reached: boolean;
   hops: number;
@@ -156,7 +156,7 @@ export default function GamePage() {
     setError(null);
     try {
       const g = await post<GuessPayload>('/api/game/guess', { run_id: run.run_id, guess: value });
-      setChain((c) => [...c, g.hop]);
+      setChain((c) => [...c, ...(g.hops ?? [g.hop])]);
       setGuess('');
       if (g.reached) finish(run.run_id);
     } catch (e) {
@@ -234,7 +234,7 @@ export default function GamePage() {
             </div>
           )}
           <p className="rules">
-            <strong>How to play:</strong> name an artist who has a song with the start artist, then someone who has a song with <em>them</em>, until you reach the end artist. You have 90 seconds. Fewer steps, a faster finish and lesser-known songs score more.
+            <strong>How to play:</strong> name an artist who has a song with the start artist, then someone who has a song with <em>them</em>, until you reach the end artist. The last song fills in by itself. You have 90 seconds. Fewer steps, a faster finish and lesser-known songs score more.
           </p>
           <button className="primary" onClick={start} disabled={mode === 'custom' && (!(customA || textA.trim()) || !(customB || textB.trim()))}>
             {result ? 'Play again' : 'Start'}

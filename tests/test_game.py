@@ -81,10 +81,11 @@ def test_full_run_scores_par_time_and_rarity():
     game = make_game(clock)
     run = game.start(game.custom("taylor", "rihanna"))
     assert game.guess(run.run_id, "kendrick lamar").track_name == "Bad Blood (Remix)"
-    game.guess(run.run_id, "DRAKE")
     clock.t += 30  # 60 of 90 seconds left
-    hop = game.guess(run.run_id, "rihanna")
-    assert hop.track_name == "Work"
+    game.guess(run.run_id, "DRAKE")
+    # Drake has a song with Rihanna, so the last step fills in by itself.
+    r = game.get_run(run.run_id)
+    assert r.finished and r.hops[-1].artist_id == "rihanna" and r.hops[-1].track_name == "Work"
 
     result = game.finish(run.run_id)
     assert result["reached"] and result["hops"] == 3 and result["par"] == 3
@@ -100,11 +101,12 @@ def test_full_run_scores_par_time_and_rarity():
 def test_longer_route_is_penalized_but_rare_songs_still_count():
     game = make_game()
     run = game.start(game.custom("taylor", "rihanna"))
-    for name in ["Kendrick Lamar", "Drake", "The Weeknd", "Rihanna"]:
+    # Wander back to Taylor once before heading to Drake (auto-fills Rihanna).
+    for name in ["Kendrick Lamar", "Taylor Swift", "Kendrick Lamar", "Drake"]:
         game.guess(run.run_id, name)
     result = game.finish(run.run_id)
-    assert result["hops"] == 4
-    assert result["points"]["extra_hops"] == -EXTRA_HOP_PENALTY
+    assert result["hops"] == 5
+    assert result["points"]["extra_hops"] == -2 * EXTRA_HOP_PENALTY
 
 
 def test_wrong_guess_is_rejected_and_chain_unchanged():
@@ -184,9 +186,16 @@ def test_game_endpoints_with_mock_provider(monkeypatch):
 
     bad = client.post("/api/game/guess", json={"run_id": run_id, "guess": "Rihanna"})
     assert bad.status_code == 400
-    assert client.post("/api/game/guess", json={"run_id": run_id, "guess": "kendrick lamar"}).status_code == 200
-    last = client.post("/api/game/guess", json={"run_id": run_id, "guess": "Drake"}).json()
-    assert last["reached"] is True
+    # Kendrick has a song with Drake, so one name finishes a 2-step puzzle.
+    one = client.post("/api/game/guess", json={"run_id": run_id, "guess": "kendrick lamar"}).json()
+    assert one["reached"] is True
+    assert [h["artist_name"] for h in one["hops"]] == ["Kendrick Lamar", "Drake"]
+
+    same = client.post(
+        "/api/game/start",
+        json={"mode": "custom", "source_name": "drake", "target_name": "kendrick"},
+    )
+    assert same.status_code == 400 and "already have a song together" in same.json()["detail"]
 
     result = client.post("/api/game/finish", json={"run_id": run_id}).json()
     assert result["reached"] and result["hops"] == 2 and result["score"] > 1000
@@ -205,3 +214,22 @@ def test_resolve_artist_accepts_typed_names():
         g.resolve_artist("kanye")                          # not in the graph yet
     with pytest.raises(GameError):
         g.resolve_artist("   ")
+
+
+def test_two_step_puzzle_needs_only_one_name():
+    game = make_game()
+    run = game.start(game.custom("kendrick", "weeknd"))  # Kendrick - Drake - Weeknd
+    assert run.puzzle.par == 2
+    game.guess(run.run_id, "Drake")
+    r = game.get_run(run.run_id)
+    assert r.finished and [h.artist_id for h in r.hops] == ["drake", "weeknd"]
+    assert r.hops[-1].track_name == "Crew Love"
+    result = game.finish(run.run_id)
+    assert result["reached"] and result["hops"] == 2 and result["points"]["extra_hops"] == 0
+
+
+def test_custom_pair_that_already_shares_a_song_is_rejected():
+    game = make_game()
+    with pytest.raises(GameError, match="already have a song together") as exc:
+        game.custom("drake", "kendrick")
+    assert "Poetic Justice" in str(exc.value)

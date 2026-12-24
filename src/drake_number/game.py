@@ -142,6 +142,13 @@ class Game:
             raise GameError("One of those artists isn't in the game yet. Search for them in Path finder first.")
         if s == t:
             raise GameError("Pick two different artists.")
+        pos = g.edge(s, t)
+        if pos is not None:
+            _, track_name = g.edge_track(pos)
+            raise GameError(
+                f"{g.name(s)} and {g.name(t)} already have a song together: \u201c{track_name}\u201d. "
+                "Pick two artists who don't."
+            )
         par = g.bfs_from(source_id).distance(target_id)
         return Puzzle("custom", source_id, g.name(s), target_id, g.name(t), par)
 
@@ -163,10 +170,17 @@ class Game:
                     return Puzzle(
                         puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), d
                     )
-        # Small graphs: fall back to any connected pair.
-        s, t = self.pool[0], self.pool[-1]
-        par = g.bfs_from(g.artist_id(s)).distance(g.artist_id(t))
-        return Puzzle(puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), par)
+        # Small graphs: fall back to any pair at least 2 steps apart.
+        for s in self.pool:
+            table = g.bfs_from(g.artist_id(s))
+            for t in self.pool:
+                d = table.dist[t]
+                if d is not None and d >= 2:
+                    return Puzzle(puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), d)
+        raise GameError(
+            "There aren't enough artists in the game yet. Run a few searches in Path finder, "
+            "then try again in about 10 minutes."
+        )
 
     # ----- autocomplete ------------------------------------------------------------
     def suggest(self, prefix: str, limit: int = 8) -> List[Dict[str, str]]:
@@ -248,6 +262,15 @@ class Game:
         hop = Hop(g.artist_id(v), g.name(v), track_id, track_name, self._popularity(track_id))
         run.hops.append(hop)
         if hop.artist_id == run.puzzle.target_id:
+            run.finished = True
+            return hop
+        # One step away: the last song is a given, so fill it in instead of making
+        # the player type the end artist's name.
+        t = g.index_of(run.puzzle.target_id)
+        last = g.edge(v, t) if t is not None else None
+        if last is not None:
+            tid, tname = g.edge_track(last)
+            run.hops.append(Hop(run.puzzle.target_id, run.puzzle.target_name, tid, tname, self._popularity(tid)))
             run.finished = True
         return hop
 
