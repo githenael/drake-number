@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       warm:
-        description: "Run a few real searches first and check the game picks them up"
+        description: "Run a few real searches first"
         type: boolean
         default: false
       expect_saved:

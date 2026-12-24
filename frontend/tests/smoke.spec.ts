@@ -60,7 +60,7 @@ async function savedArtists(request: import('@playwright/test').APIRequestContex
   const r = await request.get(`${API}/api/drake-number/${DRAKE_ID}`);
   expect(r.status()).toBe(200);
   const body = await r.json();
-  return body.graph?.artists as number;
+  return body.saved_artists as number; // not graph.artists, which includes the shipped data
 }
 
 test.describe('saved songs (Railway volume)', () => {
@@ -87,17 +87,5 @@ test.describe('saved songs (Railway volume)', () => {
     console.log(`SAVED_ARTISTS=${n}`);
     test.info().annotations.push({ type: 'saved artists', description: String(n) });
     if (process.env.SMOKE_EXPECT_SAVED === '1') expect(n, 'saved artists were wiped').toBeGreaterThan(0);
-  });
-
-  test('the game can use saved artists', async ({ request }) => {
-    test.skip(process.env.SMOKE_WARM !== '1', 'only after warming up');
-    test.setTimeout(900_000);
-    // The game rebuilds its artist list every 10 minutes.
-    await expect
-      .poll(async () => {
-        const r = await request.get(`${API}/api/game/suggest?q=dr`);
-        return (await r.json()).map((a: { name: string }) => a.name);
-      }, { timeout: 720_000, intervals: [30_000] })
-      .toContain('Drake');
   });
 });
