@@ -358,7 +358,7 @@ def _artist_popularity() -> Dict[str, int]:
         from . import mock_provider
 
         return {a["id"]: a.get("popularity", 0) for a in mock_provider._load_fixture().get("artists", [])}
-    return {}
+    return dict.fromkeys(musicbrainz.shipped().well_known(), 100)
 
 
 async def _game() -> game_mod.Game:
@@ -381,6 +381,8 @@ async def _game() -> game_mod.Game:
                 track_popularity=_track_popularity(),
                 artist_popularity=_artist_popularity(),
                 min_degree=int(os.getenv("GAME_MIN_DEGREE", "2")),
+                # Puzzles start and end on names people know. Any artist can be a step between.
+                min_popularity=None if get_config().provider == "mock" else 1,
             )
             if current is not None:
                 g._runs = current._runs  # keep in-flight games

@@ -29,6 +29,7 @@ so every rule is unit-testable:
 from __future__ import annotations
 
 import hashlib
+import heapq
 import os
 import random
 import re
@@ -54,11 +55,20 @@ MAX_RUNS = 5000
 
 def normalize(name: str) -> str:
     """Case-, accent- and punctuation-insensitive key: 'The Weeknd' -> 'weeknd'."""
+    name = name.translate({ord("$"): "s", ord("!"): "i"}) if re.search(r"\w[$!]\w", name) else name  # A$AP, P!nk
     s = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().casefold()
     s = re.sub(r"[^a-z0-9 ]+", "", s).strip()
     if s.startswith("the "):
         s = s[4:]
     return s.replace(" ", "")
+
+
+# Other names people type, normalized -> how the artist is listed now.
+OTHER_NAMES = {
+    "kanye": "ye", "kanyewest": "ye",
+    "pdiddy": "diddy", "puffdaddy": "diddy",
+    "hova": "jayz", "champagnepapi": "drake", "badgalriri": "rihanna", "abel": "weeknd",
+}
 
 
 @dataclass(frozen=True)
@@ -171,17 +181,14 @@ class Game:
         for _ in range(40):
             s = rng.choice(self.pool)
             table = g.bfs_from(g.artist_id(s))
-            by_distance: Dict[int, List[int]] = {}
-            for v in self.pool:
-                d = table.dist[v]
-                if 2 <= d <= 4:
-                    by_distance.setdefault(d, []).append(v)
-            for d in (3, 2, 4):  # prefer 3 hops, the most fun to solve
-                if by_distance.get(d):
-                    t = rng.choice(by_distance[d])
-                    return Puzzle(
-                        puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), d
-                    )
+            # Every distance has the same chance of each pair. Favoring one distance
+            # made the few pairs at that distance come up again and again.
+            options = [v for v in self.pool if 2 <= table.dist[v] <= 4]
+            if options:
+                t = rng.choice(options)
+                return Puzzle(
+                    puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), table.dist[t]
+                )
         # Small graphs: fall back to any pair at least 2 steps apart.
         for s in self.pool:
             table = g.bfs_from(g.artist_id(s))
@@ -195,22 +202,37 @@ class Game:
 
     # ----- autocomplete ------------------------------------------------------------
     def suggest(self, prefix: str, limit: int = 8) -> List[Dict[str, str]]:
+        """Artists whose name starts with ``prefix``, best-connected first."""
         key = normalize(prefix)
         keys = [key] if key else []
         # Names are indexed without a leading "the", so "the w" should also try "w".
         raw = normalize("x " + prefix)[1:]  # same cleanup, but keeps a leading "the"
         if raw.startswith("the") and raw[3:] and raw[3:] != key:
             keys.append(raw[3:])
-        out: List[Dict[str, str]] = []
-        seen: set = set()
+        found: set = set()
+        exact: set = set()
         for k in keys:
             i = bisect_left(self._name_keys, k)  # first name >= prefix
-            while i < len(self._names) and self._names[i][0].startswith(k) and len(out) < limit:
-                v = self._names[i][1]
-                if v not in seen:
-                    seen.add(v)
-                    out.append({"id": self.graph.artist_id(v), "name": self.graph.name(v)})
+            while i < len(self._names) and self._names[i][0].startswith(k):
+                found.add(self._names[i][1])
+                if self._names[i][0] == k:
+                    exact.add(self._names[i][1])
                 i += 1
+            if len(k) >= 3:
+                for other, listed in OTHER_NAMES.items():
+                    if other.startswith(k):
+                        found.update(self._named(listed))
+        g = self.graph
+        best = heapq.nsmallest(limit, found, key=lambda v: (v not in exact, -g.degree(v), g.name(v), v))
+        return [{"id": g.artist_id(v), "name": g.name(v)} for v in best]
+
+    def _named(self, key: str) -> List[int]:
+        """Artists whose normalized name is exactly ``key``."""
+        i = bisect_left(self._name_keys, key)
+        out = []
+        while i < len(self._names) and self._names[i][0] == key:
+            out.append(self._names[i][1])
+            i += 1
         return out
 
     def resolve_artist(self, text: str) -> str:
@@ -227,7 +249,7 @@ class Game:
         key = normalize(text)
         matches = self.suggest(text, limit=8)
         for m in matches:
-            if normalize(m["name"]) == key:
+            if normalize(m["name"]) in (key, OTHER_NAMES.get(key)):
                 return m["id"]
         if matches:
             return matches[0]["id"]
@@ -310,10 +332,11 @@ class Game:
         if direct is not None and g.edge(u, direct) is not None:
             return direct
         key = normalize(guess)
-        for v in g.neighbors(u):  # only this artist's collaborators: O(degree)
-            if normalize(g.name(v)) == key:
-                return v
-        return None
+        if not key:  # only symbols, or a script we don't index
+            return None
+        keys = (key, OTHER_NAMES.get(key))
+        matches = [v for v in g.neighbors(u) if normalize(g.name(v)) in keys]  # O(degree)
+        return max(matches, key=g.degree) if matches else None
 
     def _popularity(self, track_id: str) -> Optional[int]:
         try:

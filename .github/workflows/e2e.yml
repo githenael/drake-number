@@ -40,7 +40,7 @@ jobs:
       # Starts the API on mock data and a production build of the site, then
       # plays the game in a desktop and a phone-sized browser. No Spotify calls.
       - name: Run browser tests
-        run: npx playwright test --project=game-desktop --project=game-mobile
+        run: npx playwright test
         env:
           CI: "true"
           E2E_PYTHON: python

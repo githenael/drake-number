@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect } from 'react';
+import { lineColor } from '@/lib/lines';
 
 interface PathStep {
   from_artist: string;
@@ -39,51 +40,9 @@ interface Node {
   id?: string;
 }
 
-interface ArrowProps {
-  direction: 'right' | 'down';
-}
-
-function Arrow({ direction }: ArrowProps) {
-  const isHorizontal = direction === 'right';
-  // Right arrow: points right (M6 9l6 6 6-6 creates a right-pointing chevron)
-  // Down arrow: points down (M9 6l6 6-6 6 creates a down-pointing chevron)
-  return (
-    <div className={`arrow arrow-${direction}`} aria-hidden="true">
-      <svg
-        width="24"
-        height="24"
-        viewBox="0 0 24 24"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <path
-          d={isHorizontal ? "M9 9l6 3l-6 3" : "M9 6l6 6-6 6"}
-          stroke="#1db954"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-      <style jsx>{`
-        .arrow {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          flex-shrink: 0;
-        }
-        .arrow-right {
-          width: 32px;
-          height: 32px;
-          flex-shrink: 0;
-        }
-        .arrow-down {
-          width: 32px;
-          height: 32px;
-          flex-shrink: 0;
-        }
-      `}</style>
-    </div>
-  );
+/** The stretch of line between two stops. */
+function Arrow({ color }: { color: string }) {
+  return <div className="arrow arrow-right" style={{ '--c': color } as React.CSSProperties} aria-hidden="true" />;
 }
 
 interface ArtistCardProps {
@@ -109,49 +68,6 @@ function ArtistCard({ name, imageUrl }: ArtistCardProps) {
         />
       </div>
       <div className="card-label">{name}</div>
-      <style jsx>{`
-        .card {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          width: 120px;
-          flex-shrink: 0;
-        }
-
-        .card-image-container {
-          width: 80px;
-          height: 80px;
-          border-radius: 50%;
-          overflow: hidden;
-          margin-bottom: 0.5rem;
-          background: #e0e0e0;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-
-        .card-image {
-          width: 100%;
-          height: 100%;
-          object-fit: cover;
-        }
-
-        .card-label {
-          font-size: 0.875rem;
-          font-weight: 500;
-          text-align: center;
-          color: #333;
-          word-break: break-word;
-          width: 100%;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          display: -webkit-box;
-          -webkit-line-clamp: 2;
-          -webkit-box-orient: vertical;
-          line-height: 1.3;
-          max-height: 2.6em;
-        }
-      `}</style>
     </div>
   );
 }
@@ -159,9 +75,10 @@ function ArtistCard({ name, imageUrl }: ArtistCardProps) {
 interface TrackCardProps {
   trackName: string;
   coverUrl: string | null;
+  color: string;
 }
 
-function TrackCard({ trackName, coverUrl }: TrackCardProps) {
+function TrackCard({ trackName, coverUrl, color }: TrackCardProps) {
   // Gray skeleton placeholder (no emoji)
   const defaultCover = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iODAiIGhlaWdodD0iODAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHJlY3Qgd2lkdGg9IjgwIiBoZWlnaHQ9IjgwIiBmaWxsPSIjRTBFMEUwIi8+PC9zdmc+';
   
@@ -173,7 +90,7 @@ function TrackCard({ trackName, coverUrl }: TrackCardProps) {
   }, [trackName, coverUrl]);
   
   return (
-    <div className="card track-card">
+    <div className="card track-card" style={{ '--c': color } as React.CSSProperties}>
       <div className="card-image-container">
         <img
           src={coverUrl || defaultCover}
@@ -187,40 +104,6 @@ function TrackCard({ trackName, coverUrl }: TrackCardProps) {
         />
       </div>
       <div className="card-label">{trackName}</div>
-      <style jsx>{`
-        .card-label {
-          font-size: 0.875rem;
-          font-weight: 500;
-          text-align: center;
-          color: #333;
-          width: 100%;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          display: -webkit-box;
-          -webkit-line-clamp: 2;
-          -webkit-box-orient: vertical;
-          line-height: 1.3;
-          max-height: 2.6em;
-        }
-
-        .card-image-container {
-          width: 80px;
-          height: 80px;
-          border-radius: 8px;
-          overflow: hidden;
-          margin-bottom: 0.5rem;
-          background: #e0e0e0;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-
-        .card-image {
-          width: 100%;
-          height: 100%;
-          object-fit: cover;
-        }
-      `}</style>
     </div>
   );
 }
@@ -242,55 +125,6 @@ function PathSkeleton() {
         ))}
         <div className="skeleton-card skeleton-artist"></div>
       </div>
-      <style jsx>{`
-        .skeleton {
-          animation: pulse 1.5s ease-in-out infinite;
-        }
-
-        @keyframes pulse {
-          0%, 100% {
-            opacity: 1;
-          }
-          50% {
-            opacity: 0.5;
-          }
-        }
-
-        .skeleton-header {
-          margin-bottom: 2rem;
-        }
-
-        .skeleton-title {
-          width: 200px;
-          height: 32px;
-          background: #e0e0e0;
-          border-radius: 4px;
-        }
-
-        .skeleton-item-group {
-          display: flex;
-          align-items: center;
-          gap: 1rem;
-          margin-bottom: 1.5rem;
-        }
-
-        .skeleton-card {
-          width: 100px;
-          height: 100px;
-          background: #e0e0e0;
-          border-radius: 8px;
-        }
-
-        .skeleton-artist {
-          border-radius: 50%;
-        }
-
-        .skeleton-arrow {
-          width: 24px;
-          height: 2px;
-          background: #e0e0e0;
-        }
-      `}</style>
     </div>
   );
 }
@@ -335,8 +169,8 @@ export default function PathViewer({ result, isLoading = false }: PathViewerProp
     });
   });
 
-  // Always use horizontal layout with scrolling for long paths
-  const arrowDirection: 'right' | 'down' = 'right';
+  // Nodes go artist, song, artist, song... Each song and the line on both sides of it share a color.
+  const stepColor = (node: number) => lineColor(Math.floor((node - 1) / 2));
 
   return (
     <div className="path-viewer">
@@ -355,68 +189,12 @@ export default function PathViewer({ result, isLoading = false }: PathViewerProp
             {node.type === 'artist' ? (
               <ArtistCard name={node.name} imageUrl={node.imageUrl} />
             ) : (
-              <TrackCard trackName={node.name} coverUrl={node.imageUrl} />
+              <TrackCard trackName={node.name} coverUrl={node.imageUrl} color={stepColor(index)} />
             )}
-            {index < nodes.length - 1 && <Arrow direction={arrowDirection} />}
+            {index < nodes.length - 1 && <Arrow color={stepColor(index + 1)} />}
           </React.Fragment>
         ))}
       </div>
-
-      <style jsx>{`
-        .path-viewer {
-          margin-top: 2rem;
-          background: white;
-          padding: 2rem;
-          border-radius: 8px;
-          box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-        }
-
-        .path-header {
-          margin-bottom: 2rem;
-          padding-bottom: 1rem;
-          border-bottom: 2px solid #eee;
-        }
-
-        .path-title {
-          margin: 0;
-          font-size: 1.5rem;
-          color: #1db954;
-        }
-
-        .path-timeline {
-          display: flex;
-          align-items: center;
-          gap: 1rem;
-        }
-
-        .path-timeline.layout-horizontal {
-          flex-direction: row;
-          flex-wrap: nowrap;
-          overflow-x: auto;
-          padding-bottom: 0.5rem;
-          align-items: center;
-        }
-
-
-        /* Scrollbar styling for horizontal layout */
-        .path-timeline.layout-horizontal::-webkit-scrollbar {
-          height: 8px;
-        }
-
-        .path-timeline.layout-horizontal::-webkit-scrollbar-track {
-          background: #f1f1f1;
-          border-radius: 4px;
-        }
-
-        .path-timeline.layout-horizontal::-webkit-scrollbar-thumb {
-          background: #1db954;
-          border-radius: 4px;
-        }
-
-        .path-timeline.layout-horizontal::-webkit-scrollbar-thumb:hover {
-          background: #1ed760;
-        }
-      `}</style>
     </div>
   );
 }

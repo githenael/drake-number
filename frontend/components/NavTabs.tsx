@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-// Off unless switched on, because Spotify's developer policy doesn't allow games.
-export const SHOW_GAME = process.env.NEXT_PUBLIC_SHOW_GAME === '1';
+// The game uses only MusicBrainz data. Build with NEXT_PUBLIC_SHOW_GAME=0 to take it off the site.
+const SHOW_GAME = process.env.NEXT_PUBLIC_SHOW_GAME !== '0';
 
 const TABS = [
   { href: '/', label: 'Path finder' },
@@ -24,27 +24,6 @@ export default function NavTabs() {
           </Link>
         );
       })}
-      <style jsx>{`
-        .tabs {
-          display: flex;
-          justify-content: center;
-          gap: 0.5rem;
-          margin-top: 1rem;
-        }
-        .tabs :global(.tab) {
-          padding: 0.45rem 1rem;
-          border-radius: 999px;
-          color: #444;
-          text-decoration: none;
-          font-weight: 600;
-          border: 1px solid #ddd;
-        }
-        .tabs :global(.tab.active) {
-          background: #1db954;
-          border-color: #1db954;
-          color: white;
-        }
-      `}</style>
     </nav>
   );
 }

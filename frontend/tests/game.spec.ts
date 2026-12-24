@@ -72,7 +72,7 @@ test.describe('game', () => {
     await expect(tree.getByText('1 shortest route, 2 songs each')).toBeVisible();
     await expect(tree.locator('.rt-song')).toHaveCount(2);
     await expect(tree.locator('.rt-song').first()).toContainText('Poetic Justice');
-    await expect(tree.locator('.rt-song').first()).toContainText('Kendrick Lamar · Drake');
+    await expect(tree.locator('.rt-song').first()).toContainText('Kendrick Lamar & Drake');
     await expect(tree.locator('.rt-lines path')).toHaveCount(3); // start → song → song → end
     await expectNoSidewaysScroll(page);
   });

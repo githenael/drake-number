@@ -136,6 +136,8 @@ export default function ArtistSelector({
 
   return (
     <div className="artist-selector">
+      <div className="artist-field">
+      {selectedArtist?.image_url && <img src={selectedArtist.image_url} alt="" className="chosen-photo" />}
       <input
         ref={inputRef}
         type="text"
@@ -198,11 +200,12 @@ export default function ArtistSelector({
           }
         }}
         placeholder={placeholder}
-        className="artist-input"
+        className={`artist-input${selectedArtist?.image_url ? ' has-photo' : ''}`}
         autoComplete="off"
         aria-expanded={showDropdown}
         aria-haspopup="listbox"
       />
+      </div>
 
       {isSearching && <span className="search-indicator">Searching...</span>}
       {!isSearching && searchMessage && (
@@ -245,128 +248,6 @@ export default function ArtistSelector({
           ))}
         </div>
       )}
-
-      {selectedArtist && (
-        <div className="selected-artist">
-          <span className="selected-label">Selected:</span>
-          <div className="selected-artist-info">
-            {selectedArtist.image_url && (
-              <img
-                src={selectedArtist.image_url}
-                alt={selectedArtist.name}
-                className="selected-artist-image"
-              />
-            )}
-            <strong className="selected-artist-name">{selectedArtist.name}</strong>
-          </div>
-        </div>
-      )}
-
-      <style jsx>{`
-        .artist-selector {
-          position: relative;
-        }
-
-        .artist-input {
-          width: 100%;
-          padding: 0.75rem;
-          border: 1px solid #ddd;
-          border-radius: 4px;
-          font-size: 1rem;
-          box-sizing: border-box;
-        }
-
-        .artist-input:focus {
-          outline: none;
-          border-color: #1db954;
-        }
-
-        .search-indicator {
-          display: block;
-          margin-top: 0.25rem;
-          font-size: 0.875rem;
-          color: #666;
-        }
-
-        .dropdown {
-          position: absolute;
-          top: 100%;
-          left: 0;
-          right: 0;
-          background: white;
-          border: 1px solid #ddd;
-          border-radius: 4px;
-          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-          max-height: 300px;
-          overflow-y: auto;
-          z-index: 9999;
-          margin-top: 0.25rem;
-          display: block !important;
-          visibility: visible !important;
-        }
-
-        .dropdown-item {
-          display: flex;
-          align-items: center;
-          padding: 0.75rem;
-          cursor: pointer;
-          transition: background 0.2s;
-        }
-
-        .dropdown-item:hover,
-        .dropdown-item.focused {
-          background: #e8f5e9;
-        }
-
-        .dropdown-item.focused {
-          background: #e8f5e9;
-        }
-
-        .artist-image {
-          width: 40px;
-          height: 40px;
-          border-radius: 50%;
-          margin-right: 0.75rem;
-          object-fit: cover;
-        }
-
-        .artist-name {
-          font-weight: 500;
-        }
-
-        .selected-artist {
-          margin-top: 0.5rem;
-          padding: 0.75rem;
-          background: #e8f5e9;
-          border-radius: 4px;
-          font-size: 0.875rem;
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-        }
-
-        .selected-label {
-          color: #2e7d32;
-          font-weight: 600;
-        }
-
-        .selected-artist-info {
-          display: flex;
-          align-items: center;
-          gap: 0.5rem;
-        }
-
-        .selected-artist-image {
-          width: 32px;
-          height: 32px;
-          border-radius: 50%;
-          object-fit: cover;
-        }
-
-        .selected-artist-name {
-          color: #1a5e1f;
-        }
-      `}</style>
     </div>
   );
 }
