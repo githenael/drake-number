@@ -113,13 +113,13 @@ describe('PathViewer', () => {
     expect(arrows.length).toBe(4);
   });
 
-  it('uses vertical layout (down arrows) for paths > 4 steps', () => {
+  it('keeps the horizontal layout, which scrolls, for paths > 4 steps', () => {
     render(<PathViewer result={mockResult6Steps} isLoading={false} />);
     
     const timeline = document.querySelector('.path-timeline');
-    expect(timeline).toHaveClass('layout-vertical');
+    expect(timeline).toHaveClass('layout-horizontal');
     
-    const arrows = document.querySelectorAll('.arrow-down');
+    const arrows = document.querySelectorAll('.arrow-right');
     // 6 steps = source + (track + artist) * 6 = 1 + 12 = 13 nodes, so 12 arrows
     expect(arrows.length).toBe(12);
   });
@@ -138,8 +138,7 @@ describe('PathViewer', () => {
     render(<PathViewer result={resultMissingCover} isLoading={false} />);
     
     expect(consoleWarnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[PathViewer]'),
-      expect.stringContaining('missing cover_url')
+      expect.stringMatching(/\[PathViewer\].*missing cover_url/)
     );
   });
 
@@ -159,8 +158,8 @@ describe('PathViewer', () => {
     const trackImage = screen.getByAltText('Bad Blood');
     const src = trackImage.getAttribute('src');
     // Should use gray SVG placeholder (base64 encoded)
-    expect(src).toContain('data:image/svg+xml');
-    expect(src).toContain('#E0E0E0'); // Gray color
+    expect(src).toContain('data:image/svg+xml;base64,');
+    expect(atob(src!.split(',')[1])).toContain('#E0E0E0'); // Gray color
   });
 
   it('renders specific track title', () => {

@@ -239,6 +239,9 @@ class TestSeparateRateLimits:
                                         }
                                     }
                                     mock_spotify_request.return_value = mock_response
+                                    from types import SimpleNamespace
+                                    from drake_number.provider import init_provider
+                                    init_provider(SimpleNamespace(provider="spotify"))
                                 
                                     mock_get_artist.return_value = {"id": "test", "name": "Test Artist"}
                                     mock_resolve.return_value = ("target_id", "Target Artist")
