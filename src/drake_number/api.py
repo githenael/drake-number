@@ -373,6 +373,8 @@ class GameStartRequest(BaseModel):
     mode: Literal["daily", "random", "custom"] = "daily"
     source_id: Optional[str] = None
     target_id: Optional[str] = None
+    source_name: Optional[str] = None  # typed text when nothing was picked from the dropdown
+    target_name: Optional[str] = None
 
 
 class GameGuessRequest(BaseModel):
@@ -414,9 +416,9 @@ async def game_start(body: GameStartRequest):
     g = await _game()
     try:
         if body.mode == "custom":
-            if not body.source_id or not body.target_id:
-                raise game_mod.GameError("Pick two artists.")
-            puzzle = g.custom(body.source_id, body.target_id)
+            source = g.resolve_artist(body.source_id or body.source_name or "")
+            target = g.resolve_artist(body.target_id or body.target_name or "")
+            puzzle = g.custom(source, target)
         elif body.mode == "random":
             puzzle = g.random_puzzle()
         else:

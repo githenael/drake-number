@@ -188,6 +188,28 @@ class Game:
                 i += 1
         return out
 
+    def resolve_artist(self, text: str) -> str:
+        """Turn an artist id or a typed name ("kanye") into an artist id.
+
+        Exact id first, then an exact name match, then the first autocomplete
+        match, so a typed prefix works the same as picking from the dropdown.
+        """
+        text = (text or "").strip()
+        if not text:
+            raise GameError("Pick two artists.")
+        if self.graph.index_of(text) is not None:
+            return text
+        key = normalize(text)
+        matches = self.suggest(text, limit=8)
+        for m in matches:
+            if normalize(m["name"]) == key:
+                return m["id"]
+        if matches:
+            return matches[0]["id"]
+        raise GameError(
+            f"{text} isn't in the game yet. Search for them in Path finder first, then try again in a few minutes."
+        )
+
     # ----- runs --------------------------------------------------------------------
     def start(self, puzzle: Puzzle) -> Run:
         run = Run(secrets.token_urlsafe(9), puzzle, self._clock())

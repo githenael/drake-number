@@ -69,6 +69,7 @@ function ArtistInput({
       <input
         value={value}
         onChange={(e) => { setTyping(true); onChange(e.target.value); }}
+        onBlur={() => setTyping(false)}
         placeholder={placeholder}
         disabled={disabled}
         autoFocus={autoFocus}
@@ -78,7 +79,7 @@ function ArtistInput({
         <ul role="listbox">
           {options.map((o) => (
             <li key={o.id}>
-              <button type="button" onClick={() => { setTyping(false); setOptions([]); onPick(o); }}>{o.name}</button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setTyping(false); setOptions([]); onPick(o); }}>{o.name}</button>
             </li>
           ))}
         </ul>
@@ -138,7 +139,7 @@ export default function GamePage() {
     setError(null); setResult(null); setChain([]); setGuess(''); setCopied(false);
     try {
       const body = mode === 'custom'
-        ? { mode, source_id: customA?.id, target_id: customB?.id }
+        ? { mode, source_id: customA?.id, target_id: customB?.id, source_name: textA, target_name: textB }
         : { mode };
       const r = await post<RunPayload>('/api/game/start', body);
       deadline.current = Date.now() + r.seconds_left * 1000;
@@ -234,7 +235,7 @@ export default function GamePage() {
           <p className="rules">
             Name an artist who shares a song with the last one in your chain. Fewest hops wins, unused time adds points, and rare songs score more than hits.
           </p>
-          <button className="primary" onClick={start} disabled={mode === 'custom' && (!customA || !customB)}>
+          <button className="primary" onClick={start} disabled={mode === 'custom' && (!(customA || textA.trim()) || !(customB || textB.trim()))}>
             {result ? 'Play again' : 'Start'}
           </button>
         </section>

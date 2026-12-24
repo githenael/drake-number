@@ -193,3 +193,15 @@ def test_game_endpoints_with_mock_provider(monkeypatch):
     assert client.get("/api/game/suggest", params={"q": "tay"}).json()[0]["name"] == "Taylor Swift"
     daily = client.post("/api/game/start", json={"mode": "daily"})
     assert daily.status_code == 200
+
+
+def test_resolve_artist_accepts_typed_names():
+    g = make_game()
+    assert g.resolve_artist("drake") == "drake"            # exact id
+    assert g.resolve_artist("KENDRICK LAMAR") == "kendrick"  # exact name, any case
+    assert g.resolve_artist("the weeknd") == "weeknd"
+    assert g.resolve_artist("tay") == "taylor"              # typed prefix, nothing picked
+    with pytest.raises(GameError):
+        g.resolve_artist("kanye")                          # not in the graph yet
+    with pytest.raises(GameError):
+        g.resolve_artist("   ")
