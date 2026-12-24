@@ -120,13 +120,20 @@ class Collaborations:
                 }
         return maps
 
-    def well_known(self) -> Set[str]:
-        """Graph ids of artists whose own catalog has been read.
+    def well_known(self, names: Optional[Iterable[str]] = None) -> Set[str]:
+        """Graph ids of the artists on the seed list whose own catalog has been read.
 
-        The importer starts from famous artists and then reads the best-connected
-        ones, so these are the names people are most likely to recognize.
+        Being well connected isn't the same as being famous: past the seed list,
+        the importer reads producers and features that few players would know.
         """
-        return {a["spotify"][0] if a["spotify"] else PREFIX + m for m, a in self.artists.items() if a["read"]}
+        wanted = {plain(n) for n in (seed_names() if names is None else names)}
+        degree = self.degrees()
+        best: Dict[str, str] = {}  # two artists can share a name; keep the better connected
+        for mbid, artist in self.artists.items():
+            name = plain(artist["name"])
+            if artist["read"] and name in wanted and (name not in best or degree[mbid] > degree[best[name]]):
+                best[name] = mbid
+        return {(self.artists[m]["spotify"] or [PREFIX + m])[0] for m in best.values()}
 
     def song_popularity(self) -> Dict[str, int]:
         """0-100 for each song, from how connected its less-connected artist is.
@@ -145,6 +152,16 @@ class Collaborations:
             track: round(50 * (bisect_left(ranked, n) + bisect_right(ranked, n)) / len(ranked))
             for track, n in least.items()
         }
+
+
+def plain(name: str) -> str:
+    """A name without case, spaces or punctuation. MusicBrainz uses typographic hyphens and quotes."""
+    return re.sub(r"[\W_]+", "", name.casefold()) or name
+
+
+def seed_names(path: Path = SEED_FILE) -> List[str]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [name for name in (line.split("#")[0].strip() for line in lines) if name]
 
 
 def _pair(a: str, b: str) -> Tuple[str, str]:
@@ -262,16 +279,17 @@ class Crawler:
 
     def find_seed(self, name: str) -> Optional[str]:
         """The MusicBrainz id for a name. Needs an exact match, so a typo can't add a stranger."""
-        def plain(text: str) -> str:  # MusicBrainz uses typographic hyphens and quotes
-            return re.sub(r"[\W_]+", "", text.casefold()) or text
-
         safe = name.replace("\\", "").replace('"', "")
-        reply = self.client.fetch("artist", query=f'artist:"{safe}"', limit=5) or {}
-        for artist in reply.get("artists", []):  # best match first
-            if plain(artist["name"]) == plain(name):
-                self.data.artists.setdefault(artist["id"], {"name": artist["name"], "spotify": [], "read": None})
-                return artist["id"]
-        return None
+        reply = self.client.fetch("artist", query=f'artist:"{safe}"', limit=10) or {}
+        matches = [m for m in reply.get("artists", []) if plain(m["name"]) == plain(name)]
+        if not matches:
+            return None
+        # Plenty of artists are called Khalid or Prince. The one already sharing songs
+        # with artists we've read is the one we want; otherwise trust the search order.
+        degree = self.data.degrees()
+        artist = max(matches, key=lambda m: degree[m["id"]])
+        self.data.artists.setdefault(artist["id"], {"name": artist["name"], "spotify": [], "read": None})
+        return artist["id"]
 
     def read_artist(self, mbid: str) -> int:
         """Read one artist's links and songs. Returns how many new pairs that added."""
@@ -280,18 +298,32 @@ class Crawler:
             self.failed.add(mbid)
             return 0
         before = len(self.data.pairs)
-        for page in range(self.max_pages):
-            reply = self.client.fetch("recording", artist=mbid, inc="artist-credits+isrcs",
-                                      limit=PAGE, offset=page * PAGE) or {}
-            for recording in reply.get("recordings", []):
-                self.add_song(recording)
-            if (page + 1) * PAGE >= reply.get("recording-count", 0):
-                break
+        # Searching for released songs skips the bootlegs and live takes that make up
+        # over half of a big catalog, so it needs far fewer requests than listing it all.
+        # If the search is down or finds nothing, list everything instead.
+        try:
+            found = self._read_songs("count", query=f"arid:{mbid} AND isrc:* AND video:false")
+        except RuntimeError:
+            found = 0
+        if not found:
+            self._read_songs("recording-count", artist=mbid, inc="artist-credits+isrcs")
         # Set last, so an interrupted artist is read again next time.
         self.data.artists[mbid] = {
             "name": artist["name"], "spotify": spotify_ids(artist), "read": self.today.isoformat(),
         }
         return len(self.data.pairs) - before
+
+    def _read_songs(self, total: str, **which: Any) -> int:
+        """Add every song in a paged list. ``total`` is what the reply calls its full length."""
+        count = 0
+        for page in range(self.max_pages):
+            reply = self.client.fetch("recording", **which, limit=PAGE, offset=page * PAGE) or {}
+            for recording in reply.get("recordings", []):
+                self.add_song(recording)
+            count = reply.get(total, 0)
+            if (page + 1) * PAGE >= count:
+                break
+        return count
 
     def add_song(self, recording: Dict[str, Any]) -> None:
         people = credited_artists(recording)
@@ -335,12 +367,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     def out_of_time() -> bool:
         return time.monotonic() - started > args.minutes * 60
 
-    # Skip the search for seeds already read. Two artists can share a name, so
-    # take the best-connected one.
-    degrees = data.degrees()
-    known = {a["name"].casefold(): m for m, a in sorted(data.artists.items(), key=lambda kv: degrees[kv[0]]) if a["read"]}
-    names = [line.split("#")[0].strip() for line in SEED_FILE.read_text(encoding="utf-8").splitlines()]
-    waiting = [n for n in names if n and n.casefold() not in known]
+    # Skip the search for seeds already read.
+    known = {plain(a["name"]) for a in data.artists.values() if a["read"]}
+    waiting = [n for n in seed_names(SEED_FILE) if plain(n) not in known]
     seeds: List[str] = []
 
     read = failures = 0
