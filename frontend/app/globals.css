@@ -135,6 +135,9 @@ button { cursor: pointer; }
 .skeleton-card { width: 4rem; height: 4rem; border-radius: 50%; background: var(--rule); }
 .skeleton-arrow { width: 2.5rem; height: var(--track); background: var(--rule); }
 
+.coverage { max-width: 44rem; margin: 0 0 1.1rem; color: var(--ink-soft); }
+.coverage b { color: var(--ink); }
+
 /* every route, top to bottom */
 .route-tree { min-width: 0; background: var(--paper); padding: 1.25rem 1.25rem 1rem; border-radius: 6px; }
 .rt-head h3 { margin: 0 0 0.2rem; font-size: 1.25rem; }

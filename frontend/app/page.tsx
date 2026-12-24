@@ -7,6 +7,7 @@ import PathViewer from '@/components/PathViewer';
 import ComputeProgress from '@/components/ComputeProgress';
 import ErrorMessage from '@/components/ErrorMessage';
 import RouteTree, { Routes } from '@/components/RouteTree';
+import Coverage, { CoverageInfo } from '@/components/Coverage';
 
 function getApiUrl() {
   if (typeof window !== 'undefined') {
@@ -35,6 +36,7 @@ interface ComputeResult {
   source: { id: string; name: string; image_url?: string | null };
   target: { id: string; name: string; image_url?: string | null };
   steps: number;
+  coverage?: CoverageInfo;
   path: PathStep[];
   stats: {
     nodes_visited: number;
@@ -53,7 +55,7 @@ function HomeContent() {
   const [sourceArtist, setSourceArtist] = useState<Artist | null>(null);
   const [targetArtist, setTargetArtist] = useState<Artist | null>(DRAKE);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<{ code?: string; message: string; details?: string } | null>(null);
+  const [error, setError] = useState<{ code?: string; message: string; details?: string; coverage?: CoverageInfo } | null>(null);
   const [result, setResult] = useState<ComputeResult | null>(null);
   const [routes, setRoutes] = useState<Routes | null>(null);
   const [view, setView] = useState<'tree' | 'list'>('tree');
@@ -174,6 +176,7 @@ function HomeContent() {
           code: errorCode,
           message: errorData.message || errorData.error || `HTTP error! status: ${response.status}`,
           details: errorData.details,
+          coverage: errorData.coverage,
         });
         return;
       }
@@ -323,13 +326,13 @@ function HomeContent() {
       {isLoading && <ComputeProgress />}
 
       {error && !isLoading && (
-        <ErrorMessage code={error.code} message={error.message} details={error.details} />
+        <ErrorMessage code={error.code} message={error.message} details={error.details} coverage={error.coverage} />
       )}
 
       {result && !isLoading && (
         <section className="answer">
           <div className="answer-head">
-            <h2>{result.source.name} is {result.steps} {result.steps === 1 ? 'song' : 'songs'} from {result.target.name}</h2>
+            <h2>{result.source.name} is {result.coverage && !result.coverage.checked ? 'at most ' : ''}{result.steps} {result.steps === 1 ? 'song' : 'songs'} from {result.target.name}</h2>
             {routes && (
               <div className="view-toggle" role="group" aria-label="Route view">
                 <button type="button" className={view === 'tree' ? 'on' : ''} aria-pressed={view === 'tree'} onClick={() => setView('tree')}>All routes</button>
@@ -337,6 +340,7 @@ function HomeContent() {
               </div>
             )}
           </div>
+          {result.coverage && <Coverage coverage={result.coverage} steps={result.steps} />}
           {routes && view === 'tree' ? <RouteTree routes={routes} /> : <PathViewer result={result} isLoading={false} />}
         </section>
       )}
