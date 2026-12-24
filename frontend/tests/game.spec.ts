@@ -64,6 +64,19 @@ test.describe('game', () => {
     await expectNoSidewaysScroll(page);
   });
 
+  test('results show the best routes as a tree of songs', async ({ page }) => {
+    await startCustom(page, 'Kendrick Lamar', 'The Weeknd');
+    await guess(page, 'Drake');
+    const tree = page.locator('.route-tree');
+    await expect(tree).toBeVisible();
+    await expect(tree.getByText('1 shortest route, 2 songs each')).toBeVisible();
+    await expect(tree.locator('.rt-song')).toHaveCount(2);
+    await expect(tree.locator('.rt-song').first()).toContainText('Poetic Justice');
+    await expect(tree.locator('.rt-song').first()).toContainText('Kendrick Lamar · Drake');
+    await expect(tree.locator('.rt-lines path')).toHaveCount(3); // start → song → song → end
+    await expectNoSidewaysScroll(page);
+  });
+
   test('two artists who already share a song are rejected with the song', async ({ page }) => {
     await startCustom(page, 'Drake', 'Kendrick Lamar');
     await expect(page.locator('p.error')).toContainText('already have a song together');

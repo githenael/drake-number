@@ -298,6 +298,24 @@ async def drake_number(artist_id: str, target: str = Query(DRAKE_ID)):
     }
 
 
+@app.get("/api/routes")
+async def routes(
+    source: str = Query(..., max_length=64),
+    target: str = Query(..., max_length=64),
+    max_songs_per_step: int = Query(8, ge=1, le=20),
+):
+    """Every shortest route between two artists that the cache knows, as a tree of songs.
+
+    Uses the precomputed BFS from ``target`` (no API calls). Path finder calls
+    this after a search to draw all the equally short routes, not just one.
+    """
+    table = await _distance_table(target)
+    result = table.routes(source, max_songs_per_step=max_songs_per_step)
+    if result is None:
+        raise HTTPException(status_code=404, detail="No known route between those artists yet.")
+    return result
+
+
 # ----- Six Degrees game -----------------------------------------------------
 _GAME_TTL_SECONDS = 600
 _game_state: Dict[str, Any] = {"built_at": 0.0, "game": None}
@@ -1337,6 +1355,7 @@ async def compute_path(
                         result=result,
                     )
         
+        _distance_tables.clear()  # this search may have saved new songs
         result = await _with_known_route(result)
         # Add request ID to result
         result["request_id"] = request_id
