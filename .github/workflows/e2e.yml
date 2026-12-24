@@ -13,7 +13,7 @@ concurrency:
 jobs:
   game:
     name: Game (desktop + mobile)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright 1.57 does not support 26.04 yet
     timeout-minutes: 20
     defaults:
       run:
