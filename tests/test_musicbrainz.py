@@ -25,6 +25,8 @@ def song(title, *artists, isrcs=("X",), join=" feat. ", released="2020", **extra
 class FakeClient:
     """Answers like MusicBrainz from a dict of songs."""
 
+    search_down = False
+
     def __init__(self, songs, links=None):
         self.songs, self.links, self.calls = songs, links or {}, []
 
@@ -33,9 +35,15 @@ class FakeClient:
         if path == "artist":
             return {"artists": [{"id": m, "name": n} for m, n in NAMES.items()]}
         if path == "recording":
-            mine = [s for s in self.songs if params["artist"] in [c["artist"]["id"] for c in s["artist-credit"]]]
+            searching = "query" in params
+            who = params["query"].split()[0].removeprefix("arid:") if searching else params["artist"]
+            mine = [s for s in self.songs if who in [c["artist"]["id"] for c in s["artist-credit"]]
+                    and not (searching and (not s["isrcs"] or s.get("video")))]
+            if searching and self.search_down:
+                raise RuntimeError("HTTP 400")
             start = params["offset"]
-            return {"recordings": mine[start:start + params["limit"]], "recording-count": len(mine)}
+            return {"recordings": mine[start:start + params["limit"]],
+                    "count" if searching else "recording-count": len(mine)}
         mbid = path.split("/")[1]
         if mbid not in NAMES:
             return None
@@ -235,3 +243,38 @@ def test_run_stops_but_keeps_its_work_when_everything_fails(monkeypatch, tmp_pat
     client = Flaky(songs, lambda path, p: path.startswith("artist/m-") and path != "artist/" + DRAKE)
     data = run_main(monkeypatch, tmp_path, client, ["Drake"])
     assert len(data.pairs) == 9
+
+
+def test_a_shared_name_goes_to_the_artist_we_already_know():
+    class TwoKhalids(FakeClient):
+        def fetch(self, path, **params):
+            return {"artists": [{"id": "stranger", "name": "Khalid"}, {"id": "famous", "name": "Khalid"}]}
+
+    data = mb.Collaborations()
+    crawler = mb.Crawler(data, TwoKhalids([]))
+    assert crawler.find_seed("Khalid") == "stranger"  # nothing to go on, so search order
+    data.pairs[("famous", "m-sza")] = {"song": "s", "recording": "r", "artists": 2, "date": ""}
+    assert crawler.find_seed("Khalid") == "famous"
+
+
+def test_puzzles_only_use_the_seed_list():
+    data = mb.Collaborations()
+    for mbid, name, read in [("1", "JAŸ-Z", "2026"), ("2", "Some Producer", "2026"), ("3", "SZA", None),
+                             ("4", "Dave", "2026"), ("5", "Dave", "2026")]:
+        data.artists[mbid] = {"name": name, "spotify": [], "read": read}
+    data.pairs[("1", "5")] = {"song": "s", "recording": "r", "artists": 2, "date": ""}
+    assert data.well_known(["jaÿ‐z", "SZA", "Dave"]) == {"mb:1", "mb:5"}
+
+
+def test_seed_list_has_no_duplicates():
+    names = [mb.plain(n) for n in mb.seed_names()]
+    assert len(names) == len(set(names)) > 300
+
+
+def test_songs_are_still_read_when_search_is_down(monkeypatch):
+    songs = [song("One", DRAKE, SZA), song("Two", DRAKE, WIZKID), song("Bootleg", DRAKE, "m-x", isrcs=())]
+    normal, crawler = crawl(songs)
+    assert not any("artist" in params for path, params in crawler.client.calls if path == "recording")
+    monkeypatch.setattr(FakeClient, "search_down", True)
+    fallback, _ = crawl(songs)
+    assert fallback.pairs == normal.pairs and len(normal.pairs) == 2

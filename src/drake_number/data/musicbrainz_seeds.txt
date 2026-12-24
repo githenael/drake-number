@@ -1,4 +1,5 @@
-# Well-known artists to start from, one per line. The importer works outward from here.
+# Well-known artists, one per line. The importer reads these first, then works outward.
+# The game's daily puzzles only use names on this list, so keep it to artists people know.
 Drake
 Kendrick Lamar
 Taylor Swift
@@ -56,3 +57,292 @@ Elton John
 Madonna
 Coldplay
 Paul McCartney
+JAŸ-Z
+Nas
+Dr. Dre
+50 Cent
+2Pac
+The Notorious B.I.G.
+OutKast
+André 3000
+Big Boi
+Busta Rhymes
+Ludacris
+T.I.
+Diddy
+Mary J. Blige
+Lauryn Hill
+Erykah Badu
+Alicia Keys
+Usher
+Chris Brown
+Ne‐Yo
+John Legend
+Miguel
+Jhené Aiko
+H.E.R.
+Summer Walker
+Kehlani
+Janelle Monáe
+Solange
+Childish Gambino
+J. Cole
+Big Sean
+Pusha T
+Kid Cudi
+A$AP Rocky
+Lil Uzi Vert
+Playboi Carti
+Gunna
+Lil Baby
+Migos
+Offset
+Quavo
+2 Chainz
+DJ Khaled
+Meek Mill
+French Montana
+Wiz Khalifa
+Rick Ross
+Gucci Mane
+Young Thug
+Ty Dolla $ign
+Post Malone
+Roddy Ricch
+Don Toliver
+Juice WRLD
+Mac Miller
+Chance the Rapper
+Vince Staples
+Jack Harlow
+Lil Nas X
+Cardi B
+Megan Thee Stallion
+Latto
+GloRilla
+Ice Spice
+Flo Milli
+Baby Keem
+Denzel Curry
+Run the Jewels
+MF DOOM
+Madlib
+The Roots
+Common
+Q‐Tip
+Timbaland
+Justin Timberlake
+Nelly Furtado
+Nelly
+Akon
+T-Pain
+Flo Rida
+Pitbull
+Sean Paul
+Shaggy
+Damian Marley
+Popcaan
+PARTYNEXTDOOR
+Giveon
+Daniel Caesar
+Steve Lacy
+Thundercat
+Flying Lotus
+Robert Glasper
+Bryson Tiller
+Khalid
+Brent Faiyaz
+Tinashe
+Victoria Monét
+Chlöe
+Normani
+Teyana Taylor
+Selena Gomez
+Miley Cyrus
+Katy Perry
+Britney Spears
+Christina Aguilera
+Gwen Stefani
+Shakira
+Jennifer Lopez
+P!nk
+Kesha
+Charli xcx
+Troye Sivan
+Olivia Rodrigo
+Sabrina Carpenter
+Chappell Roan
+Lana Del Rey
+Lorde
+Sia
+Halsey
+Adele
+Sam Smith
+Shawn Mendes
+Camila Cabello
+Harry Styles
+Zayn
+Nick Jonas
+Demi Lovato
+Rosé
+JENNIE
+BTS
+BLACKPINK
+Jung Kook
+TWICE
+Karol G
+Rauw Alejandro
+Maluma
+Ozuna
+Anuel AA
+Daddy Yankee
+Feid
+Peso Pluma
+Nicky Jam
+Becky G
+Enrique Iglesias
+Ricky Martin
+Marc Anthony
+Romeo Santos
+Residente
+Natti Natasha
+Anitta
+Pabllo Vittar
+Davido
+Asake
+Ayra Starr
+CKay
+Omah Lay
+Fireboy DML
+Tiwa Savage
+Mr Eazi
+Yemi Alade
+Olamide
+Tyla
+Uncle Waffles
+DJ Maphorisa
+Kabza De Small
+Sho Madjozi
+Diamond Platnumz
+Sarkodie
+Angélique Kidjo
+Fela Kuti
+J Hus
+AJ Tracey
+Headie One
+Little Simz
+Wiley
+Dizzee Rascal
+Jorja Smith
+FKA twigs
+James Blake
+Mark Ronson
+Amy Winehouse
+Jamie xx
+Four Tet
+Bonobo
+Peggy Gou
+Diplo
+Major Lazer
+Marshmello
+The Chainsmokers
+Kygo
+Zedd
+Avicii
+Martin Garrix
+Tiësto
+Swedish House Mafia
+Steve Aoki
+DJ Snake
+Clean Bandit
+Rudimental
+Jonas Blue
+Jax Jones
+Black Eyed Peas
+will.i.am
+Fergie
+Chic
+Nile Rodgers
+Giorgio Moroder
+Prince
+Janet Jackson
+Whitney Houston
+Mariah Carey
+Aretha Franklin
+Ray Charles
+George Clinton
+Herbie Hancock
+George Benson
+Tony Bennett
+Barbra Streisand
+Frank Sinatra
+Diana Ross
+Lionel Richie
+Dionne Warwick
+Carlos Santana
+Santana
+David Bowie
+Queen
+Mick Jagger
+U2
+Sting
+Eric Clapton
+Phil Collins
+Peter Gabriel
+Kate Bush
+Bruce Springsteen
+Bob Dylan
+Willie Nelson
+Dolly Parton
+Johnny Cash
+Kacey Musgraves
+Chris Stapleton
+Morgan Wallen
+Maren Morris
+Zach Bryan
+Shaboozey
+Noah Kahan
+Hozier
+Bon Iver
+The National
+Florence + the Machine
+Arctic Monkeys
+Tame Impala
+Paramore
+Hayley Williams
+Fall Out Boy
+Travis Barker
+Machine Gun Kelly
+Linkin Park
+Imagine Dragons
+Maroon 5
+OneRepublic
+Twenty One Pilots
+Damon Albarn
+De La Soul
+Wu‐Tang Clan
+Method Man
+RZA
+Ghostface Killah
+Raekwon
+Ice Cube
+Mos Def
+Talib Kweli
+Jill Scott
+D'Angelo
+Swizz Beatz
+Mike WiLL Made‐It
+Mustard
+Hit‐Boy
+No I.D.
+The Alchemist
+Freddie Gibbs
+Sampha
+Omar Apollo
+Kali Uchis
+Raye
+Doechii
+Tate McRae
+Benson Boone
+Teddy Swims
+Jelly Roll
