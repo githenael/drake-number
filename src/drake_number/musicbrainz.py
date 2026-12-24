@@ -177,7 +177,8 @@ class Client:
     def fetch(self, path: str, **params: Any) -> Optional[Dict[str, Any]]:
         """The decoded reply, or None if MusicBrainz has no such thing."""
         problem = ""
-        for attempt in range(6):
+        for attempt in range(8):
+            pause = min(60, 2 ** (attempt + 1))
             wait = 1.1 - (self._clock() - self._last)
             if wait > 0:
                 self._sleep(wait)
@@ -196,7 +197,10 @@ class Client:
                 problem = f"HTTP {reply.status_code}"
                 if reply.status_code not in (429, 500, 502, 503, 504):
                     break
-            self._sleep(2 ** attempt)
+                asked = str(getattr(reply, "headers", {}).get("Retry-After", ""))
+                if asked.isdigit():
+                    pause = min(120, max(pause, int(asked)))
+            self._sleep(pause)
         raise RuntimeError(f"MusicBrainz request failed ({path}): {problem}")
 
 
@@ -325,32 +329,36 @@ def main(argv: Optional[List[str]] = None) -> None:
     # take the best-connected one.
     degrees = data.degrees()
     known = {a["name"].casefold(): m for m, a in sorted(data.artists.items(), key=lambda kv: degrees[kv[0]]) if a["read"]}
-    seeds = []
-    for line in SEED_FILE.read_text(encoding="utf-8").splitlines():
-        name = line.split("#")[0].strip()
-        if not name or out_of_time():
-            continue
-        found = known.get(name.casefold()) or crawler.find_seed(name)
-        if found:
-            seeds.append(found)
-        else:
-            print(f"seed not found: {name}", flush=True)
+    names = [line.split("#")[0].strip() for line in SEED_FILE.read_text(encoding="utf-8").splitlines()]
+    waiting = [n for n in names if n and n.casefold() not in known]
+    seeds: List[str] = []
 
-    read = 0
+    read = failures = 0
     try:
         while read < args.artists and not out_of_time():
-            mbid = crawler.next_artist(seeds)
-            if mbid is None:
-                break
+            mbid = None
             try:
+                if waiting:  # one seed at a time, so an early stop still saves something
+                    name = waiting.pop(0)
+                    mbid = crawler.find_seed(name)
+                    if mbid is None:
+                        print(f"seed not found: {name}", flush=True)
+                        continue
+                    seeds.append(mbid)
+                mbid = crawler.next_artist(seeds)
+                if mbid is None:
+                    break
                 added = crawler.read_artist(mbid)
-            except RuntimeError as exc:
+            except RuntimeError as exc:  # skip this one; give up only if nothing works
                 print(exc, flush=True)
-                crawler.failed.add(mbid)
-                if len(crawler.failed) >= 20:
-                    print("too many failures, stopping", flush=True)
+                if mbid:
+                    crawler.failed.add(mbid)
+                failures += 1
+                if failures >= 5:
+                    print("five failures in a row, stopping", flush=True)
                     break
                 continue
+            failures = 0
             read += 1
             print(f"{read:5} {data.artists[mbid]['name']}: +{added}", flush=True)
             if read % 25 == 0:

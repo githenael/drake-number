@@ -194,3 +194,40 @@ def test_musicbrainz_ids_are_never_sent_to_spotify(monkeypatch):
     _, _, steps = cli._enrich_path_with_images(path, "a", "c")
     assert "t2" in asked and not [x for x in asked if x.startswith("mb:")]
     assert steps[0]["from_artist_image_url"] == "img-a" and steps[1]["to_artist_image_url"] == "img-c"
+
+
+def run_main(monkeypatch, tmp_path, client, names):
+    seeds = tmp_path / "seeds.txt"
+    seeds.write_text("# comment\n" + "\n".join(names) + "\n")
+    monkeypatch.setattr(mb, "SEED_FILE", seeds)
+    monkeypatch.setattr(mb, "Client", lambda: client)
+    out = tmp_path / "out.json"
+    mb.main(["--file", str(out), "--minutes", "1"])
+    return mb.Collaborations.load(out)
+
+
+class Flaky(FakeClient):
+    requests = 0
+
+    def __init__(self, songs, broken):
+        super().__init__(songs)
+        self.broken = broken
+
+    def fetch(self, path, **params):
+        if self.broken(path, params):
+            raise RuntimeError("busy")
+        return super().fetch(path, **params)
+
+
+def test_one_failed_seed_does_not_stop_the_run(monkeypatch, tmp_path):
+    client = Flaky([song("Duet", DRAKE, SZA)], lambda path, p: "Wizkid" in p.get("query", ""))
+    data = run_main(monkeypatch, tmp_path, client, ["Wizkid", "Drake"])
+    assert {a["name"] for a in data.artists.values() if a["read"]} == {"Drake", "SZA"}
+
+
+def test_run_stops_but_keeps_its_work_when_everything_fails(monkeypatch, tmp_path):
+    friends = [f"m-{i}" for i in range(9)]
+    songs = [song(f"With {f}", DRAKE, f) for f in friends]
+    client = Flaky(songs, lambda path, p: path.startswith("artist/m-") and path != "artist/" + DRAKE)
+    data = run_main(monkeypatch, tmp_path, client, ["Drake"])
+    assert len(data.pairs) == 9

@@ -2,7 +2,7 @@ name: First MusicBrainz import (temporary)
 on:
   push:
     branches: [feat/musicbrainz-data]
-    paths: [.github/workflows/first-import.yml]
+    paths: [.github/workflows/first-import.yml] # run 2
 permissions:
   contents: write
 jobs:
