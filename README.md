@@ -125,3 +125,18 @@ Against the real API, nodes expanded is the cost that matters: each expansion is
 ## License
 
 MIT
+
+## Browser tests
+
+Playwright plays the game in a real browser, at desktop and phone sizes, against the real API running on mock artist data (`tests/fixtures/mock_data.json`). No Spotify calls. One extra "hidden" song in the mock data tests the live Spotify check.
+
+```bash
+pip install -e .
+cd frontend && npm ci && npx playwright install chromium
+npx playwright test --project=game-desktop --project=game-mobile   # starts the API and site for you
+npx playwright show-report                                         # screenshots, videos and traces of failures
+```
+
+- **On every PR and push to main**, `.github/workflows/e2e.yml` runs these tests and uploads the report.
+- **After each production deploy, and daily**, `.github/workflows/smoke.yml` runs read-only checks on the live site (`tests/smoke.spec.ts`).
+- To run the smoke checks yourself: `SMOKE_BASE_URL=https://drake-number.vercel.app npx playwright test --project=smoke`.

@@ -20,10 +20,16 @@ def _db_path() -> str:
     """
     Return the path to the SQLite database file.
 
-    By default this is `drake_cache.sqlite` in the project root, but it can be
-    overridden with the DRAKE_CACHE_PATH environment variable.
+    Same order as Config: CACHE_DB_URL, then SQLITE_PATH, then DRAKE_CACHE_PATH,
+    then `drake_cache.sqlite` in the working directory. (This used to read only
+    DRAKE_CACHE_PATH, so a SQLITE_PATH on a mounted volume was silently ignored.)
     """
-    return os.getenv("DRAKE_CACHE_PATH", "drake_cache.sqlite")
+    return (
+        os.getenv("CACHE_DB_URL")
+        or os.getenv("SQLITE_PATH")
+        or os.getenv("DRAKE_CACHE_PATH")
+        or "drake_cache.sqlite"
+    )
 
 
 @contextmanager

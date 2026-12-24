@@ -348,3 +348,15 @@ def test_live_check_unlocks_a_song_and_updates_routes(monkeypatch):
     assert better["path"][0]["track_name"] == "Hidden Song"
     api._game_state.update(game=None, built_at=0.0)
     api._distance_tables.clear()
+
+
+def test_cache_db_path_honors_sqlite_path(monkeypatch):
+    from drake_number import cache
+
+    for k in ("CACHE_DB_URL", "SQLITE_PATH", "DRAKE_CACHE_PATH"):
+        monkeypatch.delenv(k, raising=False)
+    assert cache._db_path() == "drake_cache.sqlite"
+    monkeypatch.setenv("DRAKE_CACHE_PATH", "/a.sqlite")
+    assert cache._db_path() == "/a.sqlite"
+    monkeypatch.setenv("SQLITE_PATH", "/data/drake_cache.sqlite")  # what the Railway volume uses
+    assert cache._db_path() == "/data/drake_cache.sqlite"

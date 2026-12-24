@@ -198,7 +198,7 @@ export default function GamePage() {
 
       {result && (
         <section className="card">
-          <h2>{result.reached ? `You made it! ${result.score} points` : 'Out of time'}</h2>
+          <h2>{result.reached ? `You made it! ${result.score} points` : result.seconds_left > 0 ? "Here's the best route" : 'Out of time'}</h2>
           {result.beat_par && (
             <p className="beat">🏆 You found a shorter route than we knew{result.old_par != null ? ` (ours was ${result.old_par} steps)` : ''}. It&apos;s now the best route for everyone.</p>
           )}
