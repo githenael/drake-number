@@ -88,7 +88,7 @@ export default defineConfig({
           url: `http://localhost:${WEB_PORT}`,
           reuseExistingServer: !process.env.CI,
           timeout: 300_000,
-          env: { NEXT_PUBLIC_API_URL: API_URL, NEXT_PUBLIC_SHOW_GAME: '1' },
+          env: { NEXT_PUBLIC_API_URL: API_URL },
         },
       ],
 });

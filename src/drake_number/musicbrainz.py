@@ -19,6 +19,7 @@ import argparse
 import json
 import re
 import time
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from datetime import date, timedelta
 from functools import lru_cache
@@ -119,6 +120,14 @@ class Collaborations:
                 }
         return maps
 
+    def well_known(self) -> Set[str]:
+        """Graph ids of artists whose own catalog has been read.
+
+        The importer starts from famous artists and then reads the best-connected
+        ones, so these are the names people are most likely to recognize.
+        """
+        return {a["spotify"][0] if a["spotify"] else PREFIX + m for m, a in self.artists.items() if a["read"]}
+
     def song_popularity(self) -> Dict[str, int]:
         """0-100 for each song, from how connected its less-connected artist is.
 
@@ -126,17 +135,16 @@ class Collaborations:
         cut scores more, without using any Spotify data.
         """
         degree = self.degrees()
-        ranked = sorted(degree.values())
-        if not ranked:
-            return {}
-        from bisect import bisect_right
-
-        out: Dict[str, int] = {}
+        least: Dict[str, int] = {}
         for (a, b), p in self.pairs.items():
-            low = min(degree[a], degree[b])
             track = PREFIX + p["recording"]
-            out[track] = max(out.get(track, 0), round(100 * bisect_right(ranked, low) / len(ranked)))
-        return out
+            least[track] = max(least.get(track, 0), min(degree[a], degree[b]))
+        # Rank songs against each other, so scores spread evenly from 0 to 100.
+        ranked = sorted(least.values())
+        return {
+            track: round(50 * (bisect_left(ranked, n) + bisect_right(ranked, n)) / len(ranked))
+            for track, n in least.items()
+        }
 
 
 def _pair(a: str, b: str) -> Tuple[str, str]:

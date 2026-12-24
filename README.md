@@ -2,7 +2,7 @@
 
 **Live demo:** https://drake-number.vercel.app
 
-![Demo: searching two artists and finding the collaboration path](docs/demo.gif)
+![Taylor Swift is 2 songs from Drake: End Game with Future, then Tony Montana](docs/demo.png)
 <sub>Recorded in the app's offline sample-data mode.</sub>
 
 Six Degrees of Drake finds the shortest collaboration chain between any two artists on Spotify, like a Bacon number for music. Every shared track is an edge in a graph, and a bidirectional breadth-first search runs from both artists at once, widening from albums and singles to features and compilations when a path is hard to find. The backend is Python and FastAPI on the Spotify Web API, with a SQLite cache, rate-limit backoff and a concurrency guard. The frontend is Next.js 14, React and TypeScript, tested with pytest, Jest and Playwright.
@@ -90,9 +90,11 @@ python -m drake_number.musicbrainz --minutes 60   # picks up where it left off
 
 ## The game
 
-**The game is switched off on the live site.** Spotify's developer policy doesn't allow games, so this one now uses only MusicBrainz data. Set `NEXT_PUBLIC_SHOW_GAME=1` when building the frontend to turn it on.
+The game uses only MusicBrainz data, because Spotify's developer policy doesn't allow games built on theirs. Set `NEXT_PUBLIC_SHOW_GAME=0` when building the frontend to hide it.
 
-![Playing the Six Degrees game: Taylor Swift to Rihanna in four hops](docs/game.gif)
+The daily puzzle draws from the well-known artists whose full catalogs the importer has read, so the names are recognizable and the links are real.
+
+![Playing the game: one step into a route from Taylor Swift to Stevie Wonder](docs/game.png)
 <sub>Recorded in sample-data mode.</sub>
 
 The **Game** tab turns the graph into a race. You get two artists, a daily puzzle everyone shares or two you pick, and 90 seconds to connect them. Each turn you name an artist who made a song with the last one in your chain.
@@ -140,7 +142,7 @@ MIT
 
 ## All shortest routes, as a tree
 
-![Route tree: every shortest route from Rihanna to Baby Keem; hovering a song lights up the routes through it; the One route view; then the same tree in the game's results](docs/route-tree.gif)
+![Both shortest routes from Taylor Swift to Drake, drawn as two lines on a transit map](docs/route-tree.png)
 
 *Recorded on a small demo graph of real collaborations, with Path finder's search responses stubbed.*
 

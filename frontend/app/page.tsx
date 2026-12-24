@@ -6,7 +6,6 @@ import ArtistSelector from '@/components/ArtistSelector';
 import PathViewer from '@/components/PathViewer';
 import ComputeProgress from '@/components/ComputeProgress';
 import ErrorMessage from '@/components/ErrorMessage';
-import NavTabs from '@/components/NavTabs';
 import RouteTree, { Routes } from '@/components/RouteTree';
 
 function getApiUrl() {
@@ -46,11 +45,13 @@ interface ComputeResult {
   };
 }
 
+const DRAKE: Artist = { id: '3TVXtAsR1Inumwj472S9r4', name: 'Drake', image_url: null };
+
 function HomeContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const [sourceArtist, setSourceArtist] = useState<Artist | null>(null);
-  const [targetArtist, setTargetArtist] = useState<Artist | null>(null);
+  const [targetArtist, setTargetArtist] = useState<Artist | null>(DRAKE);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<{ code?: string; message: string; details?: string } | null>(null);
   const [result, setResult] = useState<ComputeResult | null>(null);
@@ -279,22 +280,16 @@ function HomeContent() {
   };
 
   return (
-    <div className="container">
-      <header>
-        <h1>🎵 Drake Number</h1>
-        <p className="subtitle">
-          Find the shortest collaboration path between any two music artists
-        </p>
-        <NavTabs />
-      </header>
+    <main className="page">
+      <p className="lede">Any two artists are only a few shared songs apart. Pick two and see the shortest way between them.</p>
 
-      <main>
-        <form onSubmit={handleSubmit} className="search-form">
-          <div className="form-group">
-            <label htmlFor="source">Source Artist:</label>
+      <form onSubmit={handleSubmit} className="planner">
+        <div className="stops">
+          <div className="stop">
+            <label htmlFor="source">From</label>
             <ArtistSelector
               id="source"
-              placeholder="Search for source artist..."
+              placeholder="Type an artist"
               selectedArtist={sourceArtist}
               onSelect={(artist) => {
                 setSourceArtist(artist);
@@ -302,12 +297,11 @@ function HomeContent() {
               }}
             />
           </div>
-
-          <div className="form-group">
-            <label htmlFor="target">Target Artist:</label>
+          <div className="stop">
+            <label htmlFor="target">To</label>
             <ArtistSelector
               id="target"
-              placeholder="Search for target artist..."
+              placeholder="Type an artist"
               selectedArtist={targetArtist}
               onSelect={(artist) => {
                 setTargetArtist(artist);
@@ -315,161 +309,45 @@ function HomeContent() {
               }}
             />
           </div>
+        </div>
+        <div className="actions">
+          <button type="submit" disabled={isLoading || !sourceArtist || !targetArtist} className="go">
+            {isLoading ? 'Finding the route' : 'Find the route'}
+          </button>
+          {isLoading && (
+            <button type="button" onClick={handleCancelCompute} className="plain">Cancel</button>
+          )}
+        </div>
+      </form>
 
-          <div className="submit-group">
-            <button
-              type="submit"
-              disabled={isLoading || !sourceArtist || !targetArtist}
-              className="submit-btn"
-            >
-              {isLoading ? '⏳ Computing...' : 'Find Path'}
-            </button>
-            {isLoading && (
-              <button
-                type="button"
-                onClick={handleCancelCompute}
-                className="cancel-btn"
-              >
-                Cancel
-              </button>
+      {isLoading && <ComputeProgress />}
+
+      {error && !isLoading && (
+        <ErrorMessage code={error.code} message={error.message} details={error.details} />
+      )}
+
+      {result && !isLoading && (
+        <section className="answer">
+          <div className="answer-head">
+            <h2>{result.source.name} is {result.steps} {result.steps === 1 ? 'song' : 'songs'} from {result.target.name}</h2>
+            {routes && (
+              <div className="view-toggle" role="group" aria-label="Route view">
+                <button type="button" className={view === 'tree' ? 'on' : ''} aria-pressed={view === 'tree'} onClick={() => setView('tree')}>All routes</button>
+                <button type="button" className={view === 'list' ? 'on' : ''} aria-pressed={view === 'list'} onClick={() => setView('list')}>One route</button>
+              </div>
             )}
           </div>
-        </form>
-
-        {isLoading && <ComputeProgress />}
-
-        {error && !isLoading && (
-          <ErrorMessage
-            code={error.code}
-            message={error.message}
-            details={error.details}
-          />
-        )}
-
-        {result && !isLoading && routes && (
-          <div className="view-toggle" role="tablist" aria-label="Route view">
-            <button type="button" className={view === 'tree' ? 'on' : ''} onClick={() => setView('tree')}>All routes</button>
-            <button type="button" className={view === 'list' ? 'on' : ''} onClick={() => setView('list')}>One route</button>
-          </div>
-        )}
-        {result && !isLoading && routes && view === 'tree' && <RouteTree routes={routes} />}
-        {result && !isLoading && (!routes || view === 'list') && <PathViewer result={result} isLoading={false} />}
-      </main>
-
-      <style jsx>{`
-        .view-toggle { display: flex; gap: 0.5rem; margin-top: 1.5rem; }
-        .view-toggle button { padding: 0.45rem 0.9rem; border-radius: 999px; border: 1px solid #ccc; background: white; cursor: pointer; font: inherit; }
-        .view-toggle button.on { border-color: #1db954; color: #1db954; font-weight: 600; }
-        .container {
-          max-width: 800px;
-          margin: 0 auto;
-          padding: 2rem;
-          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
-        }
-
-        header {
-          text-align: center;
-          margin-bottom: 2rem;
-        }
-
-        h1 {
-          font-size: 2.5rem;
-          margin: 0;
-          color: #1db954;
-        }
-
-        .subtitle {
-          color: #666;
-          margin-top: 0.5rem;
-        }
-
-        .search-form {
-          background: #f5f5f5;
-          padding: 2rem;
-          border-radius: 8px;
-          margin-bottom: 2rem;
-          position: relative;
-          z-index: 1;
-        }
-
-        .form-group {
-          margin-bottom: 1.5rem;
-          position: relative;
-        }
-
-        label {
-          display: block;
-          margin-bottom: 0.5rem;
-          font-weight: 600;
-          color: #333;
-        }
-
-        .submit-btn {
-          width: 100%;
-          padding: 1rem;
-          background: #1db954;
-          color: white;
-          border: none;
-          border-radius: 4px;
-          font-size: 1.1rem;
-          font-weight: 600;
-          cursor: pointer;
-          transition: background 0.2s;
-        }
-
-        .submit-btn:hover:not(:disabled) {
-          background: #1ed760;
-        }
-
-        .submit-btn:disabled {
-          background: #ccc;
-          cursor: not-allowed;
-        }
-
-        .submit-group {
-          display: flex;
-          gap: 0.75rem;
-        }
-
-        .submit-group .submit-btn {
-          flex: 1;
-        }
-
-        .cancel-btn {
-          padding: 1rem 1.5rem;
-          background: #ef4444;
-          color: white;
-          border: none;
-          border-radius: 4px;
-          font-size: 1rem;
-          font-weight: 600;
-          cursor: pointer;
-          transition: background 0.2s;
-        }
-
-        .cancel-btn:hover {
-          background: #dc2626;
-        }
-
-        .error-message {
-          background: #fee;
-          border: 1px solid #fcc;
-          color: #c33;
-          padding: 1rem;
-          border-radius: 4px;
-          margin-bottom: 1rem;
-        }
-      `}</style>
-    </div>
+          {routes && view === 'tree' ? <RouteTree routes={routes} /> : <PathViewer result={result} isLoading={false} />}
+        </section>
+      )}
+    </main>
   );
 }
 
 export default function Home() {
   return (
     <Suspense fallback={
-      <div style={{ textAlign: 'center', padding: '2rem' }}>
-        <p>Loading...</p>
-      </div>
+      <main className="page" />
     }>
       <HomeContent />
     </Suspense>

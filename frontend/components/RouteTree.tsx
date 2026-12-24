@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lineColor } from '@/lib/lines';
 
 /** Shape returned by GET /api/routes and the game's result.routes. */
 export interface RouteSong {
@@ -36,7 +37,7 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
   const wrap = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const nodes = useRef<Record<string, HTMLElement | null>>({});
-  const [lines, setLines] = useState<{ key: string; d: string; a: string; b: string }[]>([]);
+  const [lines, setLines] = useState<{ key: string; d: string; a: string; b: string; color: string }[]>([]);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [focus, setFocus] = useState<string | null>(null);
 
@@ -53,6 +54,19 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
     for (const l of routes.links) e.push({ a: l.from, b: l.to });
     for (const s of rows[rows.length - 1] || []) e.push({ a: s.id, b: TARGET });
     return e;
+  }, [rows, routes.links]);
+
+  // Each first song starts a line, and later songs take the color of a song leading to them.
+  const colors = useMemo(() => {
+    const c: Record<string, string> = {};
+    (rows[0] || []).forEach((song, i) => { c[song.id] = lineColor(i); });
+    for (const row of rows.slice(1)) {
+      row.forEach((song, i) => {
+        const parents = routes.links.filter((l) => l.to === song.id && c[l.from]);
+        c[song.id] = parents.length ? c[parents[i % parents.length].from] : lineColor(i);
+      });
+    }
+    return c;
   }, [rows, routes.links]);
 
   // Songs on some route through the focused song: everything above and below it.
@@ -89,12 +103,19 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
     for (const { a, b } of edges) {
       const p = at(a), q = at(b);
       if (!p || !q) continue;
-      const y1 = p.bottom, y2 = q.top, mid = (y1 + y2) / 2;
-      out.push({ key: `${a}>${b}`, a, b, d: `M ${p.x} ${y1} C ${p.x} ${mid}, ${q.x} ${mid}, ${q.x} ${y2}` });
+      // Straight runs with rounded corners, like a transit map. Each line crosses at its own height.
+      const color = colors[a] || colors[b];
+      const lane = (Number(color.match(/\d/)?.[0] ?? 1) - 3.5) * 5;
+      const y1 = p.bottom, y2 = q.top, mid = (y1 + y2) / 2 + lane;
+      const dx = q.x - p.x, r = Math.min(10, Math.abs(dx) / 2), dir = Math.sign(dx);
+      const d = Math.abs(dx) < 2
+        ? `M ${p.x} ${y1} V ${y2}`
+        : `M ${p.x} ${y1} V ${mid - r} Q ${p.x} ${mid} ${p.x + dir * r} ${mid} H ${q.x - dir * r} Q ${q.x} ${mid} ${q.x} ${mid + r} V ${y2}`;
+      out.push({ key: `${a}>${b}`, a, b, color, d });
     }
     setLines(out);
     setSize({ w: box.scrollWidth, h: box.scrollHeight });
-  }, [edges]);
+  }, [edges, colors]);
 
   // Wider than the screen (phones): start scrolled to the middle, where the start artist is.
   useLayoutEffect(() => {
@@ -119,15 +140,15 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
       <div className="rt-head">
         {title && <h3>{title}</h3>}
         <p className="rt-sub">
-          {routes.route_count.toLocaleString()} shortest {routeWord}, {routes.steps} {songWord} each
-          {routes.truncated && ' · showing the best-connected ones'}
+          {routes.route_count.toLocaleString()} shortest {routeWord}, {routes.steps} {songWord} each.
+          {routes.truncated && ' These are the best-connected ones.'}
         </p>
       </div>
       <div className="rt-scroll" ref={scroller}>
         <div className="rt-canvas" ref={wrap} onClick={(e) => { if (e.target === e.currentTarget) setFocus(null); }}>
           <svg className="rt-lines" width={size.w} height={size.h} aria-hidden="true">
             {lines.map((l) => (
-              <path key={l.key} d={l.d} className={lit && !(lit.has(l.a) && lit.has(l.b)) ? 'dim' : lit ? 'hot' : ''} />
+              <path key={l.key} d={l.d} style={{ stroke: l.color }} className={lit && !(lit.has(l.a) && lit.has(l.b)) ? 'dim' : ''} />
             ))}
           </svg>
 
@@ -141,6 +162,7 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
                 <button
                   type="button"
                   key={s.id}
+                  style={{ '--c': colors[s.id] } as React.CSSProperties}
                   className={`rt-song${dim(s.id)}${focus === s.id ? ' on' : ''}`}
                   ref={(el) => { nodes.current[s.id] = el; }}
                   onClick={() => setFocus((f) => (f === s.id ? null : s.id))}
@@ -149,8 +171,8 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
                   aria-pressed={focus === s.id}
                   title={`${s.track_name}: ${s.artists.join(' & ')}`}
                 >
-                  <span className="rt-track">♪ {s.track_name}</span>
-                  <span className="rt-who">{s.artists.join(' · ')}</span>
+                  <span className="rt-track">{s.track_name}</span>
+                  <span className="rt-who">{s.artists.join(' & ')}</span>
                 </button>
               ))}
             </div>
@@ -161,26 +183,6 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
           </div>
         </div>
       </div>
-
-      <style jsx>{`
-        .route-tree { margin-top: 1rem; min-width: 0; }
-        .rt-head h3 { margin: 0 0 0.25rem; }
-        .rt-sub { margin: 0 0 0.75rem; color: #666; font-size: 0.9rem; }
-        .rt-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 0.25rem; }
-        .rt-canvas { position: relative; display: flex; flex-direction: column; gap: 2.25rem; padding: 0.25rem 0.25rem 0.5rem; width: max-content; min-width: 100%; box-sizing: border-box; }
-        .rt-lines { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
-        .rt-lines :global(path) { fill: none; stroke: #9bd4b0; stroke-width: 2; transition: opacity 0.15s, stroke 0.15s; }
-        .rt-lines :global(path.hot) { stroke: #1db954; stroke-width: 2.5; }
-        .rt-lines :global(path.dim) { opacity: 0.15; }
-        .rt-row { position: relative; display: flex; justify-content: center; gap: 0.6rem; }
-        .rt-artist { background: #1db954; color: white; font-weight: 700; padding: 0.45rem 0.9rem; border-radius: 999px; white-space: nowrap; }
-        .rt-artist.end { background: #111; }
-        .rt-song { display: flex; flex-direction: column; gap: 0.2rem; text-align: left; width: clamp(7.5rem, 28vw, 9.5rem); flex: 0 0 auto; padding: 0.55rem 0.7rem; background: white; border: 1px solid #d9d9d9; border-radius: 10px; cursor: pointer; font: inherit; transition: opacity 0.15s, border-color 0.15s, box-shadow 0.15s; }
-        .rt-song:hover, .rt-song.on { border-color: #1db954; box-shadow: 0 2px 10px rgba(29,185,84,0.18); }
-        .rt-song.dim { opacity: 0.3; }
-        .rt-track { font-weight: 600; font-size: 0.9rem; line-height: 1.25; overflow-wrap: anywhere; }
-        .rt-who { color: #555; font-size: 0.8rem; line-height: 1.25; }
-      `}</style>
     </div>
   );
 }

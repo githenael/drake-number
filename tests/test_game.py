@@ -360,3 +360,44 @@ def test_cache_db_path_honors_sqlite_path(monkeypatch):
     assert cache._db_path() == "/a.sqlite"
     monkeypatch.setenv("SQLITE_PATH", "/data/drake_cache.sqlite")  # what the Railway volume uses
     assert cache._db_path() == "/data/drake_cache.sqlite"
+
+
+# ----- names people type ------------------------------------------------------------
+def _named_graph():
+    edge = lambda n: {"neighbor_name": n, "track_name": "t " + n, "track_id": "t" + n}
+    return ArtistGraph.from_neighbor_maps({
+        "drake": {"ye": edge("Ye"), "rocky": edge("A$AP Rocky"), "jp": edge("宇多田ヒカル"),
+                  "drakeo": edge("Drakeo the Ruler")},
+        "ye": {"drake": edge("Drake"), "rocky": edge("A$AP Rocky"), "jay": edge("JAŸ-Z")},
+    })
+
+
+@pytest.mark.parametrize("typed, found", [
+    ("kanye", "Ye"), ("Kanye West", "Ye"), ("asap rocky", "A$AP Rocky"), ("a$ap", "A$AP Rocky"), ("jay-z", "JAŸ-Z"),
+])
+def test_other_spellings_are_understood(typed, found):
+    game = Game(_named_graph())
+    assert game.suggest(typed)[0]["name"] == found
+
+
+def test_guess_accepts_an_old_name_but_not_symbols():
+    game = Game(_named_graph())
+    run = game.start(game.custom("drake", "jay"))
+    with pytest.raises(GameError):
+        game.guess(run.run_id, "!!!")  # must not match the artist whose name we can't index
+    assert game.guess(run.run_id, "Kanye West").artist_name == "Ye"
+
+
+def test_suggestions_put_the_best_connected_artist_first():
+    assert [s["name"] for s in Game(_named_graph()).suggest("dra")] == ["Drake", "Drakeo the Ruler"]
+
+
+def test_daily_puzzles_do_not_keep_repeating():
+    from datetime import date, timedelta
+
+    # Twelve artists who all know one person, plus one a step further away.
+    edge = lambda n: {"neighbor_name": n, "track_name": "t " + n, "track_id": "t" + n}
+    maps = {"hub": {f"a{i}": edge(f"A{i}") for i in range(12)}, "a0": {"far": edge("Far")}}
+    game = Game(ArtistGraph.from_neighbor_maps(maps), min_degree=1)
+    pairs = [game.daily(str(date(2027, 1, 1) + timedelta(i))) for i in range(30)]
+    assert len({(p.source_id, p.target_id) for p in pairs}) > 20
