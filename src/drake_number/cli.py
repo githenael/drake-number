@@ -11,6 +11,7 @@ from .bfs import shortest_path
 from .spotify_client import (
     get_artist_neighbors,
     get_artist_track_ids,
+    track_list_key,
     get_stats,
     get_tracks,
     get_tracks_batch,
@@ -325,7 +326,9 @@ def _cmd_find_collab(args: argparse.Namespace) -> NoReturn:
 
         # Check if artist A's tracks are in cache (before fetching)
         from . import cache
-        cached_tracks_before = cache.get_artist_tracks(artist_a_id)
+        cached_tracks_before = cache.get_artist_tracks(
+            track_list_key(artist_a_id, args.include_groups, args.max_tracks, args.market)
+        )
         was_cached = cached_tracks_before is not None and not args.refresh_cache
 
         # Normalize include_groups for consistent caching
@@ -518,6 +521,9 @@ def _cmd_edge(args: argparse.Namespace) -> NoReturn:
         raise SystemExit(1)
 
 
+WIDER_PHASE_SECONDS = 15  # how long phases 2 and 3 may each look for a shorter route
+
+
 def _compute_widening(
     source_id: str,
     target_id: str,
@@ -536,7 +542,11 @@ def _compute_widening(
     Phase 3: album,single,appears_on,compilation, max_tracks=400
     
     Each phase searches up to min(current_max_depth, L-1) if path found in previous phase.
-    Stops early if path length <= 2.
+    Stops early if path length <= 2: both chosen artists are read in full from
+    the first phase on, so a shorter route would already have been found.
+
+    Phases 2 and 3 look for something shorter for a limited time. If Spotify
+    slows us down meanwhile, the route already found is returned.
     
     Note: --include-groups and --max-tracks flags are ignored when --widen is enabled,
     as widening uses its own phase-specific values.
@@ -561,6 +571,7 @@ def _compute_widening(
 
     best_path: Optional[List[Dict[str, str]]] = None
     current_max_depth = max_depth
+    deadline: Optional[float] = None
     phases_info: List[Dict[str, any]] = []
 
     if not json_mode:
@@ -576,6 +587,9 @@ def _compute_widening(
         reset_stats()
         phase_start = time.time()
 
+        if phase_idx > 1:
+            deadline = time.monotonic() + WIDER_PHASE_SECONDS
+
         try:
             path, stats = shortest_path(
                 source_artist_id=source_id,
@@ -585,8 +599,12 @@ def _compute_widening(
                 max_tracks=phase["max_tracks"],
                 include_groups=phase["include_groups"],
                 market=market,
+                full_ends=True,
+                deadline=deadline,
             )
         except (SpotifyRateLimited, SpotifyFetchFailed):
+            if best_path is not None:
+                break  # keep the route we have
             # Re-raise to be handled by outer try/except
             raise
 

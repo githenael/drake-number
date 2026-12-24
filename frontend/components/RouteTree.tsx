@@ -40,6 +40,7 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
   const [lines, setLines] = useState<{ key: string; d: string; a: string; b: string; color: string }[]>([]);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [focus, setFocus] = useState<string | null>(null);
+  const [more, setMore] = useState({ left: false, right: false }); // songs past each edge
 
   const rows = useMemo(() => {
     const out: RouteSong[][] = Array.from({ length: routes.steps }, () => []);
@@ -89,6 +90,14 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
     return seen;
   }, [focus, edges]);
 
+  const checkEdges = useCallback(() => {
+    const sc = scroller.current;
+    if (!sc) return;
+    const left = sc.scrollLeft > 4;
+    const right = sc.scrollLeft + sc.clientWidth < sc.scrollWidth - 4;
+    setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
+  }, []);
+
   const measure = useCallback(() => {
     const box = wrap.current;
     if (!box) return;
@@ -115,7 +124,8 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
     }
     setLines(out);
     setSize({ w: box.scrollWidth, h: box.scrollHeight });
-  }, [edges, colors]);
+    checkEdges();
+  }, [edges, colors, checkEdges]);
 
   // Wider than the screen (phones): start scrolled to the middle, where the start artist is.
   useLayoutEffect(() => {
@@ -140,11 +150,16 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
       <div className="rt-head">
         {title && <h3>{title}</h3>}
         <p className="rt-sub">
-          {routes.route_count.toLocaleString()} shortest {routeWord}, {routes.steps} {songWord} each.
-          {routes.truncated && ' These are the best-connected ones.'}
+          {routes.route_count.toLocaleString()} {routeWord} of {routes.steps} {songWord}, the shortest we found.
+          {routes.truncated && ' The map shows the best-connected ones.'}
+          {(more.left || more.right) && ' Swipe or scroll sideways to see the rest.'}
         </p>
       </div>
-      <div className="rt-scroll" ref={scroller}>
+      <div
+        className={`rt-scroll${more.left ? ' more-left' : ''}${more.right ? ' more-right' : ''}`}
+        ref={scroller}
+        onScroll={checkEdges}
+      >
         <div className="rt-canvas" ref={wrap} onClick={(e) => { if (e.target === e.currentTarget) setFocus(null); }}>
           <svg className="rt-lines" width={size.w} height={size.h} aria-hidden="true">
             {lines.map((l) => (

@@ -1,10 +1,17 @@
+import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .provider import get_artist, get_artist_neighbors
 from .spotify_client import (
     SpotifyFetchFailed,
     SpotifyRateLimited,
+    _normalize_include_groups,
 )
+
+
+# The most we read for one artist: features on other people's releases included.
+FULL_TRACKS = 400
+FULL_GROUPS = _normalize_include_groups("album,single,appears_on,compilation")
 
 
 def shortest_path(
@@ -16,6 +23,8 @@ def shortest_path(
     include_groups: str = "album,single,appears_on,compilation",
     market: str = "US",
     get_neighbors_fn: Optional[Callable[[str], Dict[str, Dict[str, str]]]] = None,
+    full_ends: bool = False,
+    deadline: Optional[float] = None,
 ) -> Tuple[Optional[List[Dict[str, str]]], Dict[str, int]]:
     """
     Find shortest path from source_artist_id to target_artist_id using bidirectional BFS.
@@ -29,6 +38,10 @@ def shortest_path(
     Args:
         get_neighbors_fn: Optional function to get neighbors (for testing).
             If None, uses get_artist_neighbors from spotify_client.
+        full_ends: Read the two chosen artists as fully as we can, whatever
+            max_tracks and include_groups say. It costs two artists' worth of
+            requests and means a route of one or two songs isn't missed.
+        deadline: time.monotonic() value after which no more artists are read.
 
     Returns a tuple of:
     - path: list of dicts or None if no path found
@@ -50,10 +63,11 @@ def shortest_path(
         if get_neighbors_fn is not None:
             return get_neighbors_fn(artist_id)
         else:
+            full = full_ends and artist_id in (source_artist_id, target_artist_id)
             return get_artist_neighbors(
                 artist_id,
-                max_tracks=max_tracks,
-                include_groups=include_groups,
+                max_tracks=FULL_TRACKS if full else max_tracks,
+                include_groups=FULL_GROUPS if full else include_groups,
                 market=market,
                 refresh_cache=False,  # BFS doesn't bypass cache
             )
@@ -110,6 +124,9 @@ def shortest_path(
     best_meeting: Optional[str] = None
     best_length = float("inf")
 
+    def _out_of_budget() -> bool:
+        return nodes_expanded >= max_nodes or (deadline is not None and time.monotonic() >= deadline)
+
     def _stats() -> Dict[str, int]:
         return {
             "nodes_visited": len(parents[0]) + len(parents[1]),
@@ -127,7 +144,7 @@ def shortest_path(
         next_frontier: List[str] = []
 
         for current_id in frontiers[side]:
-            if nodes_expanded >= max_nodes:
+            if _out_of_budget():
                 break
             try:
                 neighbors = _get_neighbors(current_id)
@@ -161,7 +178,7 @@ def shortest_path(
         frontiers[side] = next_frontier
         depths[side] += 1
 
-        if best_meeting is not None or nodes_expanded >= max_nodes:
+        if best_meeting is not None or _out_of_budget():
             break
 
     if best_meeting is None or best_length > max_depth:

@@ -42,7 +42,7 @@ from .storage_factory import (
     get_artist_search_store,
     init_storage,
 )
-from .bfs import shortest_path
+from .bfs import FULL_GROUPS, FULL_TRACKS, shortest_path
 from .cli import _compute_widening
 from .path_refinement import refine_path_subpaths
 
@@ -306,7 +306,7 @@ async def drake_number(artist_id: str, target: str = Query(DRAKE_ID)):
 async def routes(
     source: str = Query(..., max_length=64),
     target: str = Query(..., max_length=64),
-    max_songs_per_step: int = Query(8, ge=1, le=20),
+    max_songs_per_step: int = Query(6, ge=1, le=20),
 ):
     """Every shortest route between two artists that the cache knows, as a tree of songs.
 
@@ -1062,6 +1062,7 @@ async def compute_path(
             ),
             market=body.market,
             refine=body.refine,
+            ttl_seconds=cache.SONGS_TTL_SECONDS,
         )
         if cached_result is not None:
             # Return cached result
@@ -1087,10 +1088,10 @@ async def compute_path(
                 )
                 max_tracks = body.max_tracks or 50
             
-            source_neighbors = get_artist_neighbors(
+            source_neighbors = get_artist_neighbors(  # read in full; the search below reuses it
                 source_id,
-                max_tracks=max_tracks,
-                include_groups=include_groups,
+                max_tracks=FULL_TRACKS,
+                include_groups=FULL_GROUPS,
                 market=body.market,
                 refresh_cache=False,
             )
@@ -1230,6 +1231,8 @@ async def compute_path(
                     actual_max_tracks if actual_max_tracks else max_tracks,
                     include_groups,
                     body.market,
+                    None,  # get_neighbors_fn
+                    True,  # full_ends
                 )
                 duration = time.time() - start_time
                 api_stats = get_stats()

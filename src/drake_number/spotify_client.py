@@ -485,11 +485,13 @@ def get_artist_album_ids(
     artist_id: str,
     include_groups: str = "album,single,appears_on,compilation",
     market: str = "US",
+    max_albums: Optional[int] = None,
 ) -> List[str]:
     """
-    Return all album IDs for an artist for the given market.
+    Return album IDs for an artist for the given market.
 
-    Follows Spotify pagination until there are no more pages.
+    Follows Spotify pagination until there are no more pages, or until it has
+    ``max_albums`` of them.
     """
     album_ids: List[str] = []
     url = f"{SPOTIFY_ARTISTS_URL}/{artist_id}/albums"
@@ -527,6 +529,8 @@ def get_artist_album_ids(
 
         # Prepare for next page
         if not isinstance(data, dict) or not data.get("next"):
+            break
+        if max_albums is not None and len(album_ids) >= max_albums:
             break
 
         params["offset"] = params.get("offset", 0) + params.get("limit", 50)
@@ -587,6 +591,62 @@ def get_album_track_ids(album_id: str, market: str = "US") -> List[str]:
     return track_ids
 
 
+def _shared_songs_on_albums(album_ids: List[str], artist_id: str, market: str = "US") -> Dict[str, List[str]]:
+    """The songs on each album where ``artist_id`` is credited with someone else.
+
+    Reads 20 albums per request. Song details come back with the album, so they
+    are saved too and don't need a second request. Raises SpotifyAPIError if
+    Spotify won't serve albums in batches.
+    """
+    found: Dict[str, List[str]] = {}
+    missing: List[str] = []
+    for album_id in album_ids:
+        cached = cache.get_album_tracks(f"{album_id}|{artist_id}")
+        if cached is not None:
+            found[album_id] = cached[0]
+        else:
+            missing.append(album_id)
+
+    for start in range(0, len(missing), 20):
+        batch = missing[start : start + 20]
+        try:
+            response = _spotify_request(
+                "GET",
+                SPOTIFY_ALBUMS_URL,
+                headers=_auth_headers(),
+                params={"ids": ",".join(batch), "market": market},
+            )
+        except SpotifyFetchFailed as exc:
+            raise SpotifyAPIError(f"Failed to call Spotify albums API: {exc}") from exc
+        if response.status_code != 200:
+            raise SpotifyAPIError(f"Spotify albums endpoint returned {response.status_code}")
+
+        payloads: Dict[str, Dict[str, Any]] = {}
+        for album in response.json().get("albums") or []:
+            if not isinstance(album, dict) or not album.get("id"):
+                continue
+            page = album.get("tracks") or {}
+            shared: List[str] = []
+            for item in page.get("items") or []:
+                ids = [a.get("id") for a in (item or {}).get("artists") or []]
+                if item and item.get("id") and artist_id in ids and len(ids) > 1:
+                    shared.append(item["id"])
+                    payloads[item["id"]] = _transform_track_to_simplified({**item, "album": album})
+            if page.get("next"):  # over 50 songs: take the rest as they are, checked later
+                first = {t.get("id") for t in page.get("items") or [] if t}
+                shared += [t for t in get_album_track_ids(album["id"], market=market) if t not in first]
+            found[album["id"]] = shared
+            cache.set_album_tracks(f"{album['id']}|{artist_id}", shared)
+        if payloads:
+            cache.set_track_payloads_batch(payloads)
+    return found
+
+
+def track_list_key(artist_id: str, include_groups: str, max_tracks: int, market: str = "US") -> str:
+    """Name a saved song list by what was asked for, so a short list never answers a longer request."""
+    return f"{artist_id}|{_normalize_include_groups(include_groups)}|{max_tracks}|{market.upper()}"
+
+
 def get_artist_track_ids(
     artist_id: str,
     max_tracks: int = 100,
@@ -595,58 +655,46 @@ def get_artist_track_ids(
     refresh_cache: bool = False,
 ) -> List[str]:
     """
-    Combine top tracks and album tracks for an artist, dedupe, and clamp
-    the result to at most `max_tracks` IDs.
-    
-    Fetches from:
-    - Top tracks (Spotify's algorithm)
-    - Albums based on include_groups parameter
-    - Fully paginates through all albums and their tracks until max_tracks is reached
-    
+    Songs that can link an artist to others: their top tracks, then every song
+    on their releases (and on releases they feature on) that credits someone
+    else too, up to ``max_tracks``.
+
+    Solo songs, and other people's songs on albums the artist appears on, don't
+    use up the limit. If Spotify won't serve albums in batches, falls back to
+    reading them one at a time, where every song counts.
+
     Args:
         refresh_cache: If True, bypass cache and fetch fresh data from Spotify.
     """
-    # Check cache first (note: cache stores full track ID list; we trim locally).
-    # Note: cache doesn't differentiate by include_groups, so we may get more than requested
+    key = track_list_key(artist_id, include_groups, max_tracks, market)
     if not refresh_cache:
-        cached = cache.get_artist_tracks(artist_id)
+        cached = cache.get_artist_tracks(key, ttl_seconds=cache.SONGS_TTL_SECONDS)
         if cached is not None:
-            track_ids, _updated_at = cached
-            # Respect max_tracks bound
-            return track_ids[:max_tracks]
+            return cached[0][:max_tracks]
 
-    seen: set[str] = set()
-    result: List[str] = []
+    # dict, not set: keeps the order they were found in
+    result = dict.fromkeys(get_artist_top_track_ids(artist_id, market=market))
 
-    # 1. Top tracks
-    for tid in get_artist_top_track_ids(artist_id, market=market):
-        if tid not in seen:
-            seen.add(tid)
-            result.append(tid)
-            if len(result) >= max_tracks:
-                cache.set_artist_tracks(artist_id, result)
-                return result
-
-    # 2. Album tracks: paginate through albums and their tracks
-    album_ids = get_artist_album_ids(
-        artist_id,
-        include_groups=include_groups,
-        market=market,
-    )
-    
-    for album_id in album_ids:
-        # get_album_track_ids already paginates fully through all tracks in the album
-        album_track_ids = get_album_track_ids(album_id, market=market)
-        for tid in album_track_ids:
-            if tid not in seen:
-                seen.add(tid)
-                result.append(tid)
+    if len(result) < max_tracks:
+        album_ids = list(dict.fromkeys(get_artist_album_ids(
+            artist_id,
+            include_groups=include_groups,
+            market=market,
+            max_albums=max_tracks,
+        )))[:max_tracks]
+        try:
+            shared = _shared_songs_on_albums(album_ids, artist_id, market)
+            for album_id in album_ids:
+                result.update(dict.fromkeys(shared.get(album_id, [])))
+        except SpotifyAPIError:
+            for album_id in album_ids:
+                result.update(dict.fromkeys(get_album_track_ids(album_id, market=market)))
                 if len(result) >= max_tracks:
-                    cache.set_artist_tracks(artist_id, result)
-                    return result
+                    break
 
-    cache.set_artist_tracks(artist_id, result)
-    return result
+    track_ids = list(result)[:max_tracks]
+    cache.set_artist_tracks(key, track_ids)
+    return track_ids
 
 
 def get_tracks(track_ids: List[str]) -> List[Dict[str, Any]]:
@@ -910,6 +958,7 @@ def get_artist_neighbors(
             max_tracks=max_tracks,
             market=market,
             algo_version=cache.ALGO_VERSION,
+            ttl_seconds=cache.SONGS_TTL_SECONDS,
         )
         if cached_neighbors is not None:
             return cached_neighbors
