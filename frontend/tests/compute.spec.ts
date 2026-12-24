@@ -100,3 +100,42 @@ test('a search can be cancelled', async ({ page }) => {
   await expect(find(page)).toBeEnabled();
   await expect(page.locator('.path-viewer, .error-message')).toHaveCount(0);
 });
+
+for (const width of [1280, 390]) test(`a wide route map can all be seen at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  // Six songs on every step, the most the API sends unless more are needed to keep routes whole.
+  const steps = 5;
+  const songs = Array.from({ length: steps * 6 }, (_, n) => ({
+    id: `s${n}`, step: Math.floor(n / 6), track_id: `t${n}`, track_name: `Biggest Since Michael Jack ${n}`,
+    from_id: 'x', to_id: 'y', artists: ['Young Stoner Life', 'LITO THE PLUG'],
+  }));
+  const links = songs.filter((s) => s.step < steps - 1).map((s, n) => ({ from: s.id, to: `s${n + 6}`, via: 'x' }));
+  await page.route('**/api/routes**', (route) => route.fulfill({
+    json: { steps, route_count: 9, source: TAYLOR, target: DRAKE, songs, links, truncated: true },
+  }));
+  await mockCompute(page, { ...RESULT, steps }, { delay: 0 });
+  await pick(page, 'From', 'Taylor Swift');
+  await find(page).click();
+  await expect(page.locator('.rt-song')).toHaveCount(30);
+
+  const map = page.locator('.rt-scroll');
+  const hint = page.getByText('scroll sideways');
+  const spill = await map.evaluate((el) => el.scrollWidth - el.clientWidth);
+  if (width >= 1000) {
+    expect(spill).toBeLessThanOrEqual(1);
+    await expect(hint).toHaveCount(0);
+  } else {
+    expect(spill).toBeGreaterThan(0);
+    await expect(hint).toBeVisible();
+  }
+  // The first and last songs of a row can both be brought fully into view.
+  await page.locator('.rt-song').first().scrollIntoViewIfNeeded();
+  for (const [left, i] of [[0, 0], [99999, 5]] as const) {
+    await map.evaluate((el, x) => { el.scrollLeft = x; }, left);
+    await expect(page.locator('.rt-song').nth(i)).toBeInViewport({ ratio: 1 });
+  }
+  if (process.env.SHOT) {
+    await map.evaluate((el) => { el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2; });
+    await page.locator('.route-tree').screenshot({ path: `/tmp/map-${width}.png` });
+  }
+});

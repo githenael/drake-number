@@ -69,7 +69,7 @@ test.describe('game', () => {
     await guess(page, 'Drake');
     const tree = page.locator('.route-tree');
     await expect(tree).toBeVisible();
-    await expect(tree.getByText('1 shortest route, 2 songs each')).toBeVisible();
+    await expect(tree.getByText('1 route of 2 songs, the shortest we found.')).toBeVisible();
     await expect(tree.locator('.rt-song')).toHaveCount(2);
     await expect(tree.locator('.rt-song').first()).toContainText('Poetic Justice');
     await expect(tree.locator('.rt-song').first()).toContainText('Kendrick Lamar & Drake');

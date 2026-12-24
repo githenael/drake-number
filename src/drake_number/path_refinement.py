@@ -258,6 +258,7 @@ def refine_path_subpaths(
     from .bfs import shortest_path
     
     start_time = time.time()
+    deadline = time.monotonic() + time_budget_seconds  # also stops a search that's underway
     
     # Extract intermediate artist IDs from path (exclude source and target)
     # Path format: [{"artist_name": "A", "next_artist_name": "B"}, ...]
@@ -323,6 +324,7 @@ def refine_path_subpaths(
                 max_tracks=max_tracks,
                 include_groups=include_groups,
                 market=market,
+                deadline=deadline,
             )
             path_length = len(subpath) if subpath else float('inf')
             path_cache[cache_key] = (subpath, path_length)

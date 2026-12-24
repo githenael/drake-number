@@ -237,7 +237,7 @@ class DistanceTable:
             v = p
         return steps
 
-    def routes(self, source_id: str, max_songs_per_step: int = 8) -> Optional[Dict[str, Any]]:
+    def routes(self, source_id: str, max_songs_per_step: int = 6) -> Optional[Dict[str, Any]]:
         """Every shortest route from ``source_id`` to this table's target, as a layered DAG.
 
         A song (edge u-v) is on some shortest route exactly when

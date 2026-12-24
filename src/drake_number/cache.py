@@ -9,7 +9,9 @@ from typing import Any, Dict, Iterable, Optional, Tuple
 
 
 DEFAULT_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days
-ALGO_VERSION = "1.2"  # Increment when algorithm changes to invalidate cache (1.1: filter compilations >10 artists, prefer direct collaborations; 1.2: stricter validation to ensure source artist is actually on track)
+# Which songs an artist has, and the routes built from them. Short, so new releases show up.
+SONGS_TTL_SECONDS = 7 * 24 * 60 * 60
+ALGO_VERSION = "1.3"  # Increment when algorithm changes to invalidate cache (1.1: filter compilations >10 artists, prefer direct collaborations; 1.2: stricter validation to ensure source artist is actually on track; 1.3: wider passes no longer reuse the first pass's short song list)
 
 # Thread-safe schema initialization flag
 _schema_initialized = False
