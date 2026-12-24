@@ -12,6 +12,7 @@ import { test, expect } from '@playwright/test';
 const API = process.env.SMOKE_API_URL || 'https://drake-number-production.up.railway.app';
 
 test('API is up', async ({ request }) => {
+  test.setTimeout(330_000);
   // Railway can finish after Vercel, so give it a few minutes.
   await expect
     .poll(async () => (await request.get(`${API}/api/health`)).status(), { timeout: 300_000, intervals: [5_000] })
@@ -19,6 +20,7 @@ test('API is up', async ({ request }) => {
 });
 
 test('game routes exist on the API', async ({ request }) => {
+  test.setTimeout(330_000);
   await expect
     .poll(async () => (await request.get(`${API}/api/game/suggest?q=dr`)).status(), {
       timeout: 300_000,
