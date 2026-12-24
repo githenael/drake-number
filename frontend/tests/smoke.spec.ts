@@ -51,3 +51,51 @@ test("today's puzzle starts (or explains why not) and Show answer works", async 
   await page.getByRole('button', { name: 'Show answer' }).click();
   await expect(page.getByRole('heading', { name: /Best possible route/ })).toBeVisible();
 });
+
+const DRAKE_ID = '3TVXtAsR1Inumwj472S9r4';
+
+async function savedArtists(request: import('@playwright/test').APIRequestContext) {
+  const r = await request.get(`${API}/api/drake-number/${DRAKE_ID}`);
+  expect(r.status()).toBe(200);
+  const body = await r.json();
+  return body.graph?.artists as number;
+}
+
+test.describe('saved songs (Railway volume)', () => {
+  test.describe.configure({ mode: 'serial' });
+
+  // SMOKE_WARM=1: run a few real Path finder searches first, so there is something to save.
+  test('warm up: a few Path finder searches save artists', async ({ request }) => {
+    test.skip(process.env.SMOKE_WARM !== '1', 'only when warming up (SMOKE_WARM=1)');
+    test.setTimeout(600_000);
+    const pairs = [['Wizkid', 'Drake'], ['Burna Boy', 'Travis Scott'], ['Kendrick Lamar', 'Drake']];
+    for (const [from, to] of pairs) {
+      const r = await request.post(`${API}/api/compute`, {
+        data: { source: { name: from }, target: { name: to } },
+        timeout: 180_000,
+      });
+      const body = await r.json().catch(() => ({}));
+      console.log(`search ${from} -> ${to}: HTTP ${r.status()}, steps=${body.steps ?? '-'} ${body.message ?? ''}`);
+      expect([200, 404, 429], `search ${from} -> ${to}`).toContain(r.status());
+    }
+  });
+
+  test('saved artists are there (they survive deploys once the volume works)', async ({ request }) => {
+    const n = await savedArtists(request);
+    console.log(`SAVED_ARTISTS=${n}`);
+    test.info().annotations.push({ type: 'saved artists', description: String(n) });
+    if (process.env.SMOKE_EXPECT_SAVED === '1') expect(n, 'saved artists were wiped').toBeGreaterThan(0);
+  });
+
+  test('the game can use saved artists', async ({ request }) => {
+    test.skip(process.env.SMOKE_WARM !== '1', 'only after warming up');
+    test.setTimeout(900_000);
+    // The game rebuilds its artist list every 10 minutes.
+    await expect
+      .poll(async () => {
+        const r = await request.get(`${API}/api/game/suggest?q=dr`);
+        return (await r.json()).map((a: { name: string }) => a.name);
+      }, { timeout: 720_000, intervals: [30_000] })
+      .toContain('Drake');
+  });
+});
