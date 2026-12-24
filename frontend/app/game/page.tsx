@@ -28,7 +28,7 @@ interface Puzzle {
 }
 interface ChainStep { artist_name: string; track_name: string; rarity: number }
 interface RunPayload { run_id: string; puzzle: Puzzle; seconds_left: number; chain: ChainStep[]; finished: boolean }
-interface GuessPayload { hop: ChainStep & { artist_id: string }; reached: boolean; seconds_left: number }
+interface GuessPayload { hop: ChainStep & { artist_id: string }; hops?: (ChainStep & { artist_id: string })[]; reached: boolean; seconds_left: number }
 interface Result {
   reached: boolean;
   hops: number;
@@ -69,6 +69,8 @@ function ArtistInput({
       <input
         value={value}
         onChange={(e) => { setTyping(true); onChange(e.target.value); }}
+        onBlur={() => setTyping(false)}
+        onKeyDown={(e) => { if (e.key === 'Enter') { setTyping(false); setOptions([]); } }}
         placeholder={placeholder}
         disabled={disabled}
         autoFocus={autoFocus}
@@ -78,7 +80,7 @@ function ArtistInput({
         <ul role="listbox">
           {options.map((o) => (
             <li key={o.id}>
-              <button type="button" onClick={() => { setTyping(false); setOptions([]); onPick(o); }}>{o.name}</button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setTyping(false); setOptions([]); onPick(o); }}>{o.name}</button>
             </li>
           ))}
         </ul>
@@ -96,8 +98,8 @@ function ArtistInput({
 
 function rarityLabel(r: number) {
   if (r >= 70) return 'deep cut';
-  if (r >= 40) return 'album track';
-  return 'hit';
+  if (r >= 40) return 'lesser-known';
+  return 'popular song';
 }
 
 export default function GamePage() {
@@ -138,7 +140,7 @@ export default function GamePage() {
     setError(null); setResult(null); setChain([]); setGuess(''); setCopied(false);
     try {
       const body = mode === 'custom'
-        ? { mode, source_id: customA?.id, target_id: customB?.id }
+        ? { mode, source_id: customA?.id, target_id: customB?.id, source_name: textA, target_name: textB }
         : { mode };
       const r = await post<RunPayload>('/api/game/start', body);
       deadline.current = Date.now() + r.seconds_left * 1000;
@@ -154,7 +156,7 @@ export default function GamePage() {
     setError(null);
     try {
       const g = await post<GuessPayload>('/api/game/guess', { run_id: run.run_id, guess: value });
-      setChain((c) => [...c, g.hop]);
+      setChain((c) => [...c, ...(g.hops ?? [g.hop])]);
       setGuess('');
       if (g.reached) finish(run.run_id);
     } catch (e) {
@@ -180,24 +182,24 @@ export default function GamePage() {
     <div className="container">
       <header>
         <h1>🎵 Drake Number</h1>
-        <p className="subtitle">Connect two artists through the songs they made together, before time runs out.</p>
+        <p className="subtitle">Get from one artist to another using songs they made together.</p>
         <NavTabs />
       </header>
 
       {result && (
         <section className="card">
-          <h2>{result.reached ? `${result.score} points` : 'Out of time'}</h2>
+          <h2>{result.reached ? `You made it! ${result.score} points` : 'Out of time'}</h2>
           {result.reached && (
             <ul className="points">
-              <li>Reached the target <b>+{result.points.base}</b></li>
-              {result.points.extra_hops < 0 && <li>{result.hops - (result.par ?? result.hops)} hop(s) over par <b>{result.points.extra_hops}</b></li>}
-              <li>Time bonus ({result.seconds_left}s left) <b>+{result.points.time_bonus}</b></li>
-              <li>Song rarity <b>+{result.points.rarity}</b></li>
+              <li>Reached {run?.puzzle.target.name} <b>+{result.points.base}</b></li>
+              {result.points.extra_hops < 0 && <li>{result.hops - (result.par ?? result.hops)} more step(s) than the best route <b>{result.points.extra_hops}</b></li>}
+              <li>Time left ({result.seconds_left}s) <b>+{result.points.time_bonus}</b></li>
+              <li>Lesser-known songs <b>+{result.points.rarity}</b></li>
             </ul>
           )}
           {result.chain.length > 0 && (
             <>
-              <h3>Your chain ({result.hops} hops)</h3>
+              <h3>Your route ({result.hops} {result.hops === 1 ? 'step' : 'steps'})</h3>
               <ol className="chain small">
                 <li><span className="artist">{run?.puzzle.source.name}</span></li>
                 {result.chain.map((c, i) => (
@@ -206,7 +208,7 @@ export default function GamePage() {
               </ol>
             </>
           )}
-          <h3>Shortest path (par {result.par ?? '—'})</h3>
+          <h3>Best possible route ({result.par ?? '—'} {result.par === 1 ? 'step' : 'steps'})</h3>
           <ol className="chain small">
             {result.optimal.map((s, i) => (
               <li key={i}><span className="artist">{s.artist_name}</span> <span className="via">♪ {s.via_track_name}</span></li>
@@ -214,27 +216,27 @@ export default function GamePage() {
             {result.optimal.length > 0 && <li><span className="artist">{result.optimal[result.optimal.length - 1].next_artist_name}</span></li>}
           </ol>
           <pre className="share">{result.share}</pre>
-          <button className="ghost" onClick={share}>{copied ? 'Copied' : 'Copy result'}</button>
+          <button className="ghost" onClick={share}>{copied ? 'Copied!' : 'Copy my score'}</button>
         </section>
       )}
 
       {!run || result ? (
         <section className="card">
           <div className="modes" role="tablist">
-            <button className={mode === 'daily' ? 'on' : ''} onClick={() => setMode('daily')}>Daily puzzle</button>
-            <button className={mode === 'custom' ? 'on' : ''} onClick={() => setMode('custom')}>Pick two artists</button>
+            <button className={mode === 'daily' ? 'on' : ''} onClick={() => setMode('daily')}>Today's puzzle</button>
+            <button className={mode === 'custom' ? 'on' : ''} onClick={() => setMode('custom')}>Pick artists</button>
           </div>
           {mode === 'custom' && (
             <div className="pickers">
-              <ArtistInput value={customA ? customA.name : textA} onChange={(v) => { setCustomA(null); setTextA(v); }} onPick={setCustomA} placeholder="From artist..." />
+              <ArtistInput value={customA ? customA.name : textA} onChange={(v) => { setCustomA(null); setTextA(v); }} onPick={setCustomA} placeholder="Start artist" />
               <span className="arrow">→</span>
-              <ArtistInput value={customB ? customB.name : textB} onChange={(v) => { setCustomB(null); setTextB(v); }} onPick={setCustomB} placeholder="To artist..." />
+              <ArtistInput value={customB ? customB.name : textB} onChange={(v) => { setCustomB(null); setTextB(v); }} onPick={setCustomB} placeholder="End artist" />
             </div>
           )}
           <p className="rules">
-            Name an artist who shares a song with the last one in your chain. Fewest hops wins, unused time adds points, and rare songs score more than hits.
+            <strong>How to play:</strong> name an artist who has a song with the start artist, then someone who has a song with <em>them</em>, until you reach the end artist. The last song fills in by itself. You have 90 seconds. Fewer steps, a faster finish and lesser-known songs score more.
           </p>
-          <button className="primary" onClick={start} disabled={mode === 'custom' && (!customA || !customB)}>
+          <button className="primary" onClick={start} disabled={mode === 'custom' && (!(customA || textA.trim()) || !(customB || textB.trim()))}>
             {result ? 'Play again' : 'Start'}
           </button>
         </section>
@@ -244,7 +246,7 @@ export default function GamePage() {
         <section className="card">
           <div className="goal">
             <strong>{run.puzzle.source.name}</strong> → <strong>{run.puzzle.target.name}</strong>
-            {run.puzzle.par !== null && <span className="par">par {run.puzzle.par}</span>}
+            {run.puzzle.par !== null && <span className="par">best route: {run.puzzle.par} {run.puzzle.par === 1 ? 'step' : 'steps'}</span>}
           </div>
           <div className="timer" aria-label={`${Math.ceil(secondsLeft)} seconds left`}>
             <div className="bar" style={{ width: `${pct}%` }} />
@@ -259,13 +261,14 @@ export default function GamePage() {
               </li>
             ))}
           </ol>
+          <p className="now">You&apos;re at <strong>{current}</strong>. Get to <strong>{run.puzzle.target.name}</strong>.</p>
           <form className="guess" onSubmit={(e) => { e.preventDefault(); submitGuess(guess); }}>
-            <ArtistInput value={guess} onChange={setGuess} onPick={(a) => submitGuess(a.id)} placeholder={`Who made a song with ${current}?`} autoFocus />
+            <ArtistInput value={guess} onChange={setGuess} onPick={(a) => submitGuess(a.id)} placeholder={`Who has a song with ${current}?`} autoFocus />
             <button className="primary" type="submit">Add</button>
           </form>
           <div className="row">
             <button className="ghost" onClick={undo} disabled={!chain.length}>Undo</button>
-            <button className="ghost" onClick={() => finish(run.run_id)}>Give up</button>
+            <button className="ghost" onClick={() => finish(run.run_id)}>Show answer</button>
           </div>
         </section>
       )}
@@ -288,6 +291,7 @@ export default function GamePage() {
         .primary:disabled { background: #ccc; cursor: not-allowed; }
         .ghost { padding: 0.5rem 1rem; background: none; border: 1px solid #ccc; border-radius: 6px; cursor: pointer; }
         .goal { font-size: 1.15rem; display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; }
+        .now { margin: 0.75rem 0 0.5rem; color: #444; }
         .par { margin-left: auto; color: #666; font-size: 0.9rem; }
         .timer { position: relative; height: 10px; background: #e3e3e3; border-radius: 99px; margin: 1rem 0 1.25rem; }
         .bar { position: absolute; inset: 0 auto 0 0; background: #1db954; border-radius: 99px; transition: width 0.2s linear; }

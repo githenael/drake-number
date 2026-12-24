@@ -139,16 +139,23 @@ class Game:
         g = self.graph
         s, t = g.index_of(source_id), g.index_of(target_id)
         if s is None or t is None:
-            raise GameError("One of those artists isn't in the game's graph yet.")
+            raise GameError("One of those artists isn't in the game yet. Search for them in Path finder first.")
         if s == t:
             raise GameError("Pick two different artists.")
+        pos = g.edge(s, t)
+        if pos is not None:
+            _, track_name = g.edge_track(pos)
+            raise GameError(
+                f"{g.name(s)} and {g.name(t)} already have a song together: \u201c{track_name}\u201d. "
+                "Pick two artists who don't."
+            )
         par = g.bfs_from(source_id).distance(target_id)
         return Puzzle("custom", source_id, g.name(s), target_id, g.name(t), par)
 
     def _random_pair(self, rng: random.Random, puzzle_id: str) -> Puzzle:
         g = self.graph
         if len(self.pool) < 2:
-            raise GameError("Not enough artists in the graph to make a puzzle yet.")
+            raise GameError("There aren't enough artists in the game yet. Run a few searches in Path finder, then try again in about 10 minutes.")
         for _ in range(40):
             s = rng.choice(self.pool)
             table = g.bfs_from(g.artist_id(s))
@@ -163,10 +170,17 @@ class Game:
                     return Puzzle(
                         puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), d
                     )
-        # Small graphs: fall back to any connected pair.
-        s, t = self.pool[0], self.pool[-1]
-        par = g.bfs_from(g.artist_id(s)).distance(g.artist_id(t))
-        return Puzzle(puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), par)
+        # Small graphs: fall back to any pair at least 2 steps apart.
+        for s in self.pool:
+            table = g.bfs_from(g.artist_id(s))
+            for t in self.pool:
+                d = table.dist[t]
+                if d is not None and d >= 2:
+                    return Puzzle(puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), d)
+        raise GameError(
+            "There aren't enough artists in the game yet. Run a few searches in Path finder, "
+            "then try again in about 10 minutes."
+        )
 
     # ----- autocomplete ------------------------------------------------------------
     def suggest(self, prefix: str, limit: int = 8) -> List[Dict[str, str]]:
@@ -188,6 +202,28 @@ class Game:
                 i += 1
         return out
 
+    def resolve_artist(self, text: str) -> str:
+        """Turn an artist id or a typed name ("kanye") into an artist id.
+
+        Exact id first, then an exact name match, then the first autocomplete
+        match, so a typed prefix works the same as picking from the dropdown.
+        """
+        text = (text or "").strip()
+        if not text:
+            raise GameError("Type a start artist and an end artist.")
+        if self.graph.index_of(text) is not None:
+            return text
+        key = normalize(text)
+        matches = self.suggest(text, limit=8)
+        for m in matches:
+            if normalize(m["name"]) == key:
+                return m["id"]
+        if matches:
+            return matches[0]["id"]
+        raise GameError(
+            f"{text} isn't in the game yet. Search for them in Path finder first, then try again in a few minutes."
+        )
+
     # ----- runs --------------------------------------------------------------------
     def start(self, puzzle: Puzzle) -> Run:
         run = Run(secrets.token_urlsafe(9), puzzle, self._clock())
@@ -199,7 +235,7 @@ class Game:
     def get_run(self, run_id: str) -> Run:
         run = self._runs.get(run_id)
         if run is None:
-            raise GameError("That game has expired. Start a new one.")
+            raise GameError("That game expired. Tap Play again.")
         self._runs.move_to_end(run_id)
         return run
 
@@ -210,7 +246,7 @@ class Game:
         """Add the next artist if they share a song with the current one."""
         run = self.get_run(run_id)
         if run.finished:
-            raise GameError("This game is over.")
+            raise GameError("This game is over. Tap Play again.")
         if self.seconds_left(run) <= 0:
             run.finished = True
             raise GameError("Time's up!")
@@ -219,13 +255,22 @@ class Game:
         assert u is not None
         v = self._resolve_neighbor(u, guess)
         if v is None:
-            raise GameError(f"No song in our graph links {g.name(u)} and {guess.strip()}.")
+            raise GameError(f"No song found with {g.name(u)} and {guess.strip()}. Try someone else.")
         pos = g.edge(u, v)
         assert pos is not None
         track_id, track_name = g.edge_track(pos)
         hop = Hop(g.artist_id(v), g.name(v), track_id, track_name, self._popularity(track_id))
         run.hops.append(hop)
         if hop.artist_id == run.puzzle.target_id:
+            run.finished = True
+            return hop
+        # One step away: the last song is a given, so fill it in instead of making
+        # the player type the end artist's name.
+        t = g.index_of(run.puzzle.target_id)
+        last = g.edge(v, t) if t is not None else None
+        if last is not None:
+            tid, tname = g.edge_track(last)
+            run.hops.append(Hop(run.puzzle.target_id, run.puzzle.target_name, tid, tname, self._popularity(tid)))
             run.finished = True
         return hop
 
@@ -306,11 +351,11 @@ def rarity_points(popularity: Optional[int]) -> int:
 
 
 def share_text(p: Puzzle, result: Dict) -> str:
-    label = "daily" if p.puzzle_id not in ("custom", "random") else p.puzzle_id
-    head = f"Six Degrees ({label}) {p.source_name} \u2192 {p.target_name}"
+    label = "today's puzzle" if p.puzzle_id not in ("custom", "random") else p.puzzle_id
+    head = f"Drake Number game ({label}) {p.source_name} \u2192 {p.target_name}"
     if not result["reached"]:
-        return f"{head}\nDidn't make it this time. Par {p.par}."
+        return f"{head}\nDidn't make it this time. Best route: {p.par} steps."
     dots = "\U0001f7e2" * min(result["hops"], p.par or result["hops"]) + "\U0001f7e1" * max(
         0, result["hops"] - (p.par or result["hops"])
     )
-    return f"{head}\n{dots} {result['hops']} hops (par {p.par}) \u00b7 {result['seconds_left']}s left \u00b7 {result['score']} pts"
+    return f"{head}\n{dots} {result['hops']} steps (best {p.par}) \u00b7 {result['seconds_left']}s left \u00b7 {result['score']} pts"
