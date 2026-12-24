@@ -140,6 +140,10 @@ MIT
 
 ## All shortest routes, as a tree
 
+![Route tree: every shortest route from Rihanna to Baby Keem; hovering a song lights up the routes through it; the One route view; then the same tree in the game's results](docs/route-tree.gif)
+
+*Recorded on a small demo graph of real collaborations, with Path finder's search responses stubbed.*
+
 Path finder and the game's results draw **every equally short route** the cache knows as a branching tree of songs. Each song is a node showing the artists on it, and two songs connect when they share an artist. Tap a song to highlight only the routes through it.
 
 `GET /api/routes?source=&target=` answers from the precomputed BFS: a song u→v is on a shortest route exactly when `dist[v] == dist[u] − 1`. It walks forward from the source one level at a time, counts the routes with a DP (the count can grow exponentially, so they're never listed out), and keeps up to 8 songs per step without letting any branch dead-end.
