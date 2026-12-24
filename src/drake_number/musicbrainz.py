@@ -222,6 +222,8 @@ def credited_artists(recording: Dict[str, Any]) -> List[Tuple[str, str]]:
     """
     if recording.get("video") or not recording.get("isrcs"):
         return []
+    if " / " in recording.get("title", ""):
+        return []  # nearly always a DJ medley, whose artists never worked together
     people: Dict[str, str] = {}
     for credit in recording.get("artist-credit", []):
         if re.search(r"\bvs\b|\bversus\b", credit.get("joinphrase", ""), re.I):
@@ -236,14 +238,14 @@ def credited_artists(recording: Dict[str, Any]) -> List[Tuple[str, str]]:
 
 
 def _better(new: Dict[str, Any], old: Optional[Dict[str, Any]]) -> bool:
-    """Prefer the plainest song for a pair: fewest artists, not a remix, then oldest."""
+    """Prefer the plainest song for a pair: not a remix, then fewest artists, then oldest."""
     def rank(p: Dict[str, Any]) -> tuple:
-        return (p["artists"], bool(_ALTERNATE.search(p["song"])), p["date"] or "9999", p["recording"])
+        return (bool(_ALTERNATE.search(p["song"])), p["artists"], p["date"] or "9999", p["recording"])
     return old is None or rank(new) < rank(old)
 
 
 class Crawler:
-    def __init__(self, data: Collaborations, client: Client, *, max_pages: int = 10,
+    def __init__(self, data: Collaborations, client: Client, *, max_pages: int = 50,
                  today: Optional[date] = None, refresh_days: int = 120):
         self.data, self.client, self.max_pages = data, client, max_pages
         self.today = today or date.today()

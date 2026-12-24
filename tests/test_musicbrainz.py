@@ -58,6 +58,7 @@ def crawl(songs, seeds=(DRAKE,), links=None, **options):
     (song("Bootleg", DRAKE, SZA, isrcs=()), "no ISRC"),
     (song("Clip", DRAKE, SZA, video=True), "a video"),
     (song("Mashup", DRAKE, SZA, join=" vs. "), "two songs mixed together"),
+    (song("Hotline Bling / pick up the phone", DRAKE, SZA), "a medley"),
     (song("Solo", DRAKE), "one artist"),
     (song("Everyone", *[f"m-{i}" for i in range(11)]), "too many artists"),
     (song("Comp", DRAKE, mb.VARIOUS_ARTISTS), "Various Artists"),
@@ -84,8 +85,11 @@ def test_plainest_song_is_kept_for_a_pair():
         song("Duet (Remix)", DRAKE, SZA, released="2002"),
         song("Duet", DRAKE, SZA, released="2010"),
         song("Later Duet", DRAKE, SZA, released="2015"),
+        song("Trio", DRAKE, SZA, WIZKID, released="2020"),
+        song("Trio Remix", DRAKE, WIZKID, released="2001"),
     ])
     assert data.pairs[mb._pair(DRAKE, SZA)]["song"] == "Duet"
+    assert data.pairs[mb._pair(DRAKE, WIZKID)]["song"] == "Big One"  # not the remix, though it has fewer artists
 
 
 def test_missing_artist_is_skipped_not_retried_forever():
