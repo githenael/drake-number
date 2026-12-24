@@ -94,7 +94,7 @@ def test_full_run_scores_par_time_and_rarity():
     assert result["points"]["rarity"] == rarity_points(72) + rarity_points(61) + rarity_points(90)
     assert result["score"] == sum(result["points"].values())
     assert [s["next_artist_name"] for s in result["optimal"]][-1] == "Rihanna"
-    assert "3 hops (par 3)" in result["share"]
+    assert "3 steps (best 3)" in result["share"]
 
 
 def test_longer_route_is_penalized_but_rare_songs_still_count():
@@ -110,7 +110,7 @@ def test_longer_route_is_penalized_but_rare_songs_still_count():
 def test_wrong_guess_is_rejected_and_chain_unchanged():
     game = make_game()
     run = game.start(game.custom("taylor", "rihanna"))
-    with pytest.raises(GameError, match="No song"):
+    with pytest.raises(GameError, match="No song found"):
         game.guess(run.run_id, "Drake")  # Taylor and Drake don't share a song here
     assert game.get_run(run.run_id).hops == []
 

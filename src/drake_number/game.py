@@ -139,7 +139,7 @@ class Game:
         g = self.graph
         s, t = g.index_of(source_id), g.index_of(target_id)
         if s is None or t is None:
-            raise GameError("One of those artists isn't in the game's graph yet.")
+            raise GameError("One of those artists isn't in the game yet. Search for them in Path finder first.")
         if s == t:
             raise GameError("Pick two different artists.")
         par = g.bfs_from(source_id).distance(target_id)
@@ -148,7 +148,7 @@ class Game:
     def _random_pair(self, rng: random.Random, puzzle_id: str) -> Puzzle:
         g = self.graph
         if len(self.pool) < 2:
-            raise GameError("Not enough artists in the graph to make a puzzle yet.")
+            raise GameError("There aren't enough artists in the game yet. Run a few searches in Path finder, then try again in about 10 minutes.")
         for _ in range(40):
             s = rng.choice(self.pool)
             table = g.bfs_from(g.artist_id(s))
@@ -196,7 +196,7 @@ class Game:
         """
         text = (text or "").strip()
         if not text:
-            raise GameError("Pick two artists.")
+            raise GameError("Type a start artist and an end artist.")
         if self.graph.index_of(text) is not None:
             return text
         key = normalize(text)
@@ -221,7 +221,7 @@ class Game:
     def get_run(self, run_id: str) -> Run:
         run = self._runs.get(run_id)
         if run is None:
-            raise GameError("That game has expired. Start a new one.")
+            raise GameError("That game expired. Tap Play again.")
         self._runs.move_to_end(run_id)
         return run
 
@@ -232,7 +232,7 @@ class Game:
         """Add the next artist if they share a song with the current one."""
         run = self.get_run(run_id)
         if run.finished:
-            raise GameError("This game is over.")
+            raise GameError("This game is over. Tap Play again.")
         if self.seconds_left(run) <= 0:
             run.finished = True
             raise GameError("Time's up!")
@@ -241,7 +241,7 @@ class Game:
         assert u is not None
         v = self._resolve_neighbor(u, guess)
         if v is None:
-            raise GameError(f"No song in our graph links {g.name(u)} and {guess.strip()}.")
+            raise GameError(f"No song found with {g.name(u)} and {guess.strip()}. Try someone else.")
         pos = g.edge(u, v)
         assert pos is not None
         track_id, track_name = g.edge_track(pos)
@@ -328,11 +328,11 @@ def rarity_points(popularity: Optional[int]) -> int:
 
 
 def share_text(p: Puzzle, result: Dict) -> str:
-    label = "daily" if p.puzzle_id not in ("custom", "random") else p.puzzle_id
-    head = f"Six Degrees ({label}) {p.source_name} \u2192 {p.target_name}"
+    label = "today's puzzle" if p.puzzle_id not in ("custom", "random") else p.puzzle_id
+    head = f"Drake Number game ({label}) {p.source_name} \u2192 {p.target_name}"
     if not result["reached"]:
-        return f"{head}\nDidn't make it this time. Par {p.par}."
+        return f"{head}\nDidn't make it this time. Best route: {p.par} steps."
     dots = "\U0001f7e2" * min(result["hops"], p.par or result["hops"]) + "\U0001f7e1" * max(
         0, result["hops"] - (p.par or result["hops"])
     )
-    return f"{head}\n{dots} {result['hops']} hops (par {p.par}) \u00b7 {result['seconds_left']}s left \u00b7 {result['score']} pts"
+    return f"{head}\n{dots} {result['hops']} steps (best {p.par}) \u00b7 {result['seconds_left']}s left \u00b7 {result['score']} pts"
