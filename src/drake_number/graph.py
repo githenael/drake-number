@@ -237,6 +237,117 @@ class DistanceTable:
             v = p
         return steps
 
+    def routes(self, source_id: str, max_songs_per_step: int = 8) -> Optional[Dict[str, Any]]:
+        """Every shortest route from ``source_id`` to this table's target, as a layered DAG.
+
+        A song (edge u-v) is on some shortest route exactly when
+        dist[v] == dist[u] - 1 and u is reachable from the source along such
+        edges. Walking forward from the source one distance level at a time
+        collects them all in O(edges on those levels), and a DP counts the
+        routes without listing them (the count can grow exponentially).
+
+        To keep the tree readable, each step shows at most ``max_songs_per_step``
+        songs, preferring well-connected artists, but every song kept on one step
+        keeps at least one continuation on the next, so no branch dead-ends.
+        """
+        g = self.graph
+        s = g.index_of(source_id)
+        if s is None or self.dist[s] < 0:
+            return None
+        if self.dist[s] == 0:
+            return {"steps": 0, "route_count": 1, "artists": {}, "songs": [], "links": [], "truncated": False}
+        dist = self.dist
+        root = g.index_of(self.source_id)  # the table was built from the route's end
+
+        # Downhill edges, level by level, from the source only.
+        levels: List[List[Tuple[int, int, int]]] = []  # (u, v, pos)
+        frontier = [s]
+        while frontier and dist[frontier[0]] > 0:
+            step: List[Tuple[int, int, int]] = []
+            nxt: Dict[int, None] = {}
+            for u in frontier:
+                for pos in g.neighbor_positions(u):
+                    v = g._targets[pos]
+                    if dist[v] == dist[u] - 1:
+                        step.append((u, v, pos))
+                        nxt[v] = None
+            levels.append(step)
+            frontier = list(nxt)
+
+        # Number of shortest routes from each artist to the target (DP from the end).
+        ways: Dict[int, int] = {root: 1}
+        for step in reversed(levels):
+            for u, v, _ in step:
+                ways[u] = ways.get(u, 0) + ways.get(v, 0)
+        route_count = ways.get(s, 0)
+
+        # Keep a readable subset: start from the source; on each step keep one
+        # song per artist we're standing on, then fill up with the most connected.
+        kept: List[List[Tuple[int, int, int]]] = []
+        truncated = False
+        standing = {s}
+        order: Dict[int, int] = {s: 0}
+        for step in levels:
+            options = [e for e in step if e[0] in standing]
+            options.sort(key=lambda e: (-ways.get(e[1], 0), -g.degree(e[1]), g._names[e[1]]))
+            chosen: List[Tuple[int, int, int]] = []
+            seen_u: set = set()
+            for e in options:  # one continuation for every artist we stand on
+                if e[0] not in seen_u:
+                    chosen.append(e)
+                    seen_u.add(e[0])
+            for e in options:
+                if len(chosen) >= max(max_songs_per_step, len(seen_u)):
+                    break
+                if e not in chosen:
+                    chosen.append(e)
+            truncated = truncated or len(chosen) < len(options)
+            # Order each row under the row above it so the drawn lines don't cross.
+            chosen.sort(key=lambda e: (order.get(e[0], 0), -g.degree(e[1]), g._names[e[1]]))
+            kept.append(chosen)
+            standing = {v for _, v, _ in chosen}
+            order = {}
+            for _, v, _ in chosen:
+                order.setdefault(v, len(order))
+
+        artists: Dict[str, str] = {}
+        songs: List[Dict[str, Any]] = []
+        song_ids: List[List[str]] = []
+        for i, step in enumerate(kept):
+            ids = []
+            for u, v, pos in step:
+                track_id, track_name = g.edge_track(pos)
+                sid = f"{i}:{g._ids[u]}:{g._ids[v]}"
+                artists[g._ids[u]] = g._names[u]
+                artists[g._ids[v]] = g._names[v]
+                songs.append({
+                    "id": sid,
+                    "step": i,
+                    "track_id": track_id,
+                    "track_name": track_name,
+                    "from_id": g._ids[u],
+                    "to_id": g._ids[v],
+                    "artists": [g._names[u], g._names[v]],
+                })
+                ids.append(sid)
+            song_ids.append(ids)
+        links = []
+        for i in range(len(kept) - 1):
+            for a, (_, va, _) in zip(song_ids[i], kept[i]):
+                for b, (ub, _, _) in zip(song_ids[i + 1], kept[i + 1]):
+                    if va == ub:
+                        links.append({"from": a, "to": b, "via": g._names[va]})
+        return {
+            "steps": len(levels),
+            "route_count": route_count,
+            "source": {"id": g._ids[s], "name": g._names[s]},
+            "target": {"id": g._ids[root], "name": g._names[root]},
+            "artists": artists,
+            "songs": songs,
+            "links": links,
+            "truncated": truncated,
+        }
+
     def histogram(self) -> Dict[int, int]:
         """How many artists sit at each distance (unreachable ones excluded)."""
         out: Dict[int, int] = {}

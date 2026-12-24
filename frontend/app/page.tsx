@@ -7,6 +7,7 @@ import PathViewer from '@/components/PathViewer';
 import ComputeProgress from '@/components/ComputeProgress';
 import ErrorMessage from '@/components/ErrorMessage';
 import NavTabs from '@/components/NavTabs';
+import RouteTree, { Routes } from '@/components/RouteTree';
 
 function getApiUrl() {
   if (typeof window !== 'undefined') {
@@ -53,6 +54,8 @@ function HomeContent() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<{ code?: string; message: string; details?: string } | null>(null);
   const [result, setResult] = useState<ComputeResult | null>(null);
+  const [routes, setRoutes] = useState<Routes | null>(null);
+  const [view, setView] = useState<'tree' | 'list'>('tree');
   const [mode, setMode] = useState<'fast' | 'widen'>('widen');
   const [hasLoadedFromUrl, setHasLoadedFromUrl] = useState(false);
   const isUpdatingUrlRef = useRef(false); // Track if we're updating URL ourselves
@@ -133,6 +136,7 @@ function HomeContent() {
     setIsLoading(true);
     setError(null);
     setResult(null);
+    setRoutes(null);
 
     try {
       const apiUrl = getApiUrl();
@@ -175,6 +179,13 @@ function HomeContent() {
 
       const data = await response.json();
       setResult(data);
+      // Every equally short route the cache knows, for the tree view. Best effort.
+      if (data?.steps > 0 && data.source?.id && data.target?.id) {
+        fetch(`${getApiUrl()}/api/routes?source=${encodeURIComponent(data.source.id)}&target=${encodeURIComponent(data.target.id)}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((r: Routes | null) => setRoutes(r && r.steps === data.steps && r.songs.length ? r : null))
+          .catch(() => setRoutes(null));
+      }
       
       // Update artist state with metadata from result
       if (data.source) {
@@ -335,10 +346,20 @@ function HomeContent() {
           />
         )}
 
-        {result && !isLoading && <PathViewer result={result} isLoading={false} />}
+        {result && !isLoading && routes && (
+          <div className="view-toggle" role="tablist" aria-label="Route view">
+            <button type="button" className={view === 'tree' ? 'on' : ''} onClick={() => setView('tree')}>All routes</button>
+            <button type="button" className={view === 'list' ? 'on' : ''} onClick={() => setView('list')}>One route</button>
+          </div>
+        )}
+        {result && !isLoading && routes && view === 'tree' && <RouteTree routes={routes} />}
+        {result && !isLoading && (!routes || view === 'list') && <PathViewer result={result} isLoading={false} />}
       </main>
 
       <style jsx>{`
+        .view-toggle { display: flex; gap: 0.5rem; margin-top: 1.5rem; }
+        .view-toggle button { padding: 0.45rem 0.9rem; border-radius: 999px; border: 1px solid #ccc; background: white; cursor: pointer; font: inherit; }
+        .view-toggle button.on { border-color: #1db954; color: #1db954; font-weight: 600; }
         .container {
           max-width: 800px;
           margin: 0 auto;

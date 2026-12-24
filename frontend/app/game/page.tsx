@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import NavTabs from '@/components/NavTabs';
+import RouteTree, { Routes } from '@/components/RouteTree';
 
 function apiUrl() {
   return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -40,6 +41,7 @@ interface Result {
   score: number;
   chain: (ChainStep & { popularity: number | null })[];
   optimal: { artist_name: string; via_track_name: string; next_artist_name: string }[];
+  routes?: Routes | null;
   share: string;
 }
 
@@ -222,6 +224,9 @@ export default function GamePage() {
               </ol>
             </>
           )}
+          {result.routes && result.routes.songs.length > 0 ? (
+            <RouteTree routes={result.routes} title={`Best possible ${result.routes.route_count === 1 ? 'route' : 'routes'} (${result.routes.steps} ${result.routes.steps === 1 ? 'step' : 'steps'})`} />
+          ) : (<>
           <h3>Best possible route ({result.par ?? '—'} {result.par === 1 ? 'step' : 'steps'})</h3>
           <ol className="chain small">
             {result.optimal.map((s, i) => (
@@ -229,6 +234,7 @@ export default function GamePage() {
             ))}
             {result.optimal.length > 0 && <li><span className="artist">{result.optimal[result.optimal.length - 1].next_artist_name}</span></li>}
           </ol>
+          </>)}
           <pre className="share">{result.share}</pre>
           <button className="ghost" onClick={share}>{copied ? 'Copied!' : 'Copy my score'}</button>
         </section>

@@ -367,6 +367,8 @@ class Game:
                 for h, r in zip(run.hops, rarity)
             ],
             "optimal": optimal,
+            # Every equally short route, as a tree of songs (see DistanceTable.routes).
+            "routes": self.graph.bfs_from(p.target_id).routes(p.source_id),
         }
         result["share"] = share_text(p, result)
         return result
