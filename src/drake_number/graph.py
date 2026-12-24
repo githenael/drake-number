@@ -367,8 +367,10 @@ def merge_neighbor_maps(maps: Iterable[NeighborMap]) -> Dict[str, Dict[str, Mapp
 
 
 def load_cached_graph(store: Any) -> ArtistGraph:
-    """Build the graph from every neighbor map the store has cached."""
+    """Build the graph from every cached neighbor map plus the shipped MusicBrainz data."""
+    from . import musicbrainz
+
     by_artist: Dict[str, Dict[str, Mapping[str, Any]]] = {}
     for artist_id, neighbors in store.iter_neighbor_maps():
         by_artist.setdefault(artist_id, {}).update(neighbors)
-    return ArtistGraph.from_neighbor_maps(by_artist)
+    return ArtistGraph.from_neighbor_maps(musicbrainz.add_to(by_artist))

@@ -3,13 +3,17 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
+// Off unless switched on, because Spotify's developer policy doesn't allow games.
+export const SHOW_GAME = process.env.NEXT_PUBLIC_SHOW_GAME === '1';
+
 const TABS = [
   { href: '/', label: 'Path finder' },
-  { href: '/game', label: 'Game' },
+  ...(SHOW_GAME ? [{ href: '/game', label: 'Game' }] : []),
 ];
 
 export default function NavTabs() {
   const pathname = usePathname();
+  if (TABS.length < 2) return null;
   return (
     <nav className="tabs" aria-label="Sections">
       {TABS.map((t) => {

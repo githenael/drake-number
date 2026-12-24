@@ -8,7 +8,7 @@ import time
 import uuid
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from typing import Any, Dict, List, Optional, Literal
+from typing import Any, Callable, Dict, List, Optional, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -33,7 +33,7 @@ from .spotify_client import (
     SpotifyFetchFailed,
     SpotifyRateLimited,
 )
-from . import cache
+from . import cache, musicbrainz
 from .graph import ArtistGraph, DistanceTable, load_cached_graph
 from . import game as game_mod
 from .storage_factory import (
@@ -257,7 +257,7 @@ async def health(request: Request):
 
 DRAKE_ID = "3TVXtAsR1Inumwj472S9r4"
 _TABLE_TTL_SECONDS = 600
-_distance_tables: Dict[str, tuple] = {}  # target_id -> (built_at, DistanceTable)
+_distance_tables: Dict[str, tuple] = {}  # target_id -> (built_at, DistanceTable, saved artist count)
 _distance_lock = asyncio.Lock()
 
 
@@ -271,11 +271,13 @@ async def _distance_table(target_id: str) -> DistanceTable:
         if entry and _time.time() - entry[0] < _TABLE_TTL_SECONDS:
             return entry[1]
 
-        def build() -> DistanceTable:
-            return load_cached_graph(get_neighbor_store()).bfs_from(target_id)
+        def build() -> tuple:
+            store = get_neighbor_store()
+            saved = len({artist for artist, _ in store.iter_neighbor_maps()})
+            return load_cached_graph(store).bfs_from(target_id), saved
 
-        table = await run_in_threadpool(build)
-        _distance_tables[target_id] = (_time.time(), table)
+        table, saved = await run_in_threadpool(build)
+        _distance_tables[target_id] = (_time.time(), table, saved)
         return table
 
 
@@ -295,6 +297,8 @@ async def drake_number(artist_id: str, target: str = Query(DRAKE_ID)):
         "drake_number": table.distance(artist_id),
         "path": table.path(artist_id),
         "graph": {"artists": len(g), "collaborations": g.edge_count},
+        # Artists saved from live searches, apart from the data that ships with the app.
+        "saved_artists": _distance_tables[target][2],
     }
 
 
@@ -323,24 +327,30 @@ _game_lock = asyncio.Lock()
 
 
 def _game_neighbor_maps() -> Dict[str, Dict[str, Any]]:
+    """The game's artists and songs: MusicBrainz only, or sample data in mock mode.
+
+    Spotify's developer policy doesn't allow games, so nothing that came from
+    Spotify may be used here, including songs saved from Path finder searches.
+    """
+    if get_config().provider != "mock":
+        return musicbrainz.shipped().neighbor_maps()
     maps: Dict[str, Dict[str, Any]] = {}
     for artist_id, neighbors in get_neighbor_store().iter_neighbor_maps():
         maps.setdefault(artist_id, {}).update(neighbors)
-    if get_config().provider == "mock":
-        from . import mock_provider
+    from . import mock_provider
 
-        for artist_id, neighbors in mock_provider._load_fixture().get("neighbors", {}).items():
-            maps.setdefault(artist_id, {}).update(neighbors)
+    for artist_id, neighbors in mock_provider._load_fixture().get("neighbors", {}).items():
+        maps.setdefault(artist_id, {}).update(neighbors)
     return maps
 
 
-def _track_popularity(track_id: str) -> Optional[int]:
+def _track_popularity() -> Callable[[str], Optional[int]]:
+    """A lookup of how well known each song is, 0-100."""
     if get_config().provider == "mock":
         from . import mock_provider
 
-        return mock_provider._load_fixture().get("tracks", {}).get(track_id, {}).get("popularity")
-    payload = cache.get_track_payload(track_id)
-    return payload.get("popularity") if payload else None
+        return lambda track_id: mock_provider._load_fixture().get("tracks", {}).get(track_id, {}).get("popularity")
+    return musicbrainz.shipped().song_popularity().get
 
 
 def _artist_popularity() -> Dict[str, int]:
@@ -368,7 +378,7 @@ async def _game() -> game_mod.Game:
             graph = ArtistGraph.from_neighbor_maps(_game_neighbor_maps())
             g = game_mod.Game(
                 graph,
-                track_popularity=_track_popularity,
+                track_popularity=_track_popularity(),
                 artist_popularity=_artist_popularity(),
                 min_degree=int(os.getenv("GAME_MIN_DEGREE", "2")),
             )
@@ -528,8 +538,10 @@ async def game_guess(body: GameGuessRequest):
         before = len(g.get_run(body.run_id).hops)
         g.guess(body.run_id, body.guess)
     except game_mod.UnknownLink as exc:
-        # Not in our graph. The player may know a song we haven't seen: check Spotify.
+        # Not in our graph. In sample-data mode, try the pretend live check.
         run = g.get_run(body.run_id)
+        if get_config().provider != "mock":  # no Spotify data in the game
+            raise _game_error(exc)
         if run.verifications >= MAX_VERIFICATIONS_PER_RUN:
             raise _game_error(exc)
         run.verifications += 1

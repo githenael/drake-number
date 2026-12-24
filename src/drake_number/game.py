@@ -24,7 +24,7 @@ so every rule is unit-testable:
 
 * **Score.** Reaching the target is worth 1000. Each hop over par costs 200.
   Unused time is worth up to 300. Each song adds up to 100 for rarity
-  (100 - its Spotify popularity), so a deep cut beats the radio hit.
+  (100 - how well known it is), so a deep cut beats the radio hit.
 """
 from __future__ import annotations
 
@@ -151,7 +151,7 @@ class Game:
         g = self.graph
         s, t = g.index_of(source_id), g.index_of(target_id)
         if s is None or t is None:
-            raise GameError("One of those artists isn't in the game yet. Search for them in Path finder first.")
+            raise GameError("One of those artists isn't in the game yet. Try someone else.")
         if s == t:
             raise GameError("Pick two different artists.")
         pos = g.edge(s, t)
@@ -167,7 +167,7 @@ class Game:
     def _random_pair(self, rng: random.Random, puzzle_id: str) -> Puzzle:
         g = self.graph
         if len(self.pool) < 2:
-            raise GameError("There aren't enough artists in the game yet. Run a few searches in Path finder, then try again in about 10 minutes.")
+            raise GameError("There aren't enough artists in the game yet.")
         for _ in range(40):
             s = rng.choice(self.pool)
             table = g.bfs_from(g.artist_id(s))
@@ -190,8 +190,7 @@ class Game:
                 if d is not None and d >= 2:
                     return Puzzle(puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), d)
         raise GameError(
-            "There aren't enough artists in the game yet. Run a few searches in Path finder, "
-            "then try again in about 10 minutes."
+            "There aren't enough artists in the game yet."
         )
 
     # ----- autocomplete ------------------------------------------------------------
@@ -233,7 +232,7 @@ class Game:
         if matches:
             return matches[0]["id"]
         raise GameError(
-            f"{text} isn't in the game yet. Search for them in Path finder first, then try again in a few minutes."
+            f"{text} isn't in the game yet. Try someone else."
         )
 
     # ----- runs --------------------------------------------------------------------

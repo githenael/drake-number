@@ -1,7 +1,7 @@
 """Shared test setup."""
 import pytest
 
-from drake_number import cache, provider, spotify_client, storage_factory
+from drake_number import cache, musicbrainz, provider, spotify_client, storage_factory
 
 
 @pytest.fixture(autouse=True)
@@ -38,3 +38,12 @@ def no_network(monkeypatch):
 
     monkeypatch.setattr(spotify_client.requests, "get", blocked)
     monkeypatch.setattr(spotify_client.requests, "post", blocked)
+
+
+@pytest.fixture(autouse=True)
+def no_shipped_data(tmp_path, monkeypatch):
+    """Start without the shipped MusicBrainz file, so its contents can't change results."""
+    monkeypatch.setattr(musicbrainz, "DATA_FILE", tmp_path / "musicbrainz.json")
+    musicbrainz.shipped.cache_clear()
+    yield
+    musicbrainz.shipped.cache_clear()

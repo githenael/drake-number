@@ -821,6 +821,7 @@ def _enrich_path_with_images(
     # Use the configured provider so sample-data mode never calls Spotify. The
     # CLI doesn't set one up, so it falls back to the Spotify client.
     from . import provider, spotify_client
+    from .musicbrainz import is_musicbrainz_id
     get_artist = provider._get_artist_fn or spotify_client.get_artist
     get_tracks_batch = provider._get_tracks_batch_fn or spotify_client.get_tracks_batch
     
@@ -851,11 +852,20 @@ def _enrich_path_with_images(
     enriched_path = []
     if path:
         # Collect all track IDs from path
-        track_ids = [step.get("track_id") for step in path if step.get("track_id")]
+        # MusicBrainz songs have no Spotify id, and one bad id fails the whole request.
+        track_ids = [
+            step["track_id"] for step in path
+            if step.get("track_id") and not is_musicbrainz_id(step["track_id"])
+        ]
         
         # Fetch track details to get album cover art and artist IDs
         track_map = {}
-        artist_id_map = {}  # Map artist name -> artist_id (from track data)
+        # Map artist name -> artist_id, from the path itself and then from track data
+        artist_id_map = {}
+        for step in path:
+            for name_key, id_key in (("artist_name", "artist_id"), ("next_artist_name", "next_artist_id")):
+                if step.get(name_key) and step.get(id_key) and not is_musicbrainz_id(step[id_key]):
+                    artist_id_map[step[name_key]] = step[id_key]
         
         if track_ids:
             try:

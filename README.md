@@ -7,8 +7,6 @@
 
 Six Degrees of Drake finds the shortest collaboration chain between any two artists on Spotify, like a Bacon number for music. Every shared track is an edge in a graph, and a bidirectional breadth-first search runs from both artists at once, widening from albums and singles to features and compilations when a path is hard to find. The backend is Python and FastAPI on the Spotify Web API, with a SQLite cache, rate-limit backoff and a concurrency guard. The frontend is Next.js 14, React and TypeScript, tested with pytest, Jest and Playwright.
 
-**New: [the game](#the-game).** Race the clock to connect two artists yourself; fewer hops and rarer songs score higher.
-
 
 ## What It Does
 
@@ -77,15 +75,29 @@ Supports primary/secondary Spotify credential profiles via `SPOTIFY_PROFILE` env
 
 Track availability varies by market. Some collaborations may be missing from Spotify's catalog. Very popular artists may exceed search bounds (`--max-depth` default: 6, `--max-nodes` default: 20,000).
 
+## Where the collaborations come from
+
+- **Live searches** read Spotify and save what they find.
+- **[MusicBrainz](https://musicbrainz.org)** fills in the rest. A data file ships with the app (`src/drake_number/data/musicbrainz.json`), so known answers are right from the start. MusicBrainz's core data is CC0.
+
+The importer (`src/drake_number/musicbrainz.py`) starts from a list of well-known artists and works outward, reading the best-connected artists first. It makes one request a second, counts only recordings with an ISRC (the code labels give commercial releases), and keeps the plainest song for each pair.
+
+```bash
+python -m drake_number.musicbrainz --minutes 60   # picks up where it left off
+```
+
+`.github/workflows/musicbrainz.yml` runs it every Monday and opens a pull request with the new data.
+
 ## The game
+
+**The game is switched off on the live site.** Spotify's developer policy doesn't allow games, so this one now uses only MusicBrainz data. Set `NEXT_PUBLIC_SHOW_GAME=1` when building the frontend to turn it on.
 
 ![Playing the Six Degrees game: Taylor Swift to Rihanna in four hops](docs/game.gif)
 <sub>Recorded in sample-data mode.</sub>
 
 The **Game** tab turns the graph into a race. You get two artists, a daily puzzle everyone shares or two you pick, and 90 seconds to connect them. Each turn you name an artist who made a song with the last one in your chain.
 
-- **Scoring:** reaching the target is worth 1,000. Each hop over par (the true shortest path) costs 200. Unused time is worth up to 300. Each song adds up to 100 for rarity (100 minus its Spotify popularity), so a deep cut scores more than a hit.
-- **Shorter routes:** if you name an artist the game doesn't link to the current one, it checks Spotify for a song between them (the wait doesn't count against your time). A real song gets saved, and if your route beats the best one we knew, you get +250 and it becomes the best route for the game, Drake numbers and Path finder.
+- **Scoring:** reaching the target is worth 1,000. Each hop over par (the true shortest path) costs 200. Unused time is worth up to 300. Each song adds up to 100 for rarity (based on how connected its artists are), so a deeper cut scores more.
 - **Results:** at the end you see your chain next to the shortest one, plus a share card (🟢🟢🟢 3 steps (best 3) · 47s left · 1,392 pts).
 - **Daily puzzle:** picked deterministically from the date (a SHA-256 seeds the RNG), from well-connected artists 2–4 hops apart. No storage needed, and everyone gets the same pair.
 - **Server-side rules:** each guess is checked against the current artist's collaborators (one CSR slice, then a binary search to confirm the edge). The server keeps the clock and the chain, so neither the time limit nor the score can be faked. Runs live in a bounded LRU (`OrderedDict`), and autocomplete is a binary search into a sorted list of normalized names.
@@ -138,7 +150,7 @@ Path finder and the game's results draw **every equally short route** the cache 
 
 ## Browser tests
 
-Playwright plays the game in a real browser, at desktop and phone sizes, against the real API running on mock artist data (`tests/fixtures/mock_data.json`). No Spotify calls. One extra "hidden" song in the mock data tests the live Spotify check.
+Playwright plays the game in a real browser, at desktop and phone sizes, against the real API running on mock artist data (`tests/fixtures/mock_data.json`). No Spotify calls.
 
 ```bash
 pip install -e .
@@ -148,5 +160,5 @@ npx playwright show-report                                         # screenshots
 ```
 
 - **On every PR and push to main**, `.github/workflows/e2e.yml` runs these tests and uploads the report.
-- **After each production deploy, and daily**, `.github/workflows/smoke.yml` runs read-only checks on the live site (`tests/smoke.spec.ts`).
+- **After each production deploy, and daily**, `.github/workflows/smoke.yml` runs read-only checks on the live site (`tests/smoke.spec.ts`), including known answers such as SZA being one step from Drake (`tests/answers.smoke.spec.ts`).
 - To run the smoke checks yourself: `SMOKE_BASE_URL=https://drake-number.vercel.app npx playwright test --project=smoke`.
