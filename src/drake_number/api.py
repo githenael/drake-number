@@ -1,5 +1,6 @@
 """FastAPI backend for drake-number."""
 import asyncio
+from collections import OrderedDict
 import os
 import json
 import logging
@@ -428,12 +429,104 @@ async def game_start(body: GameStartRequest):
     return _run_payload(g, g.start(puzzle))
 
 
+_VERIFY_GROUPS = "album,single,appears_on,compilation"
+_VERIFY_STORE_GROUPS = "game-verified"  # its own cache key; merged into the graph like the rest
+MAX_VERIFICATIONS_PER_RUN = 6
+_verify_misses: "OrderedDict[tuple, bool]" = OrderedDict()  # (artist, guess) we already checked: no song
+_verify_lock = asyncio.Lock()
+
+
+async def _verify_link(current_id: str, current_name: str, guess: str) -> Optional[Dict[str, str]]:
+    """Check Spotify for a song between ``current_id`` and the guessed artist.
+
+    Returns the new link (artist id/name and track) and saves it to the neighbor
+    store in both directions, or returns None if there's no such song.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    key = (current_id, game_mod.normalize(guess))
+    if key in _verify_misses:
+        return None
+
+    def work() -> Optional[Dict[str, str]]:
+        found = search_artist(guess.strip(), limit=3) or []
+        exact = [a for a in found if game_mod.normalize(a.get("name", "")) == key[1]]
+        candidates = [a for a in (exact or found[:1]) if a.get("id") and a["id"] != current_id]
+        if not candidates:
+            return None
+        mine = get_artist_neighbors(current_id, max_tracks=MAX_TRACKS_CAP, include_groups=_VERIFY_GROUPS)
+        for a in candidates:
+            if a["id"] in mine:
+                return {"artist_id": a["id"], "artist_name": a.get("name", guess), **_link(mine[a["id"]])}
+        for a in candidates:  # their discography may list a song ours missed
+            theirs = get_artist_neighbors(a["id"], max_tracks=MAX_TRACKS_CAP, include_groups=_VERIFY_GROUPS)
+            if current_id in theirs:
+                return {"artist_id": a["id"], "artist_name": a.get("name", guess), **_link(theirs[current_id])}
+        return None
+
+    def _link(info: Dict[str, Any]) -> Dict[str, str]:
+        return {"track_id": info.get("track_id", ""), "track_name": info.get("track_name", ""),
+                "cover_url": info.get("cover_url", "")}
+
+    async with _verify_lock:  # one live check at a time keeps us under Spotify's limits
+        try:
+            link = await run_in_threadpool(work)
+        except Exception as exc:  # rate limited, auth, network: treat as "couldn't confirm"
+            logger.warning(f"game verify failed for {current_id} / {guess!r}: {exc}")
+            return None
+    if link is None:
+        _verify_misses[key] = True
+        while len(_verify_misses) > 5000:
+            _verify_misses.popitem(last=False)
+        return None
+
+    store = get_neighbor_store()
+    track = {"track_id": link["track_id"], "track_name": link["track_name"], "cover_url": link["cover_url"]}
+    for a, b, b_name in ((current_id, link["artist_id"], link["artist_name"]),
+                         (link["artist_id"], current_id, current_name)):
+        existing = store.get_artist_neighbors(
+            artist_id=a, include_groups=_VERIFY_STORE_GROUPS, max_tracks=0, market="US"
+        ) or {}
+        existing[b] = {**track, "neighbor_name": b_name}
+        store.set_artist_neighbors(
+            artist_id=a, include_groups=_VERIFY_STORE_GROUPS, max_tracks=0, market="US", neighbors=existing
+        )
+    _forget_cached_graphs()
+    logger.info(f"game verified new link {current_name} <-> {link['artist_name']} via {link['track_name']!r}")
+    return link
+
+
+def _forget_cached_graphs() -> None:
+    """A new collaboration was saved: rebuild the game, Drake numbers and known routes."""
+    _game_state["built_at"] = 0.0
+    _distance_tables.clear()
+
+
 @app.post("/api/game/guess")
 async def game_guess(body: GameGuessRequest):
     g = await _game()
+    verified = None
     try:
         before = len(g.get_run(body.run_id).hops)
         g.guess(body.run_id, body.guess)
+    except game_mod.UnknownLink as exc:
+        # Not in our graph. The player may know a song we haven't seen: check Spotify.
+        run = g.get_run(body.run_id)
+        if run.verifications >= MAX_VERIFICATIONS_PER_RUN:
+            raise _game_error(exc)
+        run.verifications += 1
+        import time as _time
+
+        t0 = _time.time()
+        verified = await _verify_link(exc.current_id, g.graph.name(g.graph.index_of(exc.current_id)), exc.guess)
+        g.credit_time(body.run_id, _time.time() - t0)  # waiting on Spotify doesn't cost the player
+        if verified is None:
+            raise _game_error(exc)
+        g = await _game()  # rebuilt with the new song
+        try:
+            g.guess(body.run_id, verified["artist_id"])
+        except game_mod.GameError as exc2:
+            raise _game_error(exc2)
     except game_mod.GameError as exc:
         raise _game_error(exc)
     run = g.get_run(body.run_id)
@@ -449,6 +542,9 @@ async def game_guess(body: GameGuessRequest):
     return {
         "hop": added[0],
         "hops": added,  # 2 when the last step to the end artist was filled in for you
+        "verified": (
+            {"artist_name": verified["artist_name"], "track_name": verified["track_name"]} if verified else None
+        ),  # a real song we didn't know about until this guess
         "reached": run.finished,
         "seconds_left": round(g.seconds_left(run), 1),
     }
@@ -628,6 +724,58 @@ async def search_artists(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Internal server error: {str(e)}"
         )
+
+
+async def _with_known_route(result: Any) -> Any:
+    """Swap in a shorter route if the cached graph knows one.
+
+    Game players can teach the cache songs the live search skipped (it fetches
+    a capped number of tracks per artist). Any route found that way is real,
+    so if it's shorter than what this search returned, show it instead.
+    """
+    if not isinstance(result, dict) or not result.get("source") or not result.get("target"):
+        return result
+    source_id, target_id = result["source"].get("id"), result["target"].get("id")
+    if not source_id or not target_id:
+        return result
+    try:
+        table = await _distance_table(target_id)
+    except Exception:
+        return result
+    known = table.path(source_id)
+    steps = result.get("steps") or 0
+    if not known or (steps and len(known) >= steps):
+        return result
+    from starlette.concurrency import run_in_threadpool
+
+    def reformat() -> Dict[str, Any]:
+        try:
+            return _reformat(True)
+        except Exception:  # images are a nice-to-have
+            return _reformat(False)
+
+    def _reformat(images: bool) -> Dict[str, Any]:
+        stats = result.get("stats", {}) or {}
+        out = json.loads(_format_json_output(
+            source_id=source_id,
+            source_name=result["source"].get("name", ""),
+            target_id=target_id,
+            target_name=result["target"].get("name", ""),
+            path=known,
+            stats={"nodes_visited": stats.get("nodes_visited", 0)},
+            api_stats={"api_calls": stats.get("api_calls", 0)},
+            duration=float(stats.get("duration", 0) or 0),
+            phases=stats.get("phases") or None,
+            enrich_images=images,
+        ))
+        out["shorter_route_from_cache"] = True
+        out["search_found_steps"] = steps or None
+        return out
+
+    try:
+        return await run_in_threadpool(reformat)
+    except Exception:
+        return result
 
 
 @app.post("/api/compute", response_model=None)
@@ -885,6 +1033,7 @@ async def compute_path(
         )
         if cached_result is not None:
             # Return cached result
+            cached_result = await _with_known_route(cached_result)
             cached_result["request_id"] = request_id
             duration = time.time() - start_time
             steps = cached_result.get("steps", 0)
@@ -1188,6 +1337,7 @@ async def compute_path(
                         result=result,
                     )
         
+        result = await _with_known_route(result)
         # Add request ID to result
         result["request_id"] = request_id
         

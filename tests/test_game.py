@@ -233,3 +233,118 @@ def test_custom_pair_that_already_shares_a_song_is_rejected():
     with pytest.raises(GameError, match="already have a song together") as exc:
         game.custom("drake", "kendrick")
     assert "Poetic Justice" in str(exc.value)
+
+
+def test_unknown_guess_raises_unknown_link_for_live_check():
+    from drake_number.game import UnknownLink
+
+    game = make_game()
+    run = game.start(game.custom("taylor", "rihanna"))
+    with pytest.raises(UnknownLink) as exc:
+        game.guess(run.run_id, "Drake")
+    assert exc.value.current_id == "taylor" and exc.value.guess == "Drake"
+
+
+def test_beating_the_known_route_scores_a_bonus_and_becomes_best():
+    from drake_number.game import NEW_ROUTE_BONUS
+
+    clock = Clock()
+    game = make_game(clock)
+    run = game.start(game.custom("taylor", "rihanna"))  # we know 3 steps
+    # Pretend a live check taught us Taylor - Drake: rebuild with that edge.
+    maps = {a: dict(ns) for a, ns in MAPS.items()}
+    maps["taylor"]["drake"] = edge("Drake", "Hidden Song", "t9")
+    maps["drake"]["taylor"] = edge("Taylor Swift", "Hidden Song", "t9")
+    for a, ns in maps.items():
+        for b in ns:
+            ns[b] = {**ns[b], "neighbor_name": NAMES[b]}
+    game2 = Game(ArtistGraph.from_neighbor_maps(maps), track_popularity=POP.get, clock=clock, min_degree=1)
+    game2._runs = game._runs
+    game2.guess(run.run_id, "drake")  # Drake - Rihanna fills in: 2 steps
+    result = game2.finish(run.run_id)
+    assert result["reached"] and result["hops"] == 2
+    assert result["beat_par"] and result["old_par"] == 3 and result["par"] == 2
+    assert result["points"]["new_route"] == NEW_ROUTE_BONUS and result["points"]["extra_hops"] == 0
+    assert len(result["optimal"]) == 2 and "shorter route than we knew" in result["share"]
+
+
+def test_credit_time_gives_back_waiting():
+    clock = Clock()
+    game = make_game(clock)
+    run = game.start(game.custom("taylor", "rihanna"))
+    clock.t += 10
+    game.credit_time(run.run_id, 4)
+    assert game.seconds_left(game.get_run(run.run_id)) == pytest.approx(84)
+
+
+def test_live_check_unlocks_a_song_and_updates_routes(monkeypatch):
+    """A player knows a real song the cache doesn't: it's checked, saved and used everywhere."""
+    import asyncio
+    import os
+
+    os.environ.setdefault("PROVIDER", "mock")
+    os.environ.setdefault("SPOTIFY_CLIENT_ID", "x")
+    os.environ.setdefault("SPOTIFY_CLIENT_SECRET", "x")
+    from fastapi.testclient import TestClient
+
+    from drake_number import api
+    from drake_number.storage_memory import MemoryNeighborStore
+
+    store = MemoryNeighborStore()
+    monkeypatch.setattr(api, "get_neighbor_store", lambda: store)
+    monkeypatch.setattr(api, "get_config", lambda: type("C", (), {"provider": "mock"})())
+    hidden = {"track_id": "track-hidden", "track_name": "Hidden Song", "cover_url": ""}
+    spotify_calls = []
+
+    def fake_search(name, limit=5, **kw):
+        names = {"drake": ("artist-drake", "Drake"), "nobody": ("artist-nobody", "Nobody")}
+        hit = names.get(name.strip().lower())
+        return [{"id": hit[0], "name": hit[1]}] if hit else []
+
+    def fake_neighbors(artist_id, max_tracks=100, include_groups="", market="US", refresh_cache=False):
+        spotify_calls.append(artist_id)
+        if artist_id == "artist-taylor":
+            return {"artist-drake": {**hidden, "neighbor_name": "Drake"}}
+        return {}
+
+    from drake_number import cli
+
+    def no_images(*a, **k):  # no Spotify in tests: exercise the no-images fallback
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(cli, "_enrich_path_with_images", no_images)
+    monkeypatch.setattr(api, "search_artist", fake_search)
+    monkeypatch.setattr(api, "get_artist_neighbors", fake_neighbors)
+    api._game_state.update(game=None, built_at=0.0)
+    api._distance_tables.clear()
+    api._verify_misses.clear()
+    client = TestClient(api.app)
+
+    start = client.post("/api/game/start", json={"mode": "custom", "source_name": "taylor", "target_name": "rihanna"}).json()
+    assert start["puzzle"]["par"] == 4  # mock data: Taylor-Kendrick-Drake-Weeknd-Rihanna
+    run_id = start["run_id"]
+
+    # Made-up guess: checked once, rejected, and not checked again.
+    assert client.post("/api/game/guess", json={"run_id": run_id, "guess": "Nobody"}).status_code == 400
+    n = len(spotify_calls)
+    assert client.post("/api/game/guess", json={"run_id": run_id, "guess": "Nobody"}).status_code == 400
+    assert len(spotify_calls) == n
+
+    ok = client.post("/api/game/guess", json={"run_id": run_id, "guess": "Drake"}).json()
+    assert ok["verified"] == {"artist_name": "Drake", "track_name": "Hidden Song"}
+    assert ok["hops"][0]["track_name"] == "Hidden Song"
+
+    # The song was saved both ways, so Drake numbers know it now.
+    assert "artist-drake" in store.get_artist_neighbors(
+        artist_id="artist-taylor", include_groups=api._VERIFY_STORE_GROUPS, max_tracks=0, market="US")
+    dn = client.get("/api/drake-number/artist-taylor", params={"target": "artist-drake"}).json()
+    assert dn["drake_number"] == 1
+
+    # A path finder result that came back longer gets the shorter known route instead.
+    stale = {"source": {"id": "artist-taylor", "name": "Taylor Swift"},
+             "target": {"id": "artist-drake", "name": "Drake"}, "steps": 2, "path": [], "stats": {}}
+    better = asyncio.run(api._with_known_route(stale))
+    assert better["steps"] == 1 and better["shorter_route_from_cache"] is True
+    assert better["path"][0]["track_name"] == "Hidden Song"
+    api._game_state.update(game=None, built_at=0.0)
+    api._distance_tables.clear()

@@ -223,11 +223,15 @@ class DistanceTable:
         steps: List[Dict[str, str]] = []
         while self.parent[v] != -1:
             p, pos = self.parent[v], self.parent_edge[v]
+            t = g._edge_tracks[pos]
             steps.append(
                 {
                     "artist_name": g._names[v],
-                    "via_track_name": g._track_names[g._edge_tracks[pos]],
+                    "via_track_name": g._track_names[t],
                     "next_artist_name": g._names[p],
+                    "track_id": g._track_ids[t],
+                    "artist_id": g.artist_id(v),
+                    "next_artist_id": g.artist_id(p),
                 }
             )
             v = p
