@@ -37,12 +37,13 @@ import unicodedata
 from bisect import bisect_left
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional
 
 from .graph import ArtistGraph
 
 TIME_LIMIT_SECONDS = 90
 BASE_POINTS = 1000
+NEW_ROUTE_BONUS = 250  # beat the shortest route we knew about
 EXTRA_HOP_PENALTY = 200
 MAX_TIME_BONUS = 300
 MAX_RARITY_PER_HOP = 100
@@ -86,6 +87,7 @@ class Run:
     started_at: float
     hops: List[Hop] = field(default_factory=list)
     finished: bool = False
+    verifications: int = 0  # live Spotify checks used on guesses we didn't know
 
     @property
     def current_id(self) -> str:
@@ -94,6 +96,15 @@ class Run:
 
 class GameError(ValueError):
     pass
+
+
+class UnknownLink(GameError):
+    """The guess isn't linked in our graph; the API may check it live."""
+
+    def __init__(self, message: str, *, current_id: str, guess: str):
+        super().__init__(message)
+        self.current_id = current_id
+        self.guess = guess
 
 
 class Game:
@@ -255,7 +266,11 @@ class Game:
         assert u is not None
         v = self._resolve_neighbor(u, guess)
         if v is None:
-            raise GameError(f"No song found with {g.name(u)} and {guess.strip()}. Try someone else.")
+            raise UnknownLink(
+                f"No song found with {g.name(u)} and {guess.strip()}. Try someone else.",
+                current_id=run.current_id,
+                guess=guess,
+            )
         pos = g.edge(u, v)
         assert pos is not None
         track_id, track_name = g.edge_track(pos)
@@ -273,6 +288,11 @@ class Game:
             run.hops.append(Hop(run.puzzle.target_id, run.puzzle.target_name, tid, tname, self._popularity(tid)))
             run.finished = True
         return hop
+
+    def credit_time(self, run_id: str, seconds: float) -> None:
+        """Give back time the player spent waiting on a live check."""
+        run = self.get_run(run_id)
+        run.started_at += max(0.0, seconds)
 
     def undo(self, run_id: str) -> None:
         run = self.get_run(run_id)
@@ -309,23 +329,30 @@ class Game:
         left = self.seconds_left(run)
 
         rarity = [rarity_points(h.popularity) for h in run.hops]
+        # The player found a route shorter than the one we knew when the puzzle
+        # was made (or one where we knew none). Their songs were checked, so it's real.
+        beat = reached and (p.par is None or hops < p.par)
+        best = hops if beat else p.par
         if reached:
-            extra = max(0, hops - (p.par or hops))
+            extra = max(0, hops - (best or hops))
             points = {
                 "base": BASE_POINTS,
                 "extra_hops": -EXTRA_HOP_PENALTY * extra,
                 "time_bonus": round(MAX_TIME_BONUS * left / p.time_limit),
                 "rarity": sum(rarity),
+                "new_route": NEW_ROUTE_BONUS if beat else 0,
             }
         else:
-            points = {"base": 0, "extra_hops": 0, "time_bonus": 0, "rarity": 0}
+            points = {"base": 0, "extra_hops": 0, "time_bonus": 0, "rarity": 0, "new_route": 0}
         total = max(0, sum(points.values()))
 
         optimal = self.graph.bfs_from(p.target_id).path(p.source_id) or []
         result = {
             "reached": reached,
             "hops": hops,
-            "par": p.par,
+            "par": best,
+            "old_par": p.par,
+            "beat_par": beat,
             "seconds_left": round(left),
             "points": points,
             "score": total,
@@ -358,4 +385,10 @@ def share_text(p: Puzzle, result: Dict) -> str:
     dots = "\U0001f7e2" * min(result["hops"], p.par or result["hops"]) + "\U0001f7e1" * max(
         0, result["hops"] - (p.par or result["hops"])
     )
+    if result.get("beat_par"):
+        was = f"was {p.par}" if p.par is not None else "we had none"
+        return (
+            f"{head}\n\U0001f3c6 {result['hops']} steps, a shorter route than we knew ({was})"
+            f" \u00b7 {result['seconds_left']}s left \u00b7 {result['score']} pts"
+        )
     return f"{head}\n{dots} {result['hops']} steps (best {p.par}) \u00b7 {result['seconds_left']}s left \u00b7 {result['score']} pts"

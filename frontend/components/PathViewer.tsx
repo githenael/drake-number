@@ -344,6 +344,9 @@ export default function PathViewer({ result, isLoading = false }: PathViewerProp
         <h3 className="path-title">
           Path Found ({result.steps} step{result.steps !== 1 ? 's' : ''})
         </h3>
+        {(result as { shorter_route_from_cache?: boolean }).shorter_route_from_cache && (
+          <p className="path-note">Shorter than a fresh search found: game players discovered this route.</p>
+        )}
       </div>
 
       <div className="path-timeline layout-horizontal">

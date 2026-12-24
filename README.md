@@ -85,6 +85,7 @@ Track availability varies by market. Some collaborations may be missing from Spo
 The **Game** tab turns the graph into a race. You get two artists, a daily puzzle everyone shares or two you pick, and 90 seconds to connect them. Each turn you name an artist who made a song with the last one in your chain.
 
 - **Scoring:** reaching the target is worth 1,000. Each hop over par (the true shortest path) costs 200. Unused time is worth up to 300. Each song adds up to 100 for rarity (100 minus its Spotify popularity), so a deep cut scores more than a hit.
+- **Shorter routes:** if you name an artist the game doesn't link to the current one, it checks Spotify for a song between them (the wait doesn't count against your time). A real song gets saved, and if your route beats the best one we knew, you get +250 and it becomes the best route for the game, Drake numbers and Path finder.
 - **Results:** at the end you see your chain next to the shortest one, plus a share card (🟢🟢🟢 3 steps (best 3) · 47s left · 1,392 pts).
 - **Daily puzzle:** picked deterministically from the date (a SHA-256 seeds the RNG), from well-connected artists 2–4 hops apart. No storage needed, and everyone gets the same pair.
 - **Server-side rules:** each guess is checked against the current artist's collaborators (one CSR slice, then a binary search to confirm the edge). The server keeps the clock and the chain, so neither the time limit nor the score can be faked. Runs live in a bounded LRU (`OrderedDict`), and autocomplete is a binary search into a sorted list of normalized names.

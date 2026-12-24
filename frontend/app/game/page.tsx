@@ -28,11 +28,13 @@ interface Puzzle {
 }
 interface ChainStep { artist_name: string; track_name: string; rarity: number }
 interface RunPayload { run_id: string; puzzle: Puzzle; seconds_left: number; chain: ChainStep[]; finished: boolean }
-interface GuessPayload { hop: ChainStep & { artist_id: string }; hops?: (ChainStep & { artist_id: string })[]; reached: boolean; seconds_left: number }
+interface GuessPayload { hop: ChainStep & { artist_id: string }; hops?: (ChainStep & { artist_id: string })[]; verified?: { artist_name: string; track_name: string } | null; reached: boolean; seconds_left: number }
 interface Result {
   reached: boolean;
   hops: number;
   par: number | null;
+  old_par?: number | null;
+  beat_par?: boolean;
   seconds_left: number;
   points: Record<string, number>;
   score: number;
@@ -112,6 +114,8 @@ export default function GamePage() {
   const [chain, setChain] = useState<ChainStep[]>([]);
   const [guess, setGuess] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [copied, setCopied] = useState(false);
@@ -137,7 +141,7 @@ export default function GamePage() {
   }, [run, result, finish]);
 
   const start = async () => {
-    setError(null); setResult(null); setChain([]); setGuess(''); setCopied(false);
+    setError(null); setNotice(null); setResult(null); setChain([]); setGuess(''); setCopied(false);
     try {
       const body = mode === 'custom'
         ? { mode, source_id: customA?.id, target_id: customB?.id, source_name: textA, target_name: textB }
@@ -153,14 +157,20 @@ export default function GamePage() {
 
   const submitGuess = async (value: string) => {
     if (!run || !value.trim()) return;
-    setError(null);
+    setError(null); setNotice(null);
+    // A guess we don't know gets checked on Spotify, which can take a few seconds.
+    const slow = setTimeout(() => setChecking(true), 600);
     try {
       const g = await post<GuessPayload>('/api/game/guess', { run_id: run.run_id, guess: value });
+      deadline.current = Date.now() + g.seconds_left * 1000; // the server gives back time spent checking
+      if (g.verified) setNotice(`New song unlocked: "${g.verified.track_name}". We didn't know about this one, so it's now in the game.`);
       setChain((c) => [...c, ...(g.hops ?? [g.hop])]);
       setGuess('');
       if (g.reached) finish(run.run_id);
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      clearTimeout(slow); setChecking(false);
     }
   };
 
@@ -189,12 +199,16 @@ export default function GamePage() {
       {result && (
         <section className="card">
           <h2>{result.reached ? `You made it! ${result.score} points` : 'Out of time'}</h2>
+          {result.beat_par && (
+            <p className="beat">🏆 You found a shorter route than we knew{result.old_par != null ? ` (ours was ${result.old_par} steps)` : ''}. It&apos;s now the best route for everyone.</p>
+          )}
           {result.reached && (
             <ul className="points">
               <li>Reached {run?.puzzle.target.name} <b>+{result.points.base}</b></li>
               {result.points.extra_hops < 0 && <li>{result.hops - (result.par ?? result.hops)} more step(s) than the best route <b>{result.points.extra_hops}</b></li>}
               <li>Time left ({result.seconds_left}s) <b>+{result.points.time_bonus}</b></li>
               <li>Lesser-known songs <b>+{result.points.rarity}</b></li>
+              {result.points.new_route > 0 && <li>Shorter route than ours <b>+{result.points.new_route}</b></li>}
             </ul>
           )}
           {result.chain.length > 0 && (
@@ -273,6 +287,8 @@ export default function GamePage() {
         </section>
       )}
 
+      {checking && <p className="checking">Checking Spotify for that song…</p>}
+      {notice && <p className="notice">{notice}</p>}
       {error && <p className="error" role="alert">{error}</p>}
 
       <style jsx>{`
@@ -291,6 +307,9 @@ export default function GamePage() {
         .primary:disabled { background: #ccc; cursor: not-allowed; }
         .ghost { padding: 0.5rem 1rem; background: none; border: 1px solid #ccc; border-radius: 6px; cursor: pointer; }
         .goal { font-size: 1.15rem; display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; }
+        .beat { background: #fff6d6; border: 1px solid #f1d27a; border-radius: 6px; padding: 0.6rem 0.75rem; }
+        .notice { background: #e8f7ee; border: 1px solid #a6e0bd; color: #17603a; border-radius: 6px; padding: 0.75rem 1rem; }
+        .checking { color: #666; font-style: italic; }
         .now { margin: 0.75rem 0 0.5rem; color: #444; }
         .par { margin-left: auto; color: #666; font-size: 0.9rem; }
         .timer { position: relative; height: 10px; background: #e3e3e3; border-radius: 99px; margin: 1rem 0 1.25rem; }
