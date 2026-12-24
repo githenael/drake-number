@@ -181,11 +181,12 @@ class Game:
         for _ in range(40):
             s = rng.choice(self.pool)
             table = g.bfs_from(g.artist_id(s))
-            # Every distance has the same chance of each pair. Favoring one distance
-            # made the few pairs at that distance come up again and again.
             options = [v for v in self.pool if 2 <= table.dist[v] <= 4]
             if options:
-                t = rng.choice(options)
+                # Most famous pairs are two songs apart. Pick a longer route half the time,
+                # as long as there are enough of them not to repeat.
+                longer = [v for v in options if table.dist[v] > 2]
+                t = rng.choice(longer if len(longer) >= 5 and rng.random() < 0.5 else options)
                 return Puzzle(
                     puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), table.dist[t]
                 )
