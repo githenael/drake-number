@@ -95,6 +95,22 @@
       ],
       "album_cover_url": "https://example.com/cover4.jpg",
       "popularity": 55
+    },
+    "track-hidden": {
+      "track_id": "track-hidden",
+      "track_name": "Hidden Song",
+      "artists": [
+        {
+          "id": "artist-taylor",
+          "name": "Taylor Swift"
+        },
+        {
+          "id": "artist-rihanna",
+          "name": "Rihanna"
+        }
+      ],
+      "album_cover_url": "https://example.com/cover-hidden.jpg",
+      "popularity": 15
     }
   },
   "neighbors": {
@@ -154,6 +170,25 @@
         "track_name": "Love Me",
         "cover_url": "https://example.com/cover4.jpg",
         "neighbor_name": "The Weeknd"
+      }
+    }
+  },
+  "hidden_neighbors": {
+    "_comment": "Only served when MOCK_HIDDEN_LINKS=1. A real song the game's cache doesn't know, for end-to-end tests of the live check.",
+    "artist-taylor": {
+      "artist-rihanna": {
+        "track_id": "track-hidden",
+        "track_name": "Hidden Song",
+        "cover_url": "https://example.com/cover-hidden.jpg",
+        "neighbor_name": "Rihanna"
+      }
+    },
+    "artist-rihanna": {
+      "artist-taylor": {
+        "track_id": "track-hidden",
+        "track_name": "Hidden Song",
+        "cover_url": "https://example.com/cover-hidden.jpg",
+        "neighbor_name": "Taylor Swift"
       }
     }
   }

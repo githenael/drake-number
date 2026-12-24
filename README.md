@@ -125,3 +125,24 @@ Against the real API, nodes expanded is the cost that matters: each expansion is
 ## License
 
 MIT
+
+## All shortest routes, as a tree
+
+Path finder and the game's results draw **every equally short route** the cache knows as a branching tree of songs. Each song is a node showing the artists on it, and two songs connect when they share an artist. Tap a song to highlight only the routes through it.
+
+`GET /api/routes?source=&target=` answers from the precomputed BFS: a song u→v is on a shortest route exactly when `dist[v] == dist[u] − 1`. It walks forward from the source one level at a time, counts the routes with a DP (the count can grow exponentially, so they're never listed out), and keeps up to 8 songs per step without letting any branch dead-end.
+
+## Browser tests
+
+Playwright plays the game in a real browser, at desktop and phone sizes, against the real API running on mock artist data (`tests/fixtures/mock_data.json`). No Spotify calls. One extra "hidden" song in the mock data tests the live Spotify check.
+
+```bash
+pip install -e .
+cd frontend && npm ci && npx playwright install chromium
+npx playwright test --project=game-desktop --project=game-mobile   # starts the API and site for you
+npx playwright show-report                                         # screenshots, videos and traces of failures
+```
+
+- **On every PR and push to main**, `.github/workflows/e2e.yml` runs these tests and uploads the report.
+- **After each production deploy, and daily**, `.github/workflows/smoke.yml` runs read-only checks on the live site (`tests/smoke.spec.ts`).
+- To run the smoke checks yourself: `SMOKE_BASE_URL=https://drake-number.vercel.app npx playwright test --project=smoke`.

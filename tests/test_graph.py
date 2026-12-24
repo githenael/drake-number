@@ -120,3 +120,56 @@ def test_drake_number_endpoint(monkeypatch):
 
     missing = TestClient(api.app).get("/api/drake-number/zzz", params={"target": "d"}).json()
     assert missing["drake_number"] is None
+
+
+def _diamond():
+    """A - B - D and A - C - D (two 2-step routes), plus D - E, and a long detour A - F - G - D."""
+    from drake_number.graph import ArtistGraph
+
+    def e(name, track, tid):
+        return {"neighbor_name": name, "track_name": track, "track_id": tid}
+
+    maps = {
+        "A": {"B": e("B", "ab", "1"), "C": e("C", "ac", "2"), "F": e("F", "af", "7")},
+        "B": {"A": e("A", "ab", "1"), "D": e("D", "bd", "3")},
+        "C": {"A": e("A", "ac", "2"), "D": e("D", "cd", "4")},
+        "D": {"B": e("B", "bd", "3"), "C": e("C", "cd", "4"), "E": e("E", "de", "5"), "G": e("G", "gd", "9")},
+        "E": {"D": e("D", "de", "5")},
+        "F": {"A": e("A", "af", "7"), "G": e("G", "fg", "8")},
+        "G": {"F": e("F", "fg", "8"), "D": e("D", "gd", "9")},
+    }
+    for a, ns in maps.items():
+        for b in ns:
+            ns[b]["neighbor_name"] = b
+    return ArtistGraph.from_neighbor_maps(maps)
+
+
+def test_routes_finds_every_shortest_route_as_a_dag():
+    g = _diamond()
+    r = g.bfs_from("E").routes("A")
+    assert r["steps"] == 3 and r["route_count"] == 2
+    assert {s["track_name"] for s in r["songs"]} == {"ab", "ac", "bd", "cd", "de"}  # no detour songs
+    by_step = {}
+    for s in r["songs"]:
+        by_step.setdefault(s["step"], set()).add(s["track_name"])
+    assert by_step == {0: {"ab", "ac"}, 1: {"bd", "cd"}, 2: {"de"}}
+    names = {s["id"]: s["track_name"] for s in r["songs"]}
+    pairs = {(names[l["from"]], names[l["to"]], l["via"]) for l in r["links"]}
+    assert pairs == {("ab", "bd", "B"), ("ac", "cd", "C"), ("bd", "de", "D"), ("cd", "de", "D")}
+    assert r["source"]["name"] == "A" and r["target"]["name"] == "E" and not r["truncated"]
+
+
+def test_routes_cap_keeps_every_branch_alive():
+    g = _diamond()
+    r = g.bfs_from("E").routes("A", max_songs_per_step=1)
+    assert r["truncated"] and r["route_count"] == 2
+    # One song per step, and each kept song still leads to the next step.
+    steps = sorted(s["step"] for s in r["songs"])
+    assert steps == [0, 1, 2]
+    assert len(r["links"]) == 2
+
+
+def test_routes_unknown_or_same_artist():
+    g = _diamond()
+    assert g.bfs_from("E").routes("nobody") is None
+    assert g.bfs_from("E").routes("E")["steps"] == 0

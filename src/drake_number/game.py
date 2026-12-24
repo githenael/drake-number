@@ -29,6 +29,7 @@ so every rule is unit-testable:
 from __future__ import annotations
 
 import hashlib
+import os
 import random
 import re
 import secrets
@@ -41,7 +42,7 @@ from typing import Callable, Dict, List, Optional
 
 from .graph import ArtistGraph
 
-TIME_LIMIT_SECONDS = 90
+TIME_LIMIT_SECONDS = int(os.getenv("GAME_TIME_LIMIT_SECONDS", "90"))
 BASE_POINTS = 1000
 NEW_ROUTE_BONUS = 250  # beat the shortest route we knew about
 EXTRA_HOP_PENALTY = 200
@@ -366,6 +367,8 @@ class Game:
                 for h, r in zip(run.hops, rarity)
             ],
             "optimal": optimal,
+            # Every equally short route, as a tree of songs (see DistanceTable.routes).
+            "routes": self.graph.bfs_from(p.target_id).routes(p.source_id),
         }
         result["share"] = share_text(p, result)
         return result

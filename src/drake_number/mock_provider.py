@@ -127,7 +127,10 @@ def get_artist_neighbors(
     fixture = _load_fixture()
     neighbors_data = fixture.get("neighbors", {})
     
-    artist_neighbors = neighbors_data.get(artist_id, {})
+    artist_neighbors = dict(neighbors_data.get(artist_id, {}))
+    if os.getenv("MOCK_HIDDEN_LINKS") == "1":
+        # Songs "Spotify" has but the game's cache doesn't, for testing live checks.
+        artist_neighbors.update(fixture.get("hidden_neighbors", {}).get(artist_id, {}))
     result: Dict[str, Dict[str, Any]] = {}
     
     for neighbor_id, neighbor_info in artist_neighbors.items():
