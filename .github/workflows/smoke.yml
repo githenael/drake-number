@@ -4,6 +4,15 @@ name: Live site smoke test
 on:
   deployment_status:
   workflow_dispatch:
+    inputs:
+      warm:
+        description: "Run a few real searches first and check the game picks them up"
+        type: boolean
+        default: false
+      expect_saved:
+        description: "Fail if no saved artists (use after the volume is set up)"
+        type: boolean
+        default: true
   schedule:
     - cron: "17 14 * * *"
 
@@ -14,7 +23,7 @@ jobs:
       (github.event.deployment_status.state == 'success' &&
        github.event.deployment.environment == 'Production')
     runs-on: ubuntu-24.04  # Playwright 1.57 does not support 26.04 yet
-    timeout-minutes: 15
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: frontend
@@ -33,6 +42,9 @@ jobs:
           CI: "true"
           SMOKE_BASE_URL: https://drake-number.vercel.app
           SMOKE_API_URL: https://drake-number-production.up.railway.app
+          SMOKE_WARM: ${{ inputs.warm && '1' || '0' }}
+          # After deploys and daily: fail if the volume lost the saved artists.
+          SMOKE_EXPECT_SAVED: ${{ (github.event_name != 'workflow_dispatch' || inputs.expect_saved) && '1' || '0' }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
