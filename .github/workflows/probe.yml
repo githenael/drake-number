@@ -1,0 +1,10 @@
+name: Probe (temporary)
+on: { push: { branches: [tmp/mb-probe] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install requests && python -u probe.py
