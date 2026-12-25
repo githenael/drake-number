@@ -60,11 +60,19 @@ def load(path: Path = KEY_FILE, total: int = PAIRS) -> List[Pair]:
     return ranked[: max(0, total - len(direct))] + direct
 
 
+# Pairs the site once got wrong, scored every time.
+PINNED = (frozenset(("Jorjiana", "Remi Wolf")), frozenset(("Dominic Fike", "BTS")))
+
+
 def sample(pairs: List[Pair], size: int, day: int) -> List[Pair]:
-    """A different ``size`` pairs each day, in turn, always with the first one."""
-    rest = pairs[1:]
-    start = day * (size - 1) % len(rest)
-    return pairs[:1] + (rest + rest)[start:start + min(size - 1, len(rest))]
+    """A different ``size`` pairs each day, in turn: the pinned ones, then half two songs apart and half one."""
+    pinned = [p for p in pairs if frozenset(p[:2]) in PINNED]
+    picked = list(pinned)
+    for songs, count in ((2, size // 2 - len(pinned)), (1, size - size // 2)):
+        rest = [p for p in pairs if p.songs == songs and p not in pinned]
+        start = day * count % len(rest)
+        picked += (rest + rest)[start:start + min(count, len(rest))]
+    return picked
 
 
 def score(pairs: List[Pair], answer: Callable[[Pair], Dict[str, Any]], log=print) -> Dict[str, Any]:

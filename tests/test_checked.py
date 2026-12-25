@@ -309,8 +309,10 @@ def test_answer_key_is_well_formed():
     assert pairs == answer_key.load()
     assert pairs[0][:3] == ("Jorjiana", "Remi Wolf", 2)
     nights = [answer_key.sample(pairs, 60, day) for day in range(4)]
-    assert all(len(n) == 60 and n[0] == pairs[0] for n in nights)
-    assert {p for n in nights for p in n} == set(pairs)
+    for night in nights:
+        assert len(set(night)) == 60 and sum(p.songs == 2 for p in night) == 30
+        assert {frozenset(p[:2]) for p in night[:2]} == set(answer_key.PINNED)
+    assert {p for night in nights for p in night} == set(pairs)
 
 
 def test_score_counts_longer_answers_and_errors_as_misses():

@@ -3,7 +3,7 @@ name: Accuracy check
 # Scores the site against songs we know exist (data/answer_key.txt).
 # Uses MusicBrainz and saved songs only, never Spotify.
 # - Pull requests that change how answers are found: this branch's code.
-#   60 pairs in turn, always starting with the first reported mistake. MusicBrainz
+#   60 pairs in turn, half of them two songs apart. MusicBrainz
 #   is slow to answer, and all 200 took over two hours.
 # - Every night: the live site, the same way.
 on:
@@ -41,19 +41,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -e .
-      # Reads from earlier runs, so MusicBrainz isn't asked for the same artists every time.
-      - if: env.LIVE == ''
-        uses: actions/cache/restore@v4
-        with:
-          path: .accuracy
-          key: accuracy-${{ hashFiles('src/drake_number/musicbrainz.py', 'src/drake_number/checked.py') }}-${{ github.run_id }}
-          restore-keys: accuracy-${{ hashFiles('src/drake_number/musicbrainz.py', 'src/drake_number/checked.py') }}-
       - run: mkdir -p .accuracy
       - run: python -m drake_number.answer_key ${LIVE:+--url "$LIVE"} --sample 60 --floor "$FLOOR" --report .accuracy/report.md
       - if: always()
         run: cat .accuracy/report.md >> "$GITHUB_STEP_SUMMARY" || true
-      - if: always() && env.LIVE == ''
-        uses: actions/cache/save@v4
-        with:
-          path: .accuracy
-          key: accuracy-${{ hashFiles('src/drake_number/musicbrainz.py', 'src/drake_number/checked.py') }}-${{ github.run_id }}
