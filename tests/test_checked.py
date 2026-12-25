@@ -201,6 +201,10 @@ def test_a_renamed_artist_beats_a_namesake(turn_on, monkeypatch):
     fake.renamed = [{"id": "m-namesake", "name": "Miley Cyrus", "aliases": []},
                     {"id": "m-real", "name": "MILEY", "aliases": [{"name": "Miley Cyrus"}]}]
     assert turn_on(fake).find_by_name("Miley Cyrus", 5) == "mb:m-real"
+    # The search returns ten people at most, and the right one may not be among them.
+    fake.renamed = [{"id": "m-stranger", "name": "Miley", "aliases": []}]
+    assert turn_on(fake).find_by_name("MILEY", 5) == "mb:m-real"
+    assert turn_on(FakeMusicBrainz(down=True)).find_by_name("MILEY", 5) == "mb:m-real"
 
 
 def test_a_match_by_name_alone_is_never_called_checked(turn_on):

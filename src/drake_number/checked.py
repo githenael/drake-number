@@ -288,17 +288,23 @@ class Reader:
     def find_by_name(self, name: str, seconds: float) -> Optional[str]:
         """The ``mb:`` id for an artist's name, preferring the one we have the most songs for."""
         data = current()
-        ids = [m for m, a in data.artists.items() if mb.plain(a["name"]) == mb.plain(name) and a["spotify"]]
-        if len(ids) != 1:
-            found = self._pool.submit(self._named, name).result(timeout=seconds)
-            ids = [a["id"] for a in found]
+        ids = [m for m, a in data.artists.items() if mb.plain(a["name"]) == mb.plain(name)]
+        if len(ids) == 1 and data.artists[ids[0]]["spotify"]:
+            return mb.PREFIX + ids[0]
+        try:
+            found = {a["id"]: a for a in self._pool.submit(self._named, name).result(timeout=seconds)}
+        except Exception:
             if not ids:
-                return None
-            degree = data.degrees()
-            ids.sort(key=lambda m: -degree[m])  # keeps the search's order for equals
-            best = next(a for a in found if a["id"] == ids[0])
-            self._remember(best["id"], best["name"], [])
-        return mb.PREFIX + ids[0]
+                raise
+            found = {}  # MusicBrainz is busy, but we know someone with that name
+        ids += [m for m in found if m not in ids]
+        if not ids:
+            return None
+        degree = data.degrees()
+        best = max(ids, key=lambda m: degree[m])  # the first of equals
+        if best not in data.artists:
+            self._remember(best, found[best]["name"], [])
+        return mb.PREFIX + best
 
     def songs_with_names(self, artist_id: str, names: Iterable[str], seconds: float) -> None:
         """Look for an artist's songs with people we only know from Spotify, by name."""
