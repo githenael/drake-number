@@ -22,10 +22,11 @@ from slowapi.errors import RateLimitExceeded
 
 from . import checked, musicbrainz
 from .config import Config, ConfigError, init_config, get_config
-from .graph import ArtistGraph, DistanceTable
+from .graph import ArtistGraph
 from . import game as game_mod
 from .mock_provider import get_artist_neighbors, search_artist  # sample data
 from .storage_factory import get_neighbor_store, init_storage
+from .world import World
 
 
 # Lifespan context manager for startup/shutdown events
@@ -175,8 +176,6 @@ async def health(request: Request):
 
 
 DRAKE_ID = "3TVXtAsR1Inumwj472S9r4"
-_distance_tables: "OrderedDict[str, tuple]" = OrderedDict()  # target id -> (graph, DistanceTable)
-_distance_lock = asyncio.Lock()
 
 
 def _is_mock() -> bool:
@@ -186,68 +185,51 @@ def _is_mock() -> bool:
         return False
 
 
-def _graph() -> ArtistGraph:
+def _world() -> World:
     """Every collaboration Path finder knows."""
-    return ArtistGraph.from_neighbor_maps(_game_neighbor_maps()) if _is_mock() else checked.graph()
+    if not _is_mock():
+        return checked.world()
+    data = musicbrainz.Collaborations()  # the sample data, in the same shape
+    for a, neighbors in _game_neighbor_maps().items():
+        data.artists.setdefault(a, {"name": a, "spotify": [a], "read": None})
+        for b, info in neighbors.items():
+            data.artists.setdefault(b, {"name": b, "spotify": [b], "read": None})["name"] = info["neighbor_name"]
+            data.pairs[musicbrainz._pair(a, b)] = {"song": info["track_name"], "recording": info["track_id"], "artists": 2}
+    return World.from_collaborations(data)
 
 
-async def _distance_table(target_id: str) -> DistanceTable:
-    """Precomputed BFS from ``target_id``, redone only when new songs are found."""
-    async with _distance_lock:
-        graph = await run_in_threadpool(_graph)
-        entry = _distance_tables.get(target_id)
-        if entry and entry[0] is graph:
-            return entry[1]
-        table = await run_in_threadpool(graph.bfs_from, target_id)
-        _distance_tables[target_id] = (graph, table)
-        while len(_distance_tables) > 50:
-            _distance_tables.popitem(last=False)
-        return table
-
-
-def _graph_id(artist_id: str) -> str:
-    """The graph's own id for any id of an artist."""
-    found = None if _is_mock() else checked.known(artist_id)
-    return found["id"] if found else artist_id
+def _routes(source_id: str, target_id: str) -> Optional[Dict[str, Any]]:
+    """Every shortest route between two artists, drawn as a map of songs, or None."""
+    w = _world()
+    source, target = w.index(source_id), w.index(target_id)
+    found = w.routes(source, target) if source is not None and target is not None else None
+    return w.draw(found) if found else None
 
 
 @app.get("/api/drake-number/{artist_id}")
 async def drake_number(artist_id: str, target: str = Query(DRAKE_ID)):
-    """O(1) lookup of an artist's distance to ``target`` (Drake by default).
-
-    Answers from a single-source BFS over every collaboration we know, so it
-    asks nobody else. Artists we haven't reached yet come back with
-    ``drake_number: null``; /api/compute looks further.
-    """
-    table = await _distance_table(_graph_id(target))
-    g = table.graph
+    """An artist's distance to ``target`` (Drake by default), from what we know already."""
+    w = await run_in_threadpool(_world)
+    found = await run_in_threadpool(_routes, artist_id, target)
     return {
         "artist_id": artist_id,
         "target_id": target,
-        "drake_number": table.distance(_graph_id(artist_id)),
-        "path": table.path(_graph_id(artist_id)),
-        "graph": {"artists": len(g), "collaborations": g.edge_count},
-        # Artists saved from searches, apart from the data that ships with the app.
+        "drake_number": found["steps"] if found else None,
+        "path": found["path"] if found else None,
+        "graph": {"artists": max(len(w), w.about["artists"]), "collaborations": w.about["pairs"] + w.extra_pairs,
+                  "exported": w.about["exported"], "complete": w.complete},
+        # Artists saved from searches, apart from the data we start with.
         "saved_artists": await run_in_threadpool(checked.saved_artists),
     }
 
 
 @app.get("/api/routes")
-async def routes(
-    source: str = Query(..., max_length=64),
-    target: str = Query(..., max_length=64),
-    max_songs_per_step: int = Query(6, ge=1, le=20),
-):
-    """Every shortest route we know between two artists, as a tree of songs.
-
-    Path finder calls this after a search to draw all the equally short routes,
-    not just one.
-    """
-    table = await _distance_table(_graph_id(target))
-    result = table.routes(_graph_id(source), max_songs_per_step=max_songs_per_step)
-    if result is None:
+async def routes(source: str = Query(..., max_length=64), target: str = Query(..., max_length=64)):
+    """Every shortest route we know between two artists, as a map of songs. The best one is ``path``."""
+    found = await run_in_threadpool(_routes, source, target)
+    if not found:
         raise HTTPException(status_code=404, detail="No known route between those artists yet.")
-    return result
+    return found
 
 
 # ----- Six Degrees game -----------------------------------------------------
@@ -455,9 +437,8 @@ async def _verify_link(current_id: str, current_name: str, guess: str) -> Option
 
 
 def _forget_cached_graphs() -> None:
-    """A new collaboration was saved: rebuild the game, Drake numbers and known routes."""
+    """A new collaboration was saved: rebuild the game."""
     _game_state["built_at"] = 0.0
-    _distance_tables.clear()
 
 
 @app.post("/api/game/guess")
@@ -627,6 +608,11 @@ async def compute_path(request: Request, body: ComputeRequest):
             del _searching[visitor]
 
 
+async def _best(source: Dict[str, Any], target: Dict[str, Any]) -> list:
+    found = await run_in_threadpool(_routes, source["id"], target["id"])
+    return found["path"] if found else []
+
+
 async def _find_route(body: ComputeRequest, started: float) -> Any:
     try:
         source, target = await asyncio.gather(_artist(body.source), _artist(body.target))
@@ -641,14 +627,15 @@ async def _find_route(body: ComputeRequest, started: float) -> Any:
         return _problem(400, "SAME_ARTIST", "Those are the same artist. Pick two different ones.")
 
     reader = None if _is_mock() else checked.reader()
-    path = (await _distance_table(target["id"])).path(source["id"]) or []
+    path = await _best(source, target)
     if reader and len(path) != 1:
         check = await run_in_threadpool(reader.check, source["id"], target["id"])
-        if check:  # for a two-song answer, only a song together could be shorter
+        settled = path and (await run_in_threadpool(reader.coverage, source, target, len(path)))["checked"]
+        if check and not settled:  # for a two-song answer, only a song together could be shorter
             event = check.direct if len(path) == 2 else check.done
             limit = KNOWN_SECONDS if path else CHECK_SECONDS
             await run_in_threadpool(event.wait, max(0.0, limit - (time.monotonic() - started)))
-            path = (await _distance_table(target["id"])).path(source["id"]) or []
+            path = await _best(source, target)
 
     result: Dict[str, Any] = {"source": source, "target": target, "steps": len(path), "path": [
         {"from_artist": step["artist_name"], "to_artist": step["next_artist_name"],
@@ -658,7 +645,8 @@ async def _find_route(body: ComputeRequest, started: float) -> Any:
     logger.info(f"route {source['name']} -> {target['name']}: {len(path) or 'none'} "
                 f"({(result.get('coverage') or {}).get('state', '-')}) in {time.monotonic() - started:.1f}s")
     if not path:
-        return _problem(404, "NO_PATH", "No route found yet", **result)
+        settled = (result.get("coverage") or {}).get("checked")
+        return _problem(404, "NO_PATH", "These two aren’t connected" if settled else "No route found yet", **result)
     return result
 
 
@@ -684,10 +672,9 @@ async def check_pair(request: Request, body: CheckRequest):
     check = await run_in_threadpool(reader.check, *ids)
     if check:
         await run_in_threadpool(check.done.wait, 90.0)
-    source, target = (_graph_id(i) for i in ids)
-    path = (await _distance_table(target)).path(source) or []
-    coverage = await run_in_threadpool(
-        reader.coverage, {"id": source, "name": body.source}, {"id": target, "name": body.target}, len(path))
+    source, target = {"id": ids[0], "name": body.source}, {"id": ids[1], "name": body.target}
+    path = await _best(source, target)
+    coverage = await run_in_threadpool(reader.coverage, source, target, len(path))
     return {"steps": len(path), "path": path, "coverage": coverage}
 
 

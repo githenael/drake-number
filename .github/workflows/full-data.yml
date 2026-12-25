@@ -1,0 +1,92 @@
+name: Every collaboration
+
+# Builds the site's collaboration data from MusicBrainz's full database export
+# (CC0) and publishes it as a release, which the site downloads by itself.
+# Pull requests build it too, but only keep it as a test artifact.
+on:
+  schedule:
+    - cron: "17 9 * * 4,0" # exports appear on Wednesdays and Saturdays
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [src/drake_number/full_data.py, .github/workflows/full-data.yml]
+  pull_request:
+    paths: [src/drake_number/full_data.py, src/drake_number/world.py, .github/workflows/full-data.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-data-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PYTHONPATH: src
+      EXPORT: https://data.metabrainz.org/pub/musicbrainz/data/fullexport
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get install -y -q lbzip2 && df -h / && nproc && free -g
+      - id: latest
+        run: echo "name=$(curl -fsSL "$EXPORT/LATEST")" >> "$GITHUB_OUTPUT"
+      # The download takes 20 minutes, so a second run on the same export skips it.
+      - id: kept
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/export
+          key: export-${{ steps.latest.outputs.name }}
+      # Straight from the download into only the tables we need: the whole export wouldn't fit.
+      - name: Download and unpack
+        if: steps.kept.outputs.cache-hit != 'true'
+        env:
+          LATEST: ${{ steps.latest.outputs.name }}
+        run: |
+          set -o pipefail
+          echo "export $LATEST"
+          mkdir -p "$RUNNER_TEMP/export"
+          curl -fsSL --retry 5 "$EXPORT/$LATEST/mbdump.tar.bz2" | lbzip2 -dc | tar -x -C "$RUNNER_TEMP/export" -f - \
+            TIMESTAMP COPYING mbdump/artist mbdump/artist_credit_name mbdump/artist_alias mbdump/recording mbdump/isrc \
+            mbdump/release mbdump/release_group mbdump/release_group_secondary_type_join mbdump/medium mbdump/track \
+            mbdump/url mbdump/l_artist_url
+          cp "$RUNNER_TEMP/export/TIMESTAMP" "$RUNNER_TEMP/export/mbdump/"
+          ls -la "$RUNNER_TEMP/export/mbdump"; df -h /
+          for t in artist recording release release_group medium track url isrc; do echo "$t: $(head -1 "$RUNNER_TEMP/export/mbdump/$t" | cut -c1-200)"; done
+      - if: steps.kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/export
+          key: export-${{ steps.latest.outputs.name }}
+      - run: pip install -q -e . && /usr/bin/time -v python -m drake_number.full_data build "$RUNNER_TEMP/export/mbdump" collaborations.zip
+      # Right answers, speed and memory. A build that fails this is never published.
+      - run: python -m drake_number.full_data check collaborations.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collaborations
+          path: collaborations.zip
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # to add the file to the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: collaborations
+      - run: |
+          gh release view collaborations >/dev/null 2>&1 || gh release create collaborations --latest=false \
+            --title "Collaboration data" \
+            --notes "Every pair of artists with a song together, built from MusicBrainz's database export (CC0) by full-data.yml. The site downloads this file by itself."
+          gh release upload collaborations collaborations.zip --clobber

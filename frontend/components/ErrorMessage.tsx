@@ -20,7 +20,7 @@ export default function ErrorMessage({ code, message, details, coverage }: Error
         };
       case 'NO_PATH':
         return {
-          title: 'No route found yet',
+          title: coverage?.checked ? 'These two aren’t connected' : 'No route found yet',
           suggestion: details || '',
         };
       case 'RATE_LIMITED':

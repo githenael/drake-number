@@ -21,30 +21,29 @@ cd frontend && npm install && npm run dev   # the site, on port 3000
 
 ## Why it's hard
 
-- **The catalog is huge and the source is slow.** MusicBrainz allows one request a second for the whole site, and a famous artist can have thousands of recordings. Reading everything isn't an option, so each request has to settle as much as possible.
-- **A missing song looks the same as no song.** An answer is only as good as what was read, so the app keeps track of that and says when it isn't sure.
-- **Names are messy.** Miley Cyrus is filed under "MILEY", and many artists share a name.
+- **A missing song looks the same as no song.** Reading only the artists someone picks can't prove a route is the shortest, or that there isn't one. So the app holds every collaboration MusicBrainz knows: about 745,000 artists and 1.9 million pairs.
+- **That has to fit in a small server and answer at once.** It takes about 200 MB, and a typical search takes about a millisecond.
+- **Names are messy.** Miley Cyrus is filed under "MILEY", many artists share a name, and people misspell them.
 
 ## Where the collaborations come from
 
-- **A data file ships with the app** (`src/drake_number/data/musicbrainz.json`), so most answers are immediate. MusicBrainz's core data is CC0.
-- **Searches fill in the rest.** Picking two artists reads what's needed about them and saves it (`src/drake_number/checked.py`).
+`.github/workflows/full-data.yml` turns MusicBrainz's full database export (7 GB, CC0) into one file of about 100 MB twice a week. It checks the file against the answer key, and publishes it as a release only if it passes. The site downloads new versions by itself.
 
-The importer (`src/drake_number/musicbrainz.py`) starts from a list of well-known artists and works outward, reading the best-connected artists first. It makes one request a second, counts only recordings with an ISRC (the code labels give commercial releases), and keeps the plainest song for each pair.
+Two artists count as connected if they're credited together on a song that came out properly: it has an ISRC (the code labels give commercial releases), or it's on an official album, single or EP. DJ mixes, bootlegs and "vs." mashups don't count.
 
-```bash
-python -m drake_number.musicbrainz --minutes 60   # picks up where it left off
-```
+Songs newer than the export are read from MusicBrainz's API when someone searches for the artists on them. It allows one request a second and is often busy, so nobody waits for it if there's a route to show, and a failed request never ends a search (`src/drake_number/checked.py`).
 
-`.github/workflows/musicbrainz.yml` runs it every Monday and opens a pull request with the new data.
+A small file that ships with the app (`src/drake_number/data/musicbrainz.json`) supplies the game, and stands in for Path finder until the full one is downloaded. `.github/workflows/musicbrainz.yml` updates it every Monday.
+
+### How a route is found
+
+`src/drake_number/world.py` grows a circle of collaborators around each artist, always the smaller one next, until they touch. That looks at a tiny part of the graph and still finds every shortest route.
+
+Several routes are often equally short. The best one is picked by how likely each collaboration is: how many songs the two made together, and how well known the next artist is. That never makes a route longer. Genres aren't used, because MusicBrainz publishes them under a non-commercial licence, and with every collaboration in memory there's no need to guess which way to look.
 
 ### How sure is an answer?
 
-A route of one or two songs depends only on the two chosen artists, so every search asks MusicBrainz: did these two make a song together, and does anyone have a song with each of them? The second question reads the smaller of the two catalogs, then asks for the other artist's songs with any of those people. Results are saved for two weeks. If the two are still far apart or not connected, it reads outward through the people around them.
-
-A search shows the best route it knows within a few seconds. The check carries on in the background, and the page updates itself.
-
-Each answer is then either **checked** or **best so far** ("at most 5 songs"). No route is never reported as final. "Checked" covers what MusicBrainz lists, not songs it has never heard of.
+An answer is **checked** when it's the shortest route through all of MusicBrainz as of the date shown. Two artists that nothing connects get a checked answer too. "Checked" covers what MusicBrainz lists, not songs it has never heard of. An artist newer than the export may get **best so far** while their songs are read, and the page updates itself.
 
 ### Accuracy check
 
@@ -55,7 +54,7 @@ python -m drake_number.answer_key                 # this code, reading MusicBrai
 python -m drake_number.answer_key --url <API URL> # a running site
 ```
 
-`.github/workflows/accuracy.yml` runs 60 of the pairs, in turn, on pull requests that change how answers are found and nightly against the live site. It fails under 90% and lists every miss. When someone finds a wrong answer, add its songs to the file.
+`.github/workflows/accuracy.yml` runs 60 of the pairs, in turn, on pull requests that change how answers are found and nightly against the live site. It fails under 90% and lists every miss. Every new data file is scored on all 200 pairs. When someone finds a wrong answer, add its songs to the file.
 
 ## The game
 

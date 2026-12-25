@@ -79,10 +79,16 @@ def turn_on(monkeypatch):
         monkeypatch.setattr(checked, "_reader", reader)
         monkeypatch.setattr(api, "_is_mock", lambda: False)
         monkeypatch.setattr(api.limiter, "enabled", False)
-        api._distance_tables.clear()
+        monkeypatch.setattr(checked, "_full", None)
+        monkeypatch.setattr(checked, "_world", (None, None))
         return reader
-    yield on
-    api._distance_tables.clear()
+    return on
+
+
+def has_pair(a, b):
+    w = checked.world()
+    i, j = w.index("mb:" + a), w.index("mb:" + b)
+    return i is not None and j is not None and w.edge(i, j) is not None
 
 
 def compute(source=JOR, target=REMI):
@@ -94,7 +100,7 @@ def test_a_route_is_found_from_musicbrainz_alone(turn_on):
     body = compute().json()
     assert body["steps"] == 2
     assert [s["track_name"] for s in body["path"]] == ["CITY OF STEEL", "Photo ID"]
-    assert body["source"] == {"id": JOR, "name": "Jorjiana", "image_url": None}
+    assert body["source"] == {"id": "mb:m-jor", "name": "Jorjiana", "image_url": None}
     assert body["coverage"]["checked"] is True
 
 
@@ -132,6 +138,7 @@ def test_someone_new_is_connected_through_the_people_around_them(turn_on):
     (3, (True, False), False), (3, (True, True), True), (4, (True, True), False), (0, (True, True), False),
 ])
 def test_what_counts_as_settled(turn_on, monkeypatch, steps, answered, settled):
+    ship(("a", "x"), ("b", "x"))
     reader = turn_on()
     monkeypatch.setattr(checked, "_answered", lambda a, b: answered)
     assert reader.coverage({"id": "mb:a"}, {"id": "mb:b"}, steps)["checked"] is settled
@@ -161,7 +168,7 @@ def test_a_catalog_too_long_to_finish_settles_nothing(turn_on):
     assert run(turn_on(FakeMusicBrainz(listed=9_000)))["state"] == "failed"
 
 
-@pytest.mark.parametrize("bad_reads, settled", [(1, True), (9, False)])
+@pytest.mark.parametrize("bad_reads, settled", [(1, True), (999, False)])
 def test_songs_lost_between_pages_are_noticed(turn_on, bad_reads, settled):
     """The second page repeats the first instead of showing the song that matters."""
     class Shuffles(FakeMusicBrainz):
@@ -175,7 +182,7 @@ def test_songs_lost_between_pages_are_noticed(turn_on, bad_reads, settled):
     more = [song(f"Other {i}", "m-remi") for i in range(130)]
     got = run(turn_on(Shuffles(solo + SONGS + more)))
     assert got["checked"] is settled
-    assert (("m-fike", "m-jor") in checked.current().pairs) is settled
+    assert has_pair("m-fike", "m-jor")  # found either way, by reading further
 
 
 def test_a_catalog_over_the_search_limit_is_read_by_year(turn_on):
@@ -189,7 +196,7 @@ def test_a_catalog_over_the_search_limit_is_read_by_year(turn_on):
     old["first-release-date"] = "2013"
     reader = turn_on(FakeMusicBrainz(many("m-jor", 700) + [old, SONGS[1]] + many("m-remi", 800)))
     assert run(reader)["checked"]
-    assert ("m-fike", "m-jor") in checked.current().pairs
+    assert has_pair("m-fike", "m-jor")
 
 
 def test_what_was_found_before_a_failure_is_kept(turn_on):
@@ -200,7 +207,7 @@ def test_what_was_found_before_a_failure_is_kept(turn_on):
             return super().fetch(path, **params)
 
     assert run(turn_on(Breaks(listed=150)))["checked"] is False
-    assert ("m-fike", "m-jor") in checked.current().pairs
+    assert has_pair("m-fike", "m-jor")
 
 
 def test_checks_are_saved_and_redone_when_old(turn_on, monkeypatch):
@@ -215,7 +222,7 @@ def test_checks_are_saved_and_redone_when_old(turn_on, monkeypatch):
 
 def test_an_artist_musicbrainz_lacks_is_named(turn_on):
     got = run(turn_on(), JOR, "x" * 22)
-    assert got == {"checked": False, "state": "not_listed", "missing": ["B"]}
+    assert got == {"checked": False, "state": "not_listed", "missing": ["B"], "as_of": ""}
 
 
 @pytest.mark.parametrize("recording, counts", [
@@ -253,13 +260,14 @@ def test_an_old_guess_at_who_someone_is_is_forgotten(turn_on):
     run(reader)
     with checked._db() as conn:
         conn.execute("UPDATE mb_artists SET guessed = 1 WHERE mbid = 'm-remi'")
-    checked._version += 1
+    checked._world = (None, None)  # as after a restart
     assert checked.known(REMI) is None and checked.known(JOR)["name"] == "Jorjiana"
 
 
 def test_searches_reach_path_finder_but_not_the_game(turn_on):
     run(turn_on())
-    assert checked.graph().bfs_from(REMI).distance(JOR) == 2
+    w = checked.world()
+    assert len(w.routes(w.index(JOR), w.index(REMI)).levels) == 2
     assert api._game_neighbor_maps() == {}
 
 

@@ -69,7 +69,7 @@ def test_an_empty_search_is_refused(client):
 # ----- links people have shared -----
 def test_an_old_spotify_id_link_still_works(turn_on, client):
     turn_on()
-    assert client.get(f"/api/artist/{REMI}").json() == {"id": REMI, "name": "Remi Wolf", "image_url": None}
+    assert client.get(f"/api/artist/{REMI}").json() == {"id": "mb:m-remi", "name": "Remi Wolf", "image_url": None}
 
 
 def test_an_unknown_id_says_so(turn_on, client):

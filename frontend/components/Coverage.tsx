@@ -3,6 +3,8 @@ export interface CoverageInfo {
   checked: boolean;
   state: 'checked' | 'beyond' | 'checking' | 'not_listed' | 'failed';
   missing: string[];
+  /** Day the full MusicBrainz copy behind this answer was made. Empty if only parts were read. */
+  as_of?: string;
 }
 
 function explain({ state, missing }: CoverageInfo) {
@@ -14,8 +16,18 @@ function explain({ state, missing }: CoverageInfo) {
   }
 }
 
+const day = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
 export default function Coverage({ coverage, steps }: { coverage: CoverageInfo; steps: number }) {
   if (steps === 1) return null; // the song is the proof
+  if (coverage.checked && coverage.as_of) {
+    return (
+      <p className="coverage">
+        <b>Checked.</b> {steps ? 'No shorter route exists' : 'No chain of songs connects these two'} in all of MusicBrainz, as of {day(coverage.as_of)}.
+      </p>
+    );
+  }
   if (coverage.checked) {
     return (
       <p className="coverage">

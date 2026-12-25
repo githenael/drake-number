@@ -309,7 +309,6 @@ def test_live_check_unlocks_a_song_and_updates_routes(monkeypatch):
     monkeypatch.setattr(api, "search_artist", fake_search)
     monkeypatch.setattr(api, "get_artist_neighbors", fake_neighbors)
     api._game_state.update(game=None, built_at=0.0)
-    api._distance_tables.clear()
     api._verify_misses.clear()
     client = TestClient(api.app)
 
@@ -334,7 +333,6 @@ def test_live_check_unlocks_a_song_and_updates_routes(monkeypatch):
     assert dn["drake_number"] == 1
 
     api._game_state.update(game=None, built_at=0.0)
-    api._distance_tables.clear()
 
 
 def test_cache_db_path_honors_sqlite_path(monkeypatch):
