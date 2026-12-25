@@ -1,0 +1,241 @@
+"""The full data: building it from an export, loading it, and the routes through it. No network."""
+import itertools
+import random
+import threading
+import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from drake_number import api, checked, full_data, musicbrainz as mb
+from drake_number.world import World
+from fastapi.testclient import TestClient
+from test_checked import FakeMusicBrainz, song, turn_on  # noqa: F401  (fixture)
+
+
+def uid(n):
+    return f"00000000-0000-4000-8000-{n:012d}"
+
+
+def write_export(folder, songs, artists, aliases=(), exported="2026-12-16 00:28:10+00"):
+    """A tiny MusicBrainz export. ``songs``: (title, [artists], {isrc, video, type, secondary, status})."""
+    t = {name: [] for name in ("artist", "artist_credit_name", "recording", "isrc", "release_group", "release", "medium",
+                               "track", "release_group_secondary_type_join", "url", "l_artist_url", "artist_alias")}
+    number = {name: i for i, name in enumerate(artists, 10)}
+    for name, i in number.items():
+        t["artist"].append([i, uid(i), name, name] + ["\\N"] * 9 + [artists[name] or "", 0, "\\N", "f", "\\N", "\\N"])
+    for k, (title, who, how) in enumerate(songs, 1):
+        for pos, a in enumerate(who):
+            t["artist_credit_name"].append([k, pos, number[a], a, " & "])
+        t["recording"].append([k, uid(1000 + k), title, k, "\\N", "", 0, "\\N", "t" if how.get("video") else "f"])
+        if how.get("isrc", True):
+            t["isrc"].append([k, k, "USXXX2600001", "\\N", 0, "\\N"])
+        t["release_group"].append([k, uid(2000 + k), title, k, how.get("type", 1), "", 0, "\\N"])
+        if how.get("secondary"):
+            t["release_group_secondary_type_join"].append([k, how["secondary"], "\\N"])
+        t["release"].append([k, uid(3000 + k), title, k, k, how.get("status", 1)] + ["\\N"] * 8)
+        t["medium"].append([k, k, 1, 1, "", 0, "\\N", 1])
+        for n in range(how.get("plays", 1)):
+            t["track"].append([k * 100 + n, uid(k * 100 + n), k, k, 1, "1", title, k, "\\N", 0, "\\N", "f"])
+    for a, other in aliases:
+        t["artist_alias"].append([1, number[a], other] + ["\\N"] * 13)
+    folder.mkdir()
+    for name, rows in t.items():
+        (folder / name).write_text("".join("\t".join(map(str, r)) + "\n" for r in rows))
+    (folder / "TIMESTAMP").write_text(exported)
+    return folder
+
+
+WHO = {"Jordan Ward": None, "Smino": None, "Ravyn Lenae": None, "Dominic Fike": None, "Jorjiana": None, "Drake": "rapper",
+       "Lil Yachty": None, "Clairo": None, "Loner": None, "Friend": None}
+SONGS = [
+    ("Think Twice", ["Jordan Ward", "Smino"], {}), ("Glitch", ["Smino", "Ravyn Lenae"], {}),
+    ("Love Me Not", ["Ravyn Lenae", "Dominic Fike"], {}), ("CITY OF STEEL", ["Dominic Fike", "Jorjiana"], {"isrc": False}),
+    ("Oprah's Bank Account", ["Lil Yachty", "Drake"], {"plays": 9}), ("Another Late Night", ["Drake", "Lil Yachty"], {}),
+    ("Tour", ["Loner", "Friend"], {}),
+    ("Bootleg", ["Drake", "Clairo"], {"isrc": False, "status": 3}), ("Megamix", ["Drake", "Jorjiana"], {"isrc": False, "secondary": 8}),
+]
+
+
+@pytest.fixture
+def built(tmp_path):
+    out = tmp_path / "built.zip"
+    full_data.build(write_export(tmp_path / "export", SONGS, WHO, [("Jorjiana", "Jorji"), ("Ravyn Lenae", "Raven Lenae")]), out)
+    return out
+
+
+def at(w, name):
+    return next(i for i in range(len(w)) if w.name(i) == name)
+
+
+def test_the_export_becomes_a_world(built):
+    w = World.from_file(built)
+    assert w.complete and w.about["exported"].startswith("2026-12-16")
+    found = w.draw(w.routes(at(w, "Jordan Ward"), at(w, "Jorjiana")))
+    assert [s["via_track_name"] for s in found["path"]] == ["Think Twice", "Glitch", "Love Me Not", "CITY OF STEEL"]
+    assert w.edge(at(w, "Drake"), at(w, "Lil Yachty")).count == 2
+    assert not any(w.name(i) == "Clairo" for i in range(len(w)))  # her only song with someone was a bootleg
+    assert w.routes(at(w, "Drake"), at(w, "Jorjiana")) is None  # and a DJ mix isn't a song together
+    assert w.note(at(w, "Drake")) == "rapper"
+    for i in range(len(w)):
+        assert w.index(w.id(i)) == i
+    assert w.index("mb:" + uid(999)) is None and w.index("mb:junk") is None and w.index("x" * 22) is None
+
+
+def test_names_other_names_and_later_words_are_found(built):
+    w = World.from_file(built)
+    names = lambda text: [w.name(i) for i in w.find(text, 5)]
+    assert names("raven len") == ["Ravyn Lenae"] == names("lenae")
+    assert names("jorj") == ["Jorjiana"]
+    assert names("dr")[0] == "Drake" and names("") == [] and names("zzz") == []
+    assert [w.name(i) for i in w.find_exact("raven lenae")] == ["Ravyn Lenae"]
+
+
+def test_routes_are_the_shortest_and_none_is_missed():
+    """Against a plain search of every route, on random graphs."""
+    rng = random.Random(7)
+    for _ in range(60):
+        n = rng.randint(4, 14)
+        data = mb.Collaborations()
+        data.artists = {str(i): {"name": f"A{i}", "spotify": [], "read": None} for i in range(n)}
+        for a, b in itertools.combinations(map(str, range(n)), 2):
+            if rng.random() < 0.22:
+                data.pairs[mb._pair(a, b)] = {"song": f"{a}-{b}", "recording": "r", "artists": 2, "date": ""}
+        w = World.from_collaborations(data)
+        near = {i: set(w._around(i)) for i in range(n)}
+        for s, t in itertools.permutations(range(n), 2):
+            routes, seen, line = [], {s}, [[s]]
+            while line and not routes:
+                line = [p + [v] for p in line for v in near[p[-1]] if v not in seen]
+                seen |= {p[-1] for p in line}
+                routes = [p for p in line if p[-1] == t]
+            got = w.routes(s, t)
+            if not routes:
+                assert got is None
+                continue
+            drawn = w.draw(got, per_step=3)
+            assert drawn["steps"] == len(routes[0]) - 1 and drawn["route_count"] == len(routes)
+            chain = [w.index(p["artist_id"]) for p in drawn["path"]] + [t]
+            assert chain in routes
+            for x in drawn["songs"]:  # nothing drawn is a dead end
+                assert x["step"] == 0 or any(l["to"] == x["id"] for l in drawn["links"])
+                assert x["step"] == drawn["steps"] - 1 or any(l["from"] == x["id"] for l in drawn["links"])
+
+
+def test_the_likelier_collaborator_is_chosen():
+    """Between equally short routes, take people who work together often and whom people know."""
+    data = mb.Collaborations()
+    fans = [f"f{i}" for i in range(20)]
+    data.artists = {a: {"name": a, "spotify": [], "read": None} for a in ["me", "you", "unknown", "famous", *fans]}
+    links = [("me", "unknown"), ("unknown", "you"), ("me", "famous"), ("famous", "you")] + [("famous", f) for f in fans]
+    data.pairs = {mb._pair(*p): {"song": "s", "recording": "r", "artists": 2, "date": ""} for p in links}
+    w = World.from_collaborations(data)
+    assert w.draw(w.routes(w.index("mb:me"), w.index("mb:you")))["path"][0]["next_artist_name"] == "famous"
+
+
+# ----- the site, with the export loaded -----
+def use(built, monkeypatch, tmp_path):
+    monkeypatch.setattr(checked, "_full", World.from_file(built))
+    monkeypatch.setattr(checked, "_world", (None, None))
+
+
+def ask(a, b):
+    w = checked.world()
+    return TestClient(api.app).post("/api/compute", json={
+        "source": {"id": a if a.startswith("mb:") else w.id(at(w, a))}, "target": {"id": w.id(at(w, b))}})
+
+
+def test_jordan_ward_to_jorjiana_even_when_musicbrainz_is_down(turn_on, built, monkeypatch, tmp_path):
+    turn_on(FakeMusicBrainz(down=True))
+    use(built, monkeypatch, tmp_path)
+    body = ask("Jordan Ward", "Jorjiana").json()
+    assert body["steps"] == 4
+    assert body["coverage"] == {"checked": True, "state": "checked", "missing": [], "as_of": "2026-12-16"}
+
+
+def test_two_artists_nothing_connects_is_a_settled_answer(turn_on, built, monkeypatch, tmp_path):
+    turn_on(FakeMusicBrainz([]))
+    use(built, monkeypatch, tmp_path)
+    reply = ask("Loner", "Drake")
+    assert reply.status_code == 404 and reply.json()["coverage"]["checked"]
+
+
+def test_songs_since_the_export_are_found_for_next_time(turn_on, built, monkeypatch, tmp_path):
+    new = song("Brand new", "a", "b")
+    new["artist-credit"][0]["artist"].update(id=uid(10), name="Jordan Ward")
+    new["artist-credit"][1]["artist"].update(id=uid(14), name="Jorjiana")
+    new["first-release-date"] = "2026-12-20"
+    reader = turn_on(FakeMusicBrainz([new]))
+    use(built, monkeypatch, tmp_path)
+    a, b = "mb:" + uid(10), "mb:" + uid(14)
+    reader.check(a, b).done.wait(5)
+    assert ask("Jordan Ward", "Jorjiana").json()["steps"] == 1
+    assert reader.check(a, b) is None  # asked once a day
+    use(built, monkeypatch, tmp_path)  # a restart keeps what was found
+    assert ask("Jordan Ward", "Jorjiana").json()["steps"] == 1
+
+
+def test_someone_newer_than_the_export_is_read(turn_on, built, monkeypatch, tmp_path):
+    debut = song("Debut", "m-jor", "x")
+    debut["artist-credit"][1]["artist"].update(id=uid(10), name="Jordan Ward")
+    turn_on(FakeMusicBrainz([debut]))
+    use(built, monkeypatch, tmp_path)
+    body = ask("mb:m-jor", "Smino").json()
+    assert body["steps"] == 2 and body["coverage"]["checked"]
+
+
+def test_one_failure_does_not_end_the_check(turn_on):
+    """MusicBrainz is busy for the first requests; the route is still found."""
+    class Busy(FakeMusicBrainz):
+        def fetch(self, path, **params):
+            if path == "recording" and len([c for c in self.calls if c == "recording"]) < 2:
+                self.calls.append(path)
+                raise RuntimeError("HTTP 503")
+            return super().fetch(path, **params)
+
+    turn_on(Busy())
+    body = TestClient(api.app).post("/api/compute", json={"source": {"id": "j" * 22}, "target": {"id": "r" * 22}}).json()
+    assert body["steps"] == 2
+
+
+def test_download_replaces_only_with_good_data(built, tmp_path, monkeypatch):
+    import requests
+    reply = {"body": built.read_bytes(), "etag": '"1"'}
+
+    class Host(BaseHTTPRequestHandler):
+        def do_GET(self):
+            same = self.headers.get("If-None-Match") == reply["etag"]
+            self.send_response(304 if same else 200)
+            self.send_header("ETag", reply["etag"])
+            self.end_headers()
+            if not same:
+                self.wfile.write(reply["body"])
+
+        def log_message(self, *a):
+            pass
+
+    monkeypatch.undo()  # this test talks to its own local server
+    server = HTTPServer(("127.0.0.1", 0), Host)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    url, path = f"http://127.0.0.1:{server.server_port}/x.zip", tmp_path / "have.zip"
+    try:
+        assert checked.download_full_data(url, path).complete
+        assert checked.download_full_data(url, path) is None  # nothing newer
+        reply.update(body=b"half a file", etag='"2"')
+        with pytest.raises(zipfile.BadZipFile):
+            checked.download_full_data(url, path)
+        assert World.from_file(path).complete
+    finally:
+        server.shutdown()
+    assert requests
+
+
+def test_a_build_is_checked_before_it_is_published(built, capsys, monkeypatch):
+    monkeypatch.setattr("drake_number.answer_key.load", lambda: [])
+    monkeypatch.setattr(full_data, "MUST_CONNECT", [("Jordan Ward", "Jorjiana", 4)])
+    monkeypatch.setattr(full_data, "MOST_MEMORY_MB", 10_000)
+    assert full_data.main(["check", str(built)]) == 0
+    assert "Think Twice > Smino" in capsys.readouterr().out
+    monkeypatch.setattr(full_data, "MUST_CONNECT", [("Drake", "Jorjiana", 4)])
+    assert full_data.main(["check", str(built)]) == 1

@@ -20,9 +20,9 @@ import time
 import zipfile
 from array import array
 from pathlib import Path
-from typing import Dict, Iterator, List, Set, Tuple
+from typing import Any, Dict, Iterator, List, Set, Tuple
 
-from .musicbrainz import MAX_ARTISTS_ON_SONG, VARIOUS_ARTISTS
+from .musicbrainz import MAX_ARTISTS_ON_SONG, VARIOUS_ARTISTS, plain
 
 FORMAT = 1
 OFFICIAL = "1"
@@ -165,32 +165,119 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
     stats = {"artists": len(used), "pairs": len(best), "songs": len(song_ids), "aliases": len(aliases),
              "spotify": len(spotify)}
 
-    line = lambda items: "\n".join(x.replace("\n", " ") for x in items)
+    # What people might type: names, other names, and each later word ("fike" finds Dominic Fike)
+    typed: Set[Tuple[str, int, int]] = set()
+    for i, name in [(i, names[a][1]) for a, i in index.items()] + aliases:
+        words = name.split()
+        whole = plain(name)
+        typed.add((whole, i, 1))
+        for k in range(1, min(len(words), 6)):
+            rest = plain(" ".join(words[k:]))
+            if len(rest) > 1 and rest != whole:
+                typed.add((rest, i, 0))
+    keys = sorted(typed, key=lambda t: (t[0].encode(), t[1], t[2]))
+
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        stamp = (folder / "TIMESTAMP").read_text().strip() if (folder / "TIMESTAMP").exists() else ""
-        z.writestr("about.json", json.dumps({"format": FORMAT, "exported": stamp, **stats}))
-        z.writestr("artist_ids", b"".join(bytes.fromhex(names[a][0].replace("-", "")) for a in used))
-        z.writestr("artist_names", line(names[a][1] for a in used))
-        z.writestr("artist_notes", line(names[a][2] for a in used))
+        def text(name: str, items: List[str]) -> None:
+            """Strings end to end, and where each one starts."""
+            blob, starts = bytearray(), array("I", [0])
+            for item in items:
+                blob += item.encode()
+                starts.append(len(blob))
+            z.writestr(name, bytes(blob))
+            z.writestr(name + ".at", starts.tobytes())
+
+        gids = lambda items: b"".join(bytes.fromhex(g.replace("-", "")) for g in items)
+        exported = (folder / "TIMESTAMP").read_text().strip() if (folder / "TIMESTAMP").exists() else ""
+        z.writestr("about.json", json.dumps({"format": FORMAT, "exported": exported, **stats}))
+        z.writestr("artist_ids", gids(names[a][0] for a in used))
+        text("artist_names", [names[a][1] for a in used])
+        text("artist_notes", [names[a][2] for a in used])
         z.writestr("artist_known", array("I", [known.get(a, 0) for a in used]).tobytes())
-        z.writestr("song_ids", b"".join(bytes.fromhex(songs[r][0].replace("-", "")) for r in song_ids))
-        z.writestr("song_names", line(songs[r][1] for r in song_ids))
+        z.writestr("song_ids", gids(songs[r][0] for r in song_ids))
+        text("song_names", [songs[r][1] for r in song_ids])
         z.writestr("offsets", offsets.tobytes())
         z.writestr("targets", targets.tobytes())
         z.writestr("edge_songs", edge_songs.tobytes())
         z.writestr("edge_counts", edge_counts.tobytes())
-        z.writestr("aliases", line(f"{i}\t{name}" for i, name in aliases))
-        z.writestr("spotify", line(f"{sid}\t{i}" for sid, i in sorted(spotify)))
+        text("search_keys", [k for k, _, _ in keys])
+        z.writestr("search_artists", array("I", [i for _, i, _ in keys]).tobytes())
+        z.writestr("search_whole", bytes(w for _, _, w in keys))
+        z.writestr("spotify", "\n".join(f"{sid} {i}" for sid, i in sorted(spotify)))
     _log(t0, f"wrote {out.stat().st_size / 1e6:.1f} MB: {stats}")
     return stats
 
 
+MUST_CONNECT = [("Jordan Ward", "Jorjiana", 4), ("Kendrick Lamar", "Drake", 1), ("Jorjiana", "Remi Wolf", 2)]
+MOST_MEMORY_MB = 450  # what the site can spare
+
+
+def check(path: Path, floor: float = 0.95) -> bool:
+    """Whether a built file is fit to publish: right answers, fast, and small enough. No network."""
+    import random
+    import resource
+
+    from . import answer_key
+    from .world import World
+
+    memory = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1 if sys.platform == "linux" else 1024) / 1024
+    before, t0 = memory(), time.time()
+    w = World.from_file(path)
+    print(f"loaded in {time.time() - t0:.1f}s, {memory() - before:.0f} MB: {w.about}")
+    ok = memory() < MOST_MEMORY_MB
+
+    def who(name: str) -> int:
+        found = w.find_exact(name) or w.find(name, 1)
+        if not found:
+            raise RuntimeError(f"{name} isn't here")
+        return max(found, key=w.known)
+
+    def ask(pair: Any) -> Dict[str, Any]:
+        found = w.routes(who(pair.source), who(pair.target))
+        return {"steps": len(found.levels) if found else 0, "coverage": {"checked": True, "state": "checked"}}
+
+    result = answer_key.score(answer_key.load(), ask, log=lambda _: None)
+    print(answer_key.report(result))
+    ok = ok and result["right"] >= floor * result["total"]
+
+    for a, b, at_most in MUST_CONNECT:
+        found = w.routes(who(a), who(b))
+        drawn = w.draw(found) if found else {"steps": 0, "path": [], "route_count": 0}
+        ok = ok and 0 < drawn["steps"] <= at_most
+        print(f"{a} to {b}: {drawn['steps']} of at most {at_most}, {drawn['route_count']} ways:",
+              " > ".join(f"{s['via_track_name']} > {s['next_artist_name']}" for s in drawn["path"]))
+
+    famous = sorted(range(len(w)), key=w.known, reverse=True)[:5000]
+    for group, people in (("well-known", famous), ("any", range(len(w)))):
+        rng, took, steps = random.Random(1), [], []
+        for _ in range(500):
+            a, b = rng.sample(people, 2)
+            t = time.perf_counter()
+            found = w.routes(a, b)
+            if found:
+                w.draw(found)
+            took.append((time.perf_counter() - t) * 1000)
+            steps.append(len(found.levels) if found else 0)
+        took.sort()
+        print(f"500 pairs of {group} artists: middle {took[250]:.1f} ms, slowest {took[-1]:.0f} ms, "
+              f"{sum(map(bool, steps))} connected, longest {max(steps)} songs")
+    t = time.perf_counter()
+    for text in ("d", "dr", "drake", "jordan w", "the", "raven lenae"):
+        t = time.perf_counter()
+        names = [w.name(i) for i in w.find(text, 6)]
+        print(f"typing {text!r}: {(time.perf_counter() - t) * 1000:.0f} ms, {names}")
+    print(f"peak memory {memory():.0f} MB")
+    return ok
+
+
 def main(argv: List[str]) -> int:
-    if len(argv) != 3 or argv[0] != "build":
-        print(__doc__)
-        return 2
-    build(Path(argv[1]), Path(argv[2]))
-    return 0
+    if len(argv) == 3 and argv[0] == "build":
+        build(Path(argv[1]), Path(argv[2]))
+        return 0
+    if len(argv) == 2 and argv[0] == "check":
+        return 0 if check(Path(argv[1])) else 1
+    print(__doc__)
+    return 2
 
 
 if __name__ == "__main__":

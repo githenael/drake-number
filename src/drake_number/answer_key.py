@@ -138,10 +138,11 @@ def ask_here() -> Callable[[Pair], Dict[str, Any]]:
         check = reader.check(*ids)
         if check:
             check.done.wait(300)
-        source, target = (checked.known(i)["id"] for i in ids)
-        steps = checked.graph().bfs_from(target).distance(source)
+        w = checked.world()
+        found = w.routes(*(w.index(i) for i in ids))
+        steps = len(found.levels) if found else 0
         return {"steps": steps, "coverage": reader.coverage(
-            {"id": ids[0], "name": pair.source}, {"id": ids[1], "name": pair.target}, steps or 0)}
+            {"id": ids[0], "name": pair.source}, {"id": ids[1], "name": pair.target}, steps)}
 
     return ask
 

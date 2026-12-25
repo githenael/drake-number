@@ -11,7 +11,7 @@ on:
     branches: [main]
     paths: [src/drake_number/full_data.py, .github/workflows/full-data.yml]
   pull_request:
-    paths: [src/drake_number/full_data.py, .github/workflows/full-data.yml]
+    paths: [src/drake_number/full_data.py, src/drake_number/world.py, .github/workflows/full-data.yml]
 
 permissions:
   contents: read
@@ -48,9 +48,30 @@ jobs:
           ls -la "$RUNNER_TEMP/export/mbdump"; df -h /
           for t in artist recording release release_group medium track url isrc; do echo "$t: $(head -1 "$RUNNER_TEMP/export/mbdump/$t" | cut -c1-200)"; done
       - run: pip install -q -e . && /usr/bin/time -v python -m drake_number.full_data build "$RUNNER_TEMP/export/mbdump" collaborations.zip
+      # Right answers, speed and memory. A build that fails this is never published.
+      - run: python -m drake_number.full_data check collaborations.zip
       - uses: actions/upload-artifact@v4
         with:
           name: collaborations
           path: collaborations.zip
           compression-level: 0
           retention-days: 7
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # to add the file to the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: collaborations
+      - run: |
+          gh release view collaborations >/dev/null 2>&1 || gh release create collaborations --latest=false \
+            --title "Collaboration data" \
+            --notes "Every pair of artists with a song together, built from MusicBrainz's database export (CC0) by full-data.yml. The site downloads this file by itself."
+          gh release upload collaborations collaborations.zip --clobber
