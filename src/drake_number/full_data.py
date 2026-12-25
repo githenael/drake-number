@@ -26,6 +26,7 @@ from .musicbrainz import MAX_ARTISTS_ON_SONG, VARIOUS_ARTISTS, plain
 
 FORMAT = 1
 FAME = lambda links, people: 10 * (1 + links) ** 2 * (1 + people) ** 0.25
+STRENGTH_UNIT = 100  # a song by just the two of them
 OFFICIAL = "1"
 PRIMARY = {"1", "2", "3"}  # album, single, EP
 PROPER_SECONDARY = {"2", "7", "9"}  # soundtrack, remix, mixtape/street
@@ -108,9 +109,11 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
                 official.add(rid)
     _log(t0, f"{len(official):,} shared songs on proper releases")
 
-    # The plainest, best known song for each pair, and how many they have
+    # The plainest, best known song for each pair, and how closely they've worked together
     best: Dict[Tuple[int, int], Tuple[tuple, int]] = {}
-    count: Dict[Tuple[int, int], int] = {}
+    # A song by two people says more about them than one of six, where some may only be credited
+    # because the whole album is (Young Thug on every track of "Slime Language 3").
+    strength: Dict[Tuple[int, int], float] = {}
     for rid, (gid, title, credit) in songs.items():
         if rid not in coded and rid not in official:
             continue
@@ -118,7 +121,7 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
         rank = (len(who), -tracks.get(rid, 0), rid not in coded, len(title), gid)
         for i, a in enumerate(who):
             for b in who[i + 1:]:
-                count[(a, b)] = count.get((a, b), 0) + 1
+                strength[(a, b)] = strength.get((a, b), 0) + 1 / (len(who) - 1)
                 old = best.get((a, b))
                 if old is None or rank < old[0]:
                     best[(a, b)] = (rank, rid)
@@ -131,7 +134,7 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
 
     neighbors: List[List[Tuple[int, int, int]]] = [[] for _ in used]
     for (a, b), (_, rid) in best.items():
-        i, j, s, n = index[a], index[b], song_index[rid], min(count[(a, b)], 65535)
+        i, j, s, n = index[a], index[b], song_index[rid], min(round(STRENGTH_UNIT * strength[(a, b)]), 65535)
         neighbors[i].append((j, s, n))
         neighbors[j].append((i, s, n))
     offsets, targets, edge_songs, edge_counts = array("I", [0]), array("I"), array("I"), array("H")

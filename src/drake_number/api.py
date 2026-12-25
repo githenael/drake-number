@@ -73,7 +73,12 @@ logging.basicConfig(
 
 # Initialize rate limiter (per-IP, per-endpoint)
 # Each endpoint uses a separate rate limit counter
-limiter = Limiter(key_func=get_remote_address)
+def visitor_address(request: Request) -> str:
+    """Who is asking. Railway's proxy makes every connection, and puts the visitor's address in this header."""
+    return request.headers.get("X-Real-IP") or get_remote_address(request)
+
+
+limiter = Limiter(key_func=visitor_address)
 app.state.limiter = limiter
 
 # Custom rate limit exception handler with structured error response
@@ -145,8 +150,9 @@ app.add_middleware(
 app.add_middleware(RequestIDMiddleware)
 
 _app_config: Optional[Config] = None
-SEARCH_RATE_LIMIT = "60/minute"
-COMPUTE_RATE_LIMIT = "20/minute"
+# Answers come from memory, so these only stop scripts. People in one office share an address.
+SEARCH_RATE_LIMIT = "300/minute"
+COMPUTE_RATE_LIMIT = "90/minute"
 MAX_SEARCHES = 12  # route searches at once
 MAX_SEARCHES_PER_VISITOR = 3
 _searching: Dict[str, int] = defaultdict(int)  # client ip -> searches under way
@@ -546,7 +552,7 @@ async def _artist(asked: ArtistInput) -> Optional[Dict[str, Any]]:
     if not artist_id:
         if reader is None:
             return None
-        artist_id = await run_in_threadpool(reader.find_by_name, asked.name, LOOKUP_SECONDS)
+        artist_id = await run_in_threadpool(reader.find_by_name, asked.name, LOOKUP_SECONDS, True)
         if not artist_id:
             return None
     found = await run_in_threadpool(reader.artist, artist_id, LOOKUP_SECONDS) if reader else checked.known(artist_id)
@@ -594,7 +600,7 @@ async def compute_path(request: Request, body: ComputeRequest):
     for asked, which in ((body.source, "source"), (body.target, "target")):
         if not (asked.id or (asked.name or "").strip()):
             raise HTTPException(status_code=400, detail=f"Either {which}.id or {which}.name must be provided")
-    visitor = get_remote_address(request)
+    visitor = visitor_address(request)
     if _searching[visitor] >= MAX_SEARCHES_PER_VISITOR or sum(_searching.values()) >= MAX_SEARCHES:
         if not _searching[visitor]:
             del _searching[visitor]
@@ -611,6 +617,11 @@ async def compute_path(request: Request, body: ComputeRequest):
 async def _best(source: Dict[str, Any], target: Dict[str, Any]) -> list:
     found = await run_in_threadpool(_routes, source["id"], target["id"])
     return found["path"] if found else []
+
+
+def _for_page(found: Dict[str, Any]) -> Dict[str, Any]:
+    """The map of routes, without the parts the page doesn't draw."""
+    return {k: v for k, v in found.items() if k not in ("path", "artists")}
 
 
 async def _find_route(body: ComputeRequest, started: float) -> Any:
@@ -642,6 +653,9 @@ async def _find_route(body: ComputeRequest, started: float) -> Any:
          "track_id": step.get("track_id", ""), "track_name": step.get("via_track_name", "")} for step in path]}
     if reader:
         result["coverage"] = await run_in_threadpool(reader.coverage, source, target, len(path))
+    found = await run_in_threadpool(_routes, source["id"], target["id"]) if path else None
+    if found and found["steps"] == len(path):
+        result["routes"] = _for_page(found)  # sent along, so the page needs one request, not two
     logger.info(f"route {source['name']} -> {target['name']}: {len(path) or 'none'} "
                 f"({(result.get('coverage') or {}).get('state', '-')}) in {time.monotonic() - started:.1f}s")
     if not path:

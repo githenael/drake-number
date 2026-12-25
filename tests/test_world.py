@@ -73,7 +73,7 @@ def test_the_export_becomes_a_world(built):
     assert w.complete and w.about["exported"].startswith("2026-12-16")
     found = w.draw(w.routes(at(w, "Jordan Ward"), at(w, "Jorjiana")))
     assert [s["via_track_name"] for s in found["path"]] == ["Think Twice", "Glitch", "Love Me Not", "CITY OF STEEL"]
-    assert w.edge(at(w, "Drake"), at(w, "Lil Yachty")).count == 2
+    assert w.edge(at(w, "Drake"), at(w, "Lil Yachty")).strength == 200
     assert not any(w.name(i) == "Clairo" for i in range(len(w)))  # her only song with someone was a bootleg
     assert w.routes(at(w, "Drake"), at(w, "Jorjiana")) is None  # and a DJ mix isn't a song together
     assert w.note(at(w, "Drake")) == "rapper"
@@ -133,6 +133,16 @@ def test_the_likelier_collaborator_is_chosen():
     assert w.draw(w.routes(w.index("mb:me"), w.index("mb:you")))["path"][0]["next_artist_name"] == "famous"
 
 
+def test_a_real_duet_beats_a_crowded_credit(tmp_path):
+    crowd = ["Famous", "me", "you", "x", "y"]
+    songs = [("Posse", crowd[:2] + ["x", "y", "z"], {}), ("Posse 2", ["Famous", "you", "x2", "y2", "z2"], {}),
+             ("Duet", ["me", "Friend"], {}), ("Duet 2", ["Friend", "you"], {})]
+    who = {n: None for song in songs for n in song[1]}
+    full_data.build(write_export(tmp_path / "e", songs, who), tmp_path / "x.zip")
+    w = World.from_file(tmp_path / "x.zip")
+    assert w.draw(w.routes(at(w, "me"), at(w, "you")))["path"][0]["next_artist_name"] == "Friend"
+
+
 # ----- the site, with the export loaded -----
 def use(built, monkeypatch, tmp_path):
     monkeypatch.setattr(checked, "_full", World.from_file(built))
@@ -151,6 +161,28 @@ def test_jordan_ward_to_jorjiana_even_when_musicbrainz_is_down(turn_on, built, m
     body = ask("Jordan Ward", "Jorjiana").json()
     assert body["steps"] == 4
     assert body["coverage"] == {"checked": True, "state": "checked", "missing": [], "as_of": "2026-12-16"}
+
+
+def test_one_reply_has_the_answer_and_the_map(turn_on, built, monkeypatch, tmp_path):
+    """And a name typed without picking from the list still works, even misspelled."""
+    turn_on(FakeMusicBrainz(down=True))
+    use(built, monkeypatch, tmp_path)
+    body = TestClient(api.app).post("/api/compute", json={"source": {"name": "raven lenae"}, "target": {"name": "jorjiana"}}).json()
+    assert body["source"]["name"] == "Ravyn Lenae" and body["steps"] == 2 == body["routes"]["steps"]
+    assert len(body["routes"]["songs"]) == 2
+
+
+def test_visitors_have_separate_limits(turn_on, built, monkeypatch, tmp_path):
+    """Behind Railway's proxy everyone arrives from the same address."""
+    turn_on(FakeMusicBrainz())
+    use(built, monkeypatch, tmp_path)
+    api.limiter.reset()
+    monkeypatch.setattr(api.limiter, "enabled", True)
+    client = TestClient(api.app)
+    codes = [client.get("/api/search?q=dr", headers={"X-Real-IP": "203.0.113.1"}).status_code for _ in range(301)]
+    assert codes[299:] == [200, 429]
+    assert client.get("/api/search?q=dr", headers={"X-Real-IP": "203.0.113.2"}).status_code == 200
+    api.limiter.reset()
 
 
 def test_two_artists_nothing_connects_is_a_settled_answer(turn_on, built, monkeypatch, tmp_path):

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { lineColor } from '@/lib/lines';
+import { creditsUrl } from '@/lib/proof';
 
 /** Shape returned by GET /api/routes and the game's result.routes. */
 export interface RouteSong {
@@ -40,6 +41,7 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
   const [lines, setLines] = useState<{ key: string; d: string; a: string; b: string; color: string }[]>([]);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [focus, setFocus] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null); // tapped, not just hovered
   const [more, setMore] = useState({ left: false, right: false }); // songs past each edge
 
   const rows = useMemo(() => {
@@ -143,6 +145,8 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
 
   const songWord = routes.steps === 1 ? 'song' : 'songs';
   const routeWord = routes.route_count === 1 ? 'route' : 'routes';
+  const song = routes.songs.find((s) => s.id === picked);
+  const credits = creditsUrl(song?.track_id);
   const dim = (id: string) => (lit && !lit.has(id) ? ' dim' : '');
 
   return (
@@ -153,14 +157,20 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
           {routes.route_count.toLocaleString()} {routeWord} of {routes.steps} {songWord}, the shortest we found.
           {routes.truncated && ' The map shows the best-connected ones.'}
           {(more.left || more.right) && ' Swipe or scroll sideways to see the rest.'}
+          {creditsUrl(routes.songs[0]?.track_id) && !song && ' Tap a song to check its credits.'}
         </p>
+        {song && credits && (
+          <p className="rt-sub">
+            <b>{song.track_name}</b>, {song.artists.join(' & ')}. <a href={credits} target="_blank" rel="noreferrer">See the credits on MusicBrainz</a>
+          </p>
+        )}
       </div>
       <div
         className={`rt-scroll${more.left ? ' more-left' : ''}${more.right ? ' more-right' : ''}`}
         ref={scroller}
         onScroll={checkEdges}
       >
-        <div className="rt-canvas" ref={wrap} onClick={(e) => { if (e.target === e.currentTarget) setFocus(null); }}>
+        <div className="rt-canvas" ref={wrap} onClick={(e) => { if (e.target === e.currentTarget) { setFocus(null); setPicked(null); } }}>
           <svg className="rt-lines" width={size.w} height={size.h} aria-hidden="true">
             {lines.map((l) => (
               <path key={l.key} d={l.d} style={{ stroke: l.color }} className={lit && !(lit.has(l.a) && lit.has(l.b)) ? 'dim' : ''} />
@@ -180,9 +190,9 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
                   style={{ '--c': colors[s.id] } as React.CSSProperties}
                   className={`rt-song${dim(s.id)}${focus === s.id ? ' on' : ''}`}
                   ref={(el) => { nodes.current[s.id] = el; }}
-                  onClick={() => setFocus((f) => (f === s.id ? null : s.id))}
+                  onClick={() => { setFocus(picked === s.id ? null : s.id); setPicked(picked === s.id ? null : s.id); }}
                   onPointerEnter={(e) => { if (e.pointerType === 'mouse') setFocus(s.id); }}
-                  onPointerLeave={(e) => { if (e.pointerType === 'mouse') setFocus(null); }}
+                  onPointerLeave={(e) => { if (e.pointerType === 'mouse') setFocus(picked); }}
                   aria-pressed={focus === s.id}
                   title={`${s.track_name}: ${s.artists.join(' & ')}`}
                 >

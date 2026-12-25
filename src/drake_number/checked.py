@@ -517,10 +517,16 @@ class Reader:
         return [a for a in self._look_up(name)
                 if mb.plain(name) in {mb.plain(n["name"]) for n in [a, *(a.get("aliases") or [])] if n.get("name")}]
 
-    def find_by_name(self, name: str, seconds: float) -> Optional[str]:
-        """The id for an artist's name: the best known artist who goes by it."""
+    def find_by_name(self, name: str, seconds: float, guess: bool = False) -> Optional[str]:
+        """The id for an artist's name: the best known artist who goes by it.
+
+        ``guess``: if nobody does, take who the search box would list first, as
+        when someone types "raven lenae" and doesn't pick from the list.
+        """
         w = world()
         ours = w.find_exact(name)
+        if guess and w.complete:
+            ours = ours or w.find(name, 1)
         if ours and w.complete:
             return w.id(ours[0])
         try:

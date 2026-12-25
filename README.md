@@ -39,7 +39,7 @@ A small file that ships with the app (`src/drake_number/data/musicbrainz.json`) 
 
 `src/drake_number/world.py` grows a circle of collaborators around each artist, always the smaller one next, until they touch. That looks at a tiny part of the graph and still finds every shortest route.
 
-Several routes are often equally short. The best one is picked by how likely each collaboration is: how many songs the two made together, and how well known the next artist is. That never makes a route longer. Genres aren't used, because MusicBrainz publishes them under a non-commercial licence, and with every collaboration in memory there's no need to guess which way to look.
+Several routes are often equally short. The best one is picked by how likely each collaboration is: how many songs the two made together, and how well known the next artist is. A song by just two people counts for more than one of six, where some may only be credited because the whole album is. That never makes a route longer. Genres aren't used, because MusicBrainz publishes them under a non-commercial licence, and with every collaboration in memory there's no need to guess which way to look.
 
 ### How sure is an answer?
 
@@ -54,7 +54,7 @@ python -m drake_number.answer_key                 # this code, reading MusicBrai
 python -m drake_number.answer_key --url <API URL> # a running site
 ```
 
-`.github/workflows/accuracy.yml` runs 60 of the pairs, in turn, on pull requests that change how answers are found and nightly against the live site. It fails under 90% and lists every miss. Every new data file is scored on all 200 pairs. When someone finds a wrong answer, add its songs to the file.
+`.github/workflows/accuracy.yml` runs 60 of the pairs, in turn, on pull requests that change how answers are found and nightly against the live site. It fails under 90% and lists every miss. `frontend/tests/answers.smoke.spec.ts` also runs a short list of demo searches on the live site after every deploy and once a day: each has to be right, checked, and back within two seconds. Every new data file is scored on all 200 pairs. When someone finds a wrong answer, add its songs to the file.
 
 ## The game
 

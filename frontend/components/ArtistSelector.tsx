@@ -22,6 +22,7 @@ interface ArtistSelectorProps {
   defaultValue?: string;
   selectedArtist?: Artist | null;
   onSelect: (artist: Artist) => void;
+  onType?: (text: string) => void; // typed something that isn't the chosen artist
 }
 
 export default function ArtistSelector({
@@ -30,6 +31,7 @@ export default function ArtistSelector({
   defaultValue,
   selectedArtist: selectedArtistProp,
   onSelect,
+  onType,
 }: ArtistSelectorProps) {
   const [query, setQuery] = useState(defaultValue || '');
   const [artists, setArtists] = useState<Artist[]>([]);
@@ -118,7 +120,7 @@ export default function ArtistSelector({
       } finally {
         if (!stale) setIsSearching(false);
       }
-    }, 300); // 300ms debounce
+    }, 120); // wait for a short pause in typing
 
     return () => {
       stale = true;
@@ -151,6 +153,7 @@ export default function ArtistSelector({
           if (selectedArtist && newValue !== selectedArtist.name) {
             setSelectedArtist(null);
           }
+          onType?.(newValue);
         }}
         onFocus={() => {
           // Show dropdown if we have artists and input is focused
