@@ -1,19 +1,18 @@
-"""Read the two artists someone picked from MusicBrainz, and say how sure an answer is.
+"""Check the two artists someone picked against MusicBrainz, and say how sure an answer is.
 
-A route of one or two songs depends only on the two chosen artists' lists of
-collaborators. If both lists are complete, the route is in them or it isn't
-there. So this module:
+A route of one or two songs depends only on the two chosen artists, so it can be
+settled with a few requests:
 
-* reads an artist's whole catalog from MusicBrainz when someone asks about them,
-* saves it with a note of whether everything was read,
-* and turns those notes into "checked" or "best so far" for an answer.
+1. Did they make a song together? One request asks for songs crediting both.
+2. Does anyone have a song with each of them? Read the smaller of the two
+   catalogs, then ask for the other artist's songs with any of those people.
 
-"Checked" means every song MusicBrainz lists was read. It can't promise a song
-MusicBrainz has never heard of.
+What each step finds is saved, along with the fact that it was finished. That
+turns an answer into "checked" or "best so far". "Checked" covers what
+MusicBrainz lists. It can't promise a song MusicBrainz has never heard of.
 
-MusicBrainz allows one request a second, so one background thread does all the
-reading. A search waits a while for it; a longer read carries on and is there
-for the next search.
+MusicBrainz allows one request a second, so one background thread does all of
+it. A search waits a while; a longer check carries on for the next search.
 """
 from __future__ import annotations
 
@@ -21,7 +20,7 @@ import json
 import logging
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from . import cache
@@ -29,77 +28,116 @@ from . import musicbrainz as mb
 
 logger = logging.getLogger(__name__)
 
-FRESH_SECONDS = 14 * 24 * 60 * 60  # after this an artist is read again and doesn't count as complete
-RETRY_SECONDS = 60 * 60  # how long to remember that an artist couldn't be found
-MAX_WAITING = 20  # artists queued at once, so nobody can fill the queue
+FRESH_SECONDS = 14 * 24 * 60 * 60  # after this a check is done again
+RETRY_SECONDS = 60  # how soon to try again after MusicBrainz was busy
+MAX_WAITING = 20  # checks queued at once, so nobody can fill the queue
+PEOPLE_PER_REQUEST = 40
 MAX_SHARED_NAMES = 5
+RELEASED = "video:false AND (isrc:* OR status:official)"
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS musicbrainz_reads (
-    mbid TEXT PRIMARY KEY, read_json TEXT NOT NULL, updated_at REAL NOT NULL
-)"""
+_SCHEMA = (
+    # What we learned about an artist. "full" is when their whole catalog was read, or null.
+    "CREATE TABLE IF NOT EXISTS mb_artists (mbid TEXT PRIMARY KEY, name TEXT, spotify TEXT, full_at REAL)",
+    "CREATE TABLE IF NOT EXISTS mb_pairs (a TEXT, b TEXT, song TEXT, PRIMARY KEY (a, b))",
+    # When each question about two artists was answered, or null.
+    "CREATE TABLE IF NOT EXISTS mb_checks (a TEXT, b TEXT, direct_at REAL, shared_at REAL, PRIMARY KEY (a, b))",
+)
 
 _lock = threading.Lock()
-_current: Tuple[Any, Optional[mb.Collaborations], List[Tuple[str, Dict[str, Any], float]]] = (None, None, [])
+_version = 0  # goes up when anything is saved
+_current: Tuple[Any, Optional[mb.Collaborations]] = (None, None)
 
 
-# ----- what has been read ------------------------------------------------------
-def _save_read(mbid: str, read: Dict[str, Any], at: float) -> None:
-    with cache._connect() as conn:
-        conn.execute(_SCHEMA)
-        conn.execute("INSERT OR REPLACE INTO musicbrainz_reads VALUES (?, ?, ?)",
-                     (mbid, json.dumps(read, ensure_ascii=False), at))
+# ----- what we know -------------------------------------------------------------
+def _db():
+    return cache._connect()
+
+
+def _save(data: mb.Collaborations, full: Optional[str] = None) -> None:
+    """Add artists and songs to what's saved. ``full``: an artist whose whole catalog this is."""
+    global _version
+    known = current()
+    with _db() as conn:
+        for line in _SCHEMA:
+            conn.execute(line)
+        for mbid, a in data.artists.items():
+            old = known.artists.get(mbid) or {"spotify": []}
+            conn.execute(
+                "INSERT INTO mb_artists VALUES (?, ?, ?, ?) ON CONFLICT(mbid) DO UPDATE SET "
+                "name = excluded.name, spotify = excluded.spotify, full_at = COALESCE(excluded.full_at, full_at)",
+                (mbid, a["name"], json.dumps(list(dict.fromkeys(old["spotify"] + a["spotify"]))),
+                 time.time() if mbid == full else None))
+        for pair, song in data.pairs.items():
+            if mb._better(song, known.pairs.get(pair)):
+                conn.execute("INSERT OR REPLACE INTO mb_pairs VALUES (?, ?, ?)",
+                             (*pair, json.dumps(song, ensure_ascii=False)))
+    with _lock:
+        _version += 1
 
 
 def current() -> mb.Collaborations:
-    """The shipped data plus everything read since."""
-    return _load()[0]
-
-
-def _load() -> Tuple[mb.Collaborations, List[Tuple[str, Dict[str, Any], float]]]:
-    """(combined data, saved reads), reloaded only when something new was saved."""
+    """The shipped data plus everything found since."""
     global _current
-    with cache._connect() as conn:
-        conn.execute(_SCHEMA)
-        stamp = (cache._db_path(), id(mb.shipped()),
-                 *conn.execute("SELECT COUNT(*), MAX(updated_at) FROM musicbrainz_reads").fetchone())
-        with _lock:
-            if _current[0] == stamp and _current[1] is not None:
-                return _current[1], _current[2]
-        rows = conn.execute("SELECT mbid, read_json, updated_at FROM musicbrainz_reads ORDER BY mbid").fetchall()
-    reads = [(mbid, json.loads(raw), at) for mbid, raw, at in rows]
     base = mb.shipped()
+    with _lock:
+        stamp = (cache._db_path(), id(base), _version)
+        if _current[0] == stamp and _current[1] is not None:
+            return _current[1]
     data = mb.Collaborations()
     data.artists = {m: dict(a) for m, a in base.artists.items()}
     data.pairs = dict(base.pairs)
-    for mbid, read, _ in reads:
-        for other, name in read["names"].items():
-            data.artists.setdefault(other, {"name": name, "spotify": [], "read": None})
-        mine = data.artists.setdefault(mbid, {"name": read["name"], "spotify": [], "read": None})
-        mine.update(name=read["name"], spotify=list(dict.fromkeys(mine["spotify"] + read["spotify"])))
-        if read.get("read"):
-            mine["read"] = read["read"]
-        for other, song in read["pairs"].items():
-            pair = mb._pair(mbid, other)
-            if mb._better(song, data.pairs.get(pair)):
-                data.pairs[pair] = song
+    with _db() as conn:
+        for line in _SCHEMA:
+            conn.execute(line)
+        artists = conn.execute("SELECT mbid, name, spotify FROM mb_artists").fetchall()
+        pairs = conn.execute("SELECT a, b, song FROM mb_pairs").fetchall()
+    for mbid, name, spotify in artists:
+        mine = data.artists.setdefault(mbid, {"name": name, "spotify": [], "read": None})
+        mine["spotify"] = list(dict.fromkeys(mine["spotify"] + json.loads(spotify)))
+    for a, b, song in pairs:
+        if a in data.artists and b in data.artists:
+            data.pairs[(a, b)] = json.loads(song)
     with _lock:
-        _current = (stamp, data, reads)
-    return data, reads
+        _current = (stamp, data)
+    return data
 
 
-def _find_read(artist_id: str) -> Optional[Tuple[str, Dict[str, Any], float]]:
-    """The saved read for a Spotify or MusicBrainz id."""
-    for mbid, read, at in _load()[1]:
-        if read.get("read") and (artist_id == mb.PREFIX + mbid or artist_id in read["spotify"]):
-            return mbid, read, at
-    return None
+def _fresh(at: Optional[float]) -> bool:
+    return at is not None and time.time() - at < FRESH_SECONDS
 
 
-def find(artist_id: str) -> str:
-    """The name MusicBrainz has for an id, or ''."""
-    found = _find_read(artist_id)
-    return found[1]["name"] if found else ""
+def _is_full(mbid: str) -> bool:
+    with _db() as conn:
+        conn.execute(_SCHEMA[0])
+        row = conn.execute("SELECT full_at FROM mb_artists WHERE mbid = ?", (mbid,)).fetchone()
+    return bool(row) and _fresh(row[0])
+
+
+def _answered(a: str, b: str) -> Tuple[bool, bool]:
+    """(whether they share a song, whether they share a collaborator): each True if that's been settled lately."""
+    with _db() as conn:
+        conn.execute(_SCHEMA[2])
+        row = conn.execute("SELECT direct_at, shared_at FROM mb_checks WHERE a = ? AND b = ?", mb._pair(a, b)).fetchone()
+    return (_fresh(row[0]), _fresh(row[1])) if row else (False, False)
+
+
+def _mark(a: str, b: str, column: str) -> None:
+    with _db() as conn:
+        conn.execute(_SCHEMA[2])
+        conn.execute(f"INSERT INTO mb_checks (a, b, {column}) VALUES (?, ?, ?) "
+                     f"ON CONFLICT(a, b) DO UPDATE SET {column} = excluded.{column}", (*mb._pair(a, b), time.time()))
+
+
+def _find(artist_id: str) -> Optional[str]:
+    """The MusicBrainz artist we already know for a graph id."""
+    artists = current().artists
+    if mb.is_musicbrainz_id(artist_id):
+        return artist_id[len(mb.PREFIX):]
+    return next((m for m, a in artists.items() if artist_id in a["spotify"]), None)
+
+
+def name_of(artist_id: str) -> str:
+    return (current().artists.get(_find(artist_id) or "") or {"name": ""})["name"]
 
 
 def graph_ids(artist_id: str) -> List[str]:
@@ -108,165 +146,209 @@ def graph_ids(artist_id: str) -> List[str]:
     return [*artist["spotify"], artist_id]
 
 
-def _is_complete(read: Dict[str, Any], at: float) -> bool:
-    return read["listed"] > 0 and read["missed"] == 0 and time.time() - at < FRESH_SECONDS
+# ----- checking -------------------------------------------------------------------
+class Check:
+    """One pair being checked. ``direct`` is set when the first question is answered, ``done`` at the end."""
+
+    def __init__(self) -> None:
+        self.direct, self.done = threading.Event(), threading.Event()
 
 
-# ----- reading -------------------------------------------------------------------
 class Reader:
-    """Reads artists one at a time on a background thread."""
-
     def __init__(self, client: Optional[mb.Client] = None, name_of: Optional[Callable[[str], str]] = None):
-        self._client = client or mb.Client(attempts=3)
+        self._client = client or mb.Client(attempts=4)
         self._name_of = name_of
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="musicbrainz")
-        self._waiting: Dict[str, Future] = {}
-        self._problems: Dict[str, Tuple[str, float]] = {}  # artist id -> (why, when)
+        self._running: Dict[Tuple[str, str], Check] = {}
+        self._failed: Dict[Tuple[str, str], float] = {}
+        self._unlisted: Dict[str, float] = {}  # ids MusicBrainz doesn't have
         self._guard = threading.Lock()
 
-    def ask(self, artist_id: str) -> Optional[Future]:
-        """Start reading an artist unless that's been done lately. None means nothing to wait for."""
+    def check(self, source_id: str, target_id: str) -> Optional[Check]:
+        """Start checking a pair. None means there's nothing to wait for."""
+        pair = mb._pair(source_id, target_id)
+        now = time.time()
         with self._guard:
-            if artist_id in self._waiting:
-                return self._waiting[artist_id]
-            why, when = self._problems.get(artist_id, ("", 0.0))
-            if why and time.time() - when < RETRY_SECONDS:
+            if pair in self._running:
+                return self._running[pair]
+            if (len(self._running) >= MAX_WAITING or now - self._failed.get(pair, 0) < RETRY_SECONDS
+                    or any(now - self._unlisted.get(i, 0) < 3600 for i in pair)):
                 return None
-            found = _find_read(artist_id)
-            if found and time.time() - found[2] < FRESH_SECONDS:
+            a, b = _find(source_id), _find(target_id)
+            if source_id == target_id or (a and b and all(_answered(a, b))):
                 return None
-            if len(self._waiting) >= MAX_WAITING:
-                return None
-            job = self._pool.submit(self._read, artist_id)
-            self._waiting[artist_id] = job
-        job.add_done_callback(lambda _: self._done(artist_id))
-        return job
+            check = self._running[pair] = Check()
+        self._pool.submit(self._run, pair, check)
+        return check
 
-    def _done(self, artist_id: str) -> None:
-        with self._guard:
-            self._waiting.pop(artist_id, None)
-
-    def wait_for(self, artist_ids: Iterable[str], seconds: float) -> None:
-        jobs = [job for job in map(self.ask, artist_ids) if job]
-        if jobs:
-            wait(jobs, timeout=max(0.0, seconds))
-
-    def _read(self, artist_id: str) -> None:
+    def _run(self, pair: Tuple[str, str], check: Check) -> None:
         try:
-            mbid = self._resolve(artist_id)
-            if mbid is None:
-                self._problems[artist_id] = ("not_listed", time.time())
+            a, b = self._identify(pair[0]), self._identify(pair[1])
+            if a and b:
+                self._compare(a, b, check)
+        except Exception as exc:  # busy or down: whatever was found is saved; try again later
+            logger.warning(f"MusicBrainz check failed for {pair}: {exc}")
+            self._failed[pair] = time.time()
+        finally:
+            with self._guard:
+                self._running.pop(pair, None)
+            check.direct.set()
+            check.done.set()
+
+    def _compare(self, a: str, b: str, check: Check) -> None:
+        direct, shared = _answered(a, b)
+        if not direct:
+            self._songs(f"arid:{a} AND arid:{b}")
+            _mark(a, b, "direct_at")
+        check.direct.set()
+        if shared or mb._pair(a, b) in current().pairs:
+            return  # one song apart: who else they know doesn't matter
+        if _is_full(a) or _is_full(b):
+            small, other = (a, b) if _is_full(a) else (b, a)
+        else:
+            small, other = (a, b) if self._size(a) <= self._size(b) else (b, a)
+            found, everything = self._songs(f"arid:{small}")
+            if not everything:
                 return
-            data = mb.Collaborations()
-            crawler = mb.Crawler(data, self._client, isrc_only=False)
+            if found:  # an artist with nothing listed may just not be filled in yet
+                self._mark_full(small)
+        people = sorted({y if x == small else x for x, y in current().pairs if small in (x, y)} - {other})
+        for i in range(0, len(people), PEOPLE_PER_REQUEST):
+            some = " OR ".join(f"arid:{p}" for p in people[i:i + PEOPLE_PER_REQUEST])
+            if not self._songs(f"arid:{other} AND ({some})")[1]:
+                return
+        if _is_full(small):
+            _mark(a, b, "shared_at")
+
+    def _mark_full(self, mbid: str) -> None:
+        known = current().artists[mbid]
+        data = mb.Collaborations()
+        data.artists[mbid] = {"name": known["name"], "spotify": known["spotify"], "read": None}
+        _save(data, full=mbid)
+
+    def _size(self, mbid: str) -> int:
+        reply = self._client.fetch("recording", query=f"arid:{mbid} AND {RELEASED}", limit=1, offset=0) or {}
+        return reply.get("count", 0)
+
+    def _songs(self, who: str) -> Tuple[int, bool]:
+        """Read and save every released song matching ``who``. Returns (how many, whether that's all of them)."""
+        crawler = mb.Crawler(mb.Collaborations(), self._client, isrc_only=False)
+        try:
+            listed = crawler._read_songs("count", query=f"{who} AND {RELEASED}")
+        finally:
+            if crawler.data.pairs:  # keep what we got, even if a later page failed
+                _save(crawler.data)
+        return listed, listed <= crawler.max_pages * mb.PAGE
+
+    # ----- who is who -----
+    def _identify(self, artist_id: str) -> Optional[str]:
+        """The MusicBrainz artist for a graph id: by their Spotify link, or an unmistakable name."""
+        mbid = _find(artist_id)
+        if mbid and mbid in current().artists:
+            return mbid
+        if mbid:
             artist = self._client.fetch(f"artist/{mbid}", inc="url-rels")
-            if artist is None:
-                self._problems[artist_id] = ("not_listed", time.time())
-                return
-            listed = crawler._read_songs(
-                "count", query=f"arid:{mbid} AND video:false AND (isrc:* OR status:official)")
-            spotify = mb.spotify_ids(artist)
-            if not mb.is_musicbrainz_id(artist_id) and artist_id not in spotify:
-                spotify.append(artist_id)  # matched some other way: keep the match
-            _save_read(mbid, {
-                "name": artist["name"], "spotify": spotify, "read": crawler.today.isoformat(),
-                "listed": listed, "missed": max(0, listed - crawler.max_pages * mb.PAGE),
-                "names": {m: a["name"] for m, a in data.artists.items() if m != mbid},
-                "pairs": {(b if a == mbid else a): song for (a, b), song in data.pairs.items() if mbid in (a, b)},
-            }, time.time())
-            self._problems.pop(artist_id, None)
-        except Exception as exc:  # busy or down: say so, and try again on a later search
-            logger.warning(f"MusicBrainz read failed for {artist_id}: {exc}")
-            self._problems[artist_id] = ("failed", time.time() - RETRY_SECONDS + 60)
+            return self._remember(mbid, artist["name"], mb.spotify_ids(artist)) if artist else self._unknown(artist_id)
+        link = self._client.fetch("url", resource=f"https://open.spotify.com/artist/{artist_id}", inc="artist-rels")
+        for relation in (link or {}).get("relations", []):
+            if relation.get("artist") and not relation.get("ended"):
+                return self._remember(relation["artist"]["id"], relation["artist"].get("name", ""), [artist_id])
+        name = self._name_of(artist_id) if self._name_of else ""
+        exact = self._named(name) if name else []
+        if len(exact) != 1:  # two people with one name: don't guess
+            return self._unknown(artist_id)
+        return self._remember(exact[0]["id"], exact[0]["name"], [artist_id])
+
+    def _remember(self, mbid: str, name: str, spotify: List[str]) -> str:
+        data = mb.Collaborations()
+        data.artists[mbid] = {"name": name, "spotify": spotify, "read": None}
+        _save(data)
+        return mbid
+
+    def _unknown(self, artist_id: str) -> None:
+        self._unlisted[artist_id] = time.time()
+
+    def _named(self, name: str) -> List[Dict[str, Any]]:
+        safe = name.replace("\\", "").replace('"', "")
+        reply = self._client.fetch("artist", query=f'artist:"{safe}" OR alias:"{safe}"', limit=10) or {}
+        return [a for a in reply.get("artists", []) if mb.plain(a["name"]) == mb.plain(name)]
 
     def find_by_name(self, name: str, seconds: float) -> Optional[str]:
-        """The ``mb:`` id for an artist's name, preferring one we already have songs for."""
+        """The ``mb:`` id for an artist's name, preferring the one we have the most songs for."""
         data = current()
-        degree = None
         known = [m for m, a in data.artists.items() if mb.plain(a["name"]) == mb.plain(name)]
         if len(known) > 1:
             degree = data.degrees()
             known.sort(key=lambda m: -degree[m])
         if known:
             return mb.PREFIX + known[0]
-        crawler = mb.Crawler(mb.Collaborations(), self._client)
+        found = self._pool.submit(self._named, name).result(timeout=seconds)
+        if not found:
+            return None
+        self._remember(found[0]["id"], found[0]["name"], [])
+        return mb.PREFIX + found[0]["id"]
+
+    def songs_with_names(self, artist_id: str, names: Iterable[str], seconds: float) -> None:
+        """Look for an artist's songs with people we only know from Spotify, by name."""
+        mbid = _find(artist_id)
+        names = ['artistname:"' + n.replace("\\", "").replace('"', "") + '"' for n in names if n][:2 * PEOPLE_PER_REQUEST]
+        if not mbid or not names or seconds <= 0:
+            return
+
+        def look() -> None:
+            for i in range(0, len(names), PEOPLE_PER_REQUEST):
+                self._songs(f"arid:{mbid} AND ({' OR '.join(names[i:i + PEOPLE_PER_REQUEST])})")
+
         try:
-            mbid = self._pool.submit(crawler.find_seed, name).result(timeout=seconds)
+            self._pool.submit(look).result(timeout=seconds)
         except Exception as exc:
-            logger.info(f"MusicBrainz name search unfinished: {exc!r}")
-            return None
-        return mb.PREFIX + mbid if mbid else None
+            logger.info(f"MusicBrainz name lookup unfinished: {exc!r}")
 
-    def _resolve(self, artist_id: str) -> Optional[str]:
-        """The MusicBrainz artist for a Spotify id: by their Spotify link, or an unmistakable name."""
-        if mb.is_musicbrainz_id(artist_id):
-            return artist_id[len(mb.PREFIX):]
-        for mbid, artist in current().artists.items():
-            if artist_id in artist["spotify"]:
-                return mbid
-        link = self._client.fetch("url", resource=f"https://open.spotify.com/artist/{artist_id}", inc="artist-rels")
-        for relation in (link or {}).get("relations", []):
-            if relation.get("artist") and not relation.get("ended"):
-                return relation["artist"]["id"]
-        name = self._name_of(artist_id) if self._name_of else ""
-        if not name:
-            return None
-        safe = name.replace("\\", "").replace('"', "")
-        reply = self._client.fetch("artist", query=f'artist:"{safe}"', limit=10) or {}
-        exact = [a["id"] for a in reply.get("artists", []) if mb.plain(a["name"]) == mb.plain(name)]
-        return exact[0] if len(exact) == 1 else None  # two people with one name: don't guess
-
-    def join_shared_names(self, names: Iterable[str], seconds: float) -> bool:
-        """Look up the Spotify links of MusicBrainz artists (by ``mb:`` id), so routes can go through them.
+    def join_shared_names(self, ids: Iterable[str], seconds: float) -> bool:
+        """Look up Spotify links for ``mb:`` artists, so a route can go through one known under two ids.
 
         For a middle artist whose song with one side came from Spotify and with
-        the other side from MusicBrainz. True if any link was found in time.
+        the other from MusicBrainz. True if any link was found in time.
         """
-        artists = current().artists
-        ids = [n[len(mb.PREFIX):] for n in names]
-        ids = [m for m in ids if not (artists.get(m) or {}).get("read")][:MAX_SHARED_NAMES]
+        mbids = [i[len(mb.PREFIX):] for i in ids][:MAX_SHARED_NAMES]
 
         def look_up() -> bool:
             found = False
-            for mbid in ids:
+            for mbid in mbids:
                 artist = self._client.fetch(f"artist/{mbid}", inc="url-rels")
                 if artist and mb.spotify_ids(artist):
-                    _save_read(mbid, {"name": artist["name"], "spotify": mb.spotify_ids(artist), "names": {}, "pairs": {}},
-                               time.time())
+                    self._remember(mbid, artist["name"], mb.spotify_ids(artist))
                     found = True
             return found
 
-        if not ids:
-            return False
         try:
-            return self._pool.submit(look_up).result(timeout=max(0.0, seconds))
+            return bool(mbids) and self._pool.submit(look_up).result(timeout=max(0.0, seconds))
         except Exception as exc:  # slow or down: the answer just stays "best so far"
             logger.info(f"MusicBrainz link lookup unfinished: {exc!r}")
             return False
 
     # ----- how sure are we? -----
-    def state(self, artist_id: str) -> Dict[str, Any]:
-        """How much of one artist has been read."""
-        found = _find_read(artist_id)
-        if found:
-            _, read, at = found
-            how = "read" if _is_complete(read, at) else "partly"
-            return {"state": how, "songs": read["listed"] - read["missed"], "read_on": read["read"]}
-        if artist_id in self._waiting:
-            return {"state": "reading"}
-        return {"state": self._problems.get(artist_id, ("failed", 0))[0]}
-
     def coverage(self, source: Dict[str, str], target: Dict[str, str], steps: int) -> Dict[str, Any]:
-        """Whether an answer of ``steps`` songs (0: none found) is settled, and what we know about each artist.
+        """Whether an answer of ``steps`` songs (0: none found) is settled, and if not, why.
 
-        One song: it exists, nothing is shorter. Two: settled if either list is
-        complete, since a song together would be on both. Three: needs both.
-        Longer routes also depend on everyone in between, so they never are.
+        One song: it exists, and nothing is shorter. Two: settled once we know
+        they share no song. Three: once we know they share no collaborator
+        either. Longer routes depend on everyone in between, so never.
         """
-        artists = [{"name": a.get("name") or "", **self.state(a["id"])} for a in (source, target)]
-        complete = sum(a["state"] == "read" for a in artists)
-        return {"checked": steps == 1 or (steps == 2 and complete >= 1) or (steps == 3 and complete == 2),
-                "artists": artists}
+        a, b = _find(source["id"]), _find(target["id"])
+        direct, shared = _answered(a, b) if a and b else (False, False)
+        missing = [x.get("name") or "" for x in (source, target) if x["id"] in self._unlisted]
+        if steps == 1 or (steps == 2 and direct) or (steps == 3 and shared):
+            state = "checked"
+        elif shared:
+            state = "beyond"  # not one or two songs; longer routes can't be settled
+        elif missing:
+            state = "not_listed"
+        elif mb._pair(source["id"], target["id"]) in self._running:
+            state = "checking"
+        else:
+            state = "failed"
+        return {"checked": state == "checked", "state": state, "missing": missing}
 
 
 _reader: Optional[Reader] = None

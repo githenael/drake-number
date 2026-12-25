@@ -90,7 +90,9 @@ python -m drake_number.musicbrainz --minutes 60   # picks up where it left off
 
 ### How sure is an answer?
 
-A route of one or two songs depends only on the two chosen artists, so every search also reads both of their catalogs from MusicBrainz (`src/drake_number/checked.py`), saves them for two weeks, and records whether everything was read. Each answer is then either **checked** or **best so far** ("at most 5 songs"). No route is never reported as final. "Checked" covers what MusicBrainz lists, not songs it has never heard of.
+A route of one or two songs depends only on the two chosen artists, so every search also asks MusicBrainz (`src/drake_number/checked.py`): did these two make a song together, and does anyone have a song with each of them? The second question reads the smaller of the two catalogs, then asks for the other artist's songs with any of those people. Results are saved for two weeks.
+
+Each answer is then either **checked** or **best so far** ("at most 5 songs"). No route is never reported as final. "Checked" covers what MusicBrainz lists, not songs it has never heard of.
 
 ### Accuracy check
 

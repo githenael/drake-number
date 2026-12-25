@@ -19,6 +19,7 @@ import argparse
 import json
 import re
 import time
+import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from datetime import date, timedelta
@@ -158,8 +159,9 @@ class Collaborations:
 
 
 def plain(name: str) -> str:
-    """A name without case, spaces or punctuation. MusicBrainz uses typographic hyphens and quotes."""
-    return re.sub(r"[\W_]+", "", name.casefold()) or name
+    """A name without case, accents, spaces or punctuation: MusicBrainz writes JAY-Z as "JAŸ‐Z"."""
+    letters = "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if not unicodedata.combining(c))
+    return re.sub(r"[\W_]+", "", letters) or name
 
 
 def seed_names(path: Path = SEED_FILE) -> List[str]:
@@ -255,8 +257,9 @@ class Client:
                     return None
                 if reply.status_code == 200:
                     return reply.json()
-                problem = f"HTTP {reply.status_code}"
-                if reply.status_code not in (429, 500, 502, 503, 504):
+                problem = f"HTTP {reply.status_code} {getattr(reply, 'text', '')[:120]}".strip()
+                # Its search now and then answers 400 to a query that works a moment later.
+                if reply.status_code not in (400, 429, 500, 502, 503, 504) or (reply.status_code == 400 and attempt >= 2):
                     break
                 asked = str(getattr(reply, "headers", {}).get("Retry-After", ""))
                 if asked.isdigit():

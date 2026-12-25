@@ -72,7 +72,7 @@ def score(pairs: List[Pair], answer: Callable[[Pair], Dict[str, Any]], log=print
         if 0 < steps <= pair.songs:
             right += 1
         else:
-            states = ", ".join(a["state"] for a in (got.get("coverage") or {}).get("artists", [])) if not note.startswith("error") else ""
+            states = "" if note.startswith("error") else (got.get("coverage") or {}).get("state", "")
             line = f"{pair.source} to {pair.target}: should be {pair.songs}, {note} ({pair.why}){' [' + states + ']' if states else ''}"
             misses.append(line)
             if checked:
@@ -120,7 +120,9 @@ def ask_here() -> Callable[[Pair], Dict[str, Any]]:
         ids = [reader.find_by_name(name, 120) for name in pair[:2]]
         if not all(ids):
             raise RuntimeError(f"not on MusicBrainz: {[n for n, i in zip(pair[:2], ids) if not i]}")
-        reader.wait_for(ids, 180)
+        check = reader.check(*ids)
+        if check:
+            check.done.wait(300)
         graph = ArtistGraph.from_neighbor_maps(musicbrainz.add_to({}, checked.current()))
         source, target = (next((g for g in checked.graph_ids(i) if g in graph), i) for i in ids)
         steps = graph.bfs_from(target).distance(source) if target in graph else None

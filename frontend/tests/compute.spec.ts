@@ -92,16 +92,15 @@ for (const [code, status, title] of [['SERVER_ERROR', 500, 'Server Error'], ['CO
 }
 
 test('an answer says whether it is settled', async ({ page }) => {
-  const artists = [{ name: 'Taylor Swift', state: 'read', songs: 900 }, { name: 'Drake', state: 'reading' }];
-  await mockCompute(page, { ...RESULT, steps: 5, coverage: { checked: false, artists } }, { delay: 0 });
+  await mockCompute(page, { ...RESULT, steps: 5, coverage: { checked: false, state: 'checking', missing: [] } }, { delay: 0 });
   await pick(page, 'From', 'Taylor Swift');
   await find(page).click();
   await expect(page.getByRole('heading', { name: 'Taylor Swift is at most 5 songs from Drake' })).toBeVisible();
-  await expect(page.locator('.coverage')).toContainText("Best so far. We're still reading Drake's songs");
+  await expect(page.locator('.coverage')).toContainText("Best so far. We're still checking MusicBrainz");
   if (process.env.SHOT) await page.screenshot({ path: '/tmp/coverage.png' });
 
   await page.unroute('**/api/compute');
-  await mockCompute(page, { ...RESULT, coverage: { checked: true, artists: [artists[0]] } }, { delay: 0 });
+  await mockCompute(page, { ...RESULT, coverage: { checked: true, state: 'checked', missing: [] } }, { delay: 0 });
   await find(page).click();
   await expect(page.getByRole('heading', { name: 'Taylor Swift is 2 songs from Drake' })).toBeVisible();
   await expect(page.locator('.coverage')).toContainText('Checked.');

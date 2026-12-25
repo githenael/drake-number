@@ -813,9 +813,8 @@ async def _with_known_route(result: Any) -> Any:
         return result
 
 
-# Longest a search waits for MusicBrainz, counted from its start. Reading goes on after that.
+# Longest a search waits for MusicBrainz, counted from its start. Checking goes on after that.
 CHECK_SECONDS = 20.0
-CHECK_SECONDS_SHORT = 6.0  # for a two-song answer, which can only improve to one
 
 
 @app.post("/api/compute", response_model=None)
@@ -832,10 +831,8 @@ async def compute_path(
     """
     started = time.monotonic()
     reader = checked.reader()
-    if reader:  # start reading both artists while the search runs
-        for artist_id in (body.source.id, body.target.id):
-            if artist_id:
-                await run_in_threadpool(reader.ask, artist_id)
+    if reader and body.source.id and body.target.id:  # start while the search runs
+        await run_in_threadpool(reader.check, body.source.id, body.target.id)
     answer = await _live_search(request, body)
     if not reader:
         return answer
@@ -874,11 +871,19 @@ async def _second_opinion(reader: checked.Reader, answer: Any, body: ComputeRequ
         return limit - (time.monotonic() - started)
 
     if steps != 1:
-        limit = CHECK_SECONDS_SHORT if steps == 2 else CHECK_SECONDS
-        await run_in_threadpool(reader.wait_for, (source["id"], target["id"]), left(limit))
+        check = await run_in_threadpool(reader.check, source["id"], target["id"])
+        if check:  # for a two-song answer, only a song together could be shorter
+            event = check.direct if steps == 2 else check.done
+            await run_in_threadpool(event.wait, max(0.0, left(CHECK_SECONDS)))
         _distance_tables.clear()
         result = await _with_known_route(result)
         if (result.get("steps") or 0) not in (1, 2):
+            table = await _distance_table(target["id"])
+            # Spotify may know one half of a link and MusicBrainz the other.
+            for mine, theirs in ((source["id"], target["id"]), (target["id"], source["id"])):
+                await run_in_threadpool(reader.songs_with_names, mine, _spotify_friends(table.graph, theirs), left(CHECK_SECONDS))
+            _distance_tables.clear()
+            result = await _with_known_route(result)
             table = await _distance_table(target["id"])
             names = await run_in_threadpool(_split_middles, table.graph, source["id"], target["id"])
             if names and await run_in_threadpool(reader.join_shared_names, names, left(CHECK_SECONDS)):
@@ -887,13 +892,20 @@ async def _second_opinion(reader: checked.Reader, answer: Any, body: ComputeRequ
 
     for side, was in (("source", source), ("target", target)):  # a failed lookup leaves these blank
         if not result[side].get("name"):
-            artist = checked.find(was["id"])
+            artist = checked.name_of(was["id"])
             result[side] = {**result[side], "id": was["id"], "name": was.get("name") or artist or was["id"]}
     result["coverage"] = await run_in_threadpool(
         reader.coverage, result["source"], result["target"], result.get("steps") or 0)
     if failed is not None and not result.get("steps"):
         return JSONResponse(status_code=answer.status_code, content={**failed, "coverage": result["coverage"]})
     return result
+
+
+def _spotify_friends(graph: ArtistGraph, artist_id: str) -> List[str]:
+    """Names of an artist's collaborators that came from Spotify."""
+    i = graph.index_of(artist_id)
+    return [] if i is None else sorted(
+        graph.name(v) for v in graph.neighbors(i) if not musicbrainz.is_musicbrainz_id(graph.artist_id(v)))
 
 
 def _split_middles(graph: ArtistGraph, source_id: str, target_id: str) -> List[str]:
@@ -921,11 +933,16 @@ async def check_pair(request: Request, body: CheckRequest):
     reader = checked.reader()
     if not reader:
         raise HTTPException(status_code=503, detail="MusicBrainz reading is off.")
-    ids = [await run_in_threadpool(reader.find_by_name, name, CHECK_SECONDS) for name in (body.source, body.target)]
+    try:
+        ids = [await run_in_threadpool(reader.find_by_name, name, 60.0) for name in (body.source, body.target)]
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"MusicBrainz is busy: {exc!r}")
     for artist_id, name in zip(ids, (body.source, body.target)):
         if not artist_id:
             raise HTTPException(status_code=404, detail=f"MusicBrainz has no artist called {name!r}")
-    await run_in_threadpool(reader.wait_for, ids, 60.0)
+    check = await run_in_threadpool(reader.check, *ids)
+    if check:
+        await run_in_threadpool(check.done.wait, 90.0)
     _distance_tables.clear()
     # The graph uses a Spotify id once one is known.
     source, target = (checked.graph_ids(i) for i in ids)

@@ -27,7 +27,7 @@ concurrency:
 jobs:
   score:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       PYTHONPATH: src
       SQLITE_PATH: ${{ github.workspace }}/.accuracy/reads.sqlite
@@ -41,7 +41,7 @@ jobs:
       - run: pip install -e .
       # Reads from earlier runs, so MusicBrainz isn't asked for the same artists every time.
       - if: env.LIVE == ''
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .accuracy
           key: accuracy-${{ hashFiles('src/drake_number/musicbrainz.py', 'src/drake_number/checked.py') }}-${{ github.run_id }}
@@ -50,3 +50,8 @@ jobs:
       - run: python -m drake_number.answer_key ${LIVE:+--url "$LIVE"} --floor "$FLOOR" --report .accuracy/report.md
       - if: always()
         run: cat .accuracy/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - if: always() && env.LIVE == ''
+        uses: actions/cache/save@v4
+        with:
+          path: .accuracy
+          key: accuracy-${{ hashFiles('src/drake_number/musicbrainz.py', 'src/drake_number/checked.py') }}-${{ github.run_id }}
