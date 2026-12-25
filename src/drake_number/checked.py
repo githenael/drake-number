@@ -20,8 +20,9 @@ import json
 import logging
 import threading
 import time
+from datetime import date
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from . import cache
 from . import musicbrainz as mb
@@ -33,6 +34,8 @@ RETRY_SECONDS = 60  # how soon to try again after MusicBrainz was busy
 MAX_WAITING = 20  # checks queued at once, so nobody can fill the queue
 PEOPLE_PER_REQUEST = 40
 MAX_SHARED_NAMES = 5
+SEARCH_LIMIT = 500  # MusicBrainz won't return more results than this for one search
+MAX_SLICES = 40
 RELEASED = "video:false AND (isrc:* OR status:official)"
 
 _SCHEMA = (
@@ -240,14 +243,54 @@ class Reader:
         return reply.get("count", 0)
 
     def _songs(self, who: str) -> Tuple[int, bool]:
-        """Read and save every released song matching ``who``. Returns (how many, whether that's all of them)."""
+        """Read and save every released song matching ``who``. Returns (how many, whether that's all of them).
+
+        MusicBrainz can shuffle results between pages, repeating some songs and
+        skipping others. So count the different songs received, and if any are
+        missing read once more.
+        """
         crawler = mb.Crawler(mb.Collaborations(), self._client, isrc_only=False)
+        query = f"{who} AND {RELEASED}"
+        seen: Set[str] = set()
         try:
-            listed = crawler._read_songs("count", query=f"{who} AND {RELEASED}")
+            listed = self._pages(crawler, query, seen)
+            if listed > SEARCH_LIMIT:
+                budget = [MAX_SLICES]
+                for first, last in ((1900, 1999), (2000, 2009), (2010, 2019), (2020, date.today().year + 1)):
+                    self._years(crawler, query, seen, first, last, budget)
+                if len(seen) < listed:
+                    self._pages(crawler, f"{query} AND NOT firstreleasedate:[* TO *]", seen)
+            elif len(seen) < listed:
+                self._pages(crawler, query, seen)
         finally:
             if crawler.data.pairs:  # keep what we got, even if a later page failed
                 _save(crawler.data)
-        return listed, listed <= crawler.max_pages * mb.PAGE
+        return listed, len(seen) >= listed
+
+    def _pages(self, crawler: mb.Crawler, query: str, seen: Set[str]) -> int:
+        """Read a search's pages into the crawler. Only the first if there are too many to finish. Returns the total."""
+        count = 0
+        for offset in range(0, SEARCH_LIMIT, mb.PAGE):
+            reply = self._client.fetch("recording", query=query, limit=mb.PAGE, offset=offset) or {}
+            count = reply.get("count", 0)
+            for recording in reply.get("recordings", []):
+                seen.add(recording["id"])
+                crawler.add_song(recording)
+            if offset + mb.PAGE >= count or count > SEARCH_LIMIT:
+                break
+        return count
+
+    def _years(self, crawler: mb.Crawler, query: str, seen: Set[str], first: int, last: int, budget: List[int]) -> None:
+        """Read songs first released in these years, halving the span until each part fits in one search."""
+        if budget[0] <= 0:
+            return
+        budget[0] -= 1
+        # From the day before, so songs dated with only a year are in range too.
+        count = self._pages(crawler, f"{query} AND firstreleasedate:[{first - 1}-12-31 TO {last}-12-31]", seen)
+        if count > SEARCH_LIMIT and first < last:
+            middle = (first + last) // 2
+            self._years(crawler, query, seen, first, middle, budget)
+            self._years(crawler, query, seen, middle + 1, last, budget)
 
     # ----- who is who -----
     def _identify(self, artist_id: str) -> Optional[str]:

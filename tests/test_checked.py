@@ -30,6 +30,9 @@ class FakeMusicBrainz:
     def __init__(self, songs=SONGS, listed=None, down=False):
         self.songs, self.listed, self.down, self.calls, self.asked = songs, listed, down, [], []
 
+    def page(self, songs, offset, limit):
+        return songs[offset:offset + limit]
+
     def fetch(self, path, **params):
         self.calls.append(path)
         if self.down:
@@ -47,8 +50,14 @@ class FakeMusicBrainz:
             self.asked.append((who, *others))
             credits = lambda s: [c["artist"]["id"] for c in s["artist-credit"]]
             mine = [s for s in self.songs if who in credits(s) and (not others or set(others) & set(credits(s)))]
+            if span := re.search(r"firstreleasedate:\[(\d\S+) TO (\S+)\]", params["query"]):
+                mine = [s for s in mine if span[1] <= s["first-release-date"] <= span[2]]
+            elif "NOT firstreleasedate" in params["query"]:
+                mine = [s for s in mine if not s["first-release-date"]]
+            if params["offset"] + params["limit"] > 500:
+                raise RuntimeError("HTTP 400 Must retrieve at most 500 search results")
             listed = len(mine) if self.listed is None or others else self.listed
-            return {"recordings": mine[:params["limit"]] if params["offset"] == 0 else [], "count": listed}
+            return {"recordings": self.page(mine, params["offset"], params["limit"]), "count": listed}
         mbid = path.split("/")[1]
         return {"id": mbid, "name": NAMES[mbid],
                 "relations": [{"url": {"resource": "https://open.spotify.com/artist/" + LINKS[mbid]}}]}
@@ -150,6 +159,37 @@ def test_a_song_together_needs_no_more_reading(turn_on):
 
 def test_a_catalog_too_long_to_finish_settles_nothing(turn_on):
     assert run(turn_on(FakeMusicBrainz(listed=9_000)))["state"] == "failed"
+
+
+@pytest.mark.parametrize("bad_reads, settled", [(1, True), (9, False)])
+def test_songs_lost_between_pages_are_noticed(turn_on, bad_reads, settled):
+    """The second page repeats the first instead of showing the song that matters."""
+    class Shuffles(FakeMusicBrainz):
+        reads = 0
+
+        def page(self, songs, offset, limit):
+            self.reads += bool(offset)
+            return songs[:limit] if offset and self.reads <= bad_reads else super().page(songs, offset, limit)
+
+    solo = [song(f"Solo {i}", "m-jor") for i in range(120)]
+    more = [song(f"Other {i}", "m-remi") for i in range(130)]
+    got = run(turn_on(Shuffles(solo + SONGS + more)))
+    assert got["checked"] is settled
+    assert (("m-fike", "m-jor") in checked.current().pairs) is settled
+
+
+def test_a_catalog_over_the_search_limit_is_read_by_year(turn_on):
+    def many(who, total):
+        songs = [song(f"{who} {i}", who) for i in range(total)]
+        for i, s in enumerate(songs):
+            s["first-release-date"] = str(2000 + i % 25) if i % 50 else ""  # year only, or unknown
+        return songs
+
+    old = song("Buried", "m-jor", "m-fike")
+    old["first-release-date"] = "2013"
+    reader = turn_on(FakeMusicBrainz(many("m-jor", 700) + [old, SONGS[1]] + many("m-remi", 800)))
+    assert run(reader)["checked"]
+    assert ("m-fike", "m-jor") in checked.current().pairs
 
 
 def test_what_was_found_before_a_failure_is_kept(turn_on):

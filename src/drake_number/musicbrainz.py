@@ -259,7 +259,8 @@ class Client:
                     return reply.json()
                 problem = f"HTTP {reply.status_code} {getattr(reply, 'text', '')[:200]}".strip()
                 # Its search now and then answers 400 to a query that works a moment later.
-                if reply.status_code not in (400, 429, 500, 502, 503, 504) or (reply.status_code == 400 and attempt >= 2):
+                if reply.status_code not in (400, 429, 500, 502, 503, 504) or (
+                        reply.status_code == 400 and (attempt >= 2 or "at most" in problem)):
                     break
                 asked = str(getattr(reply, "headers", {}).get("Retry-After", ""))
                 if asked.isdigit():
