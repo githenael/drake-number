@@ -257,7 +257,7 @@ class Client:
                     return None
                 if reply.status_code == 200:
                     return reply.json()
-                problem = f"HTTP {reply.status_code} {getattr(reply, 'text', '')[:120]}".strip()
+                problem = f"HTTP {reply.status_code} {getattr(reply, 'text', '')[:200]}".strip()
                 # Its search now and then answers 400 to a query that works a moment later.
                 if reply.status_code not in (400, 429, 500, 502, 503, 504) or (reply.status_code == 400 and attempt >= 2):
                     break

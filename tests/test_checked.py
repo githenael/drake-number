@@ -25,6 +25,8 @@ SONGS = [song("CITY OF STEEL", "m-fike", "m-jor", isrc=False), song("Photo ID", 
 
 
 class FakeMusicBrainz:
+    renamed = ()
+
     def __init__(self, songs=SONGS, listed=None, down=False):
         self.songs, self.listed, self.down, self.calls, self.asked = songs, listed, down, [], []
 
@@ -37,7 +39,8 @@ class FakeMusicBrainz:
             return {"relations": [{"artist": {"id": who[0], "name": NAMES[who[0]]}}]} if who else None
         if path == "artist":
             wanted = mb.plain(params["query"].split('"')[1])
-            return {"artists": [{"id": m, "name": n} for m, n in NAMES.items() if mb.plain(n) == wanted]}
+            return {"artists": [{"id": m, "name": n} for m, n in NAMES.items() if mb.plain(n) == wanted]
+                    + [a for a in self.renamed if wanted in [mb.plain(x["name"]) for x in [a, *a["aliases"]]]]}
         if path == "recording":
             who, *others = re.findall(r"arid:([\w-]+)", params["query"])
             others += [m for m, n in NAMES.items() if f'artistname:"{n}"' in params["query"]]
@@ -186,6 +189,27 @@ def test_new_releases_count_without_an_isrc(recording, counts):
     assert mb.credited_artists(recording) == []  # the shipped data and the game stay strict
 
 
+def test_a_renamed_artist_beats_a_namesake(turn_on, monkeypatch):
+    """Miley Cyrus is filed under MILEY, and someone else is filed under Miley Cyrus."""
+    data = mb.Collaborations()
+    data.artists = {"m-real": {"name": "MILEY", "spotify": [], "read": None},
+                    "m-jor": {"name": "Jorjiana", "spotify": [JOR], "read": None}}
+    data.pairs = {("m-jor", "m-real"): {"song": "s", "recording": "r", "artists": 2, "date": ""}}
+    data.save(mb.DATA_FILE)
+    mb.shipped.cache_clear()
+    fake = FakeMusicBrainz()
+    fake.renamed = [{"id": "m-namesake", "name": "Miley Cyrus", "aliases": []},
+                    {"id": "m-real", "name": "MILEY", "aliases": [{"name": "Miley Cyrus"}]}]
+    assert turn_on(fake).find_by_name("Miley Cyrus", 5) == "mb:m-real"
+
+
+def test_a_match_by_name_alone_is_never_called_checked(turn_on):
+    reader = turn_on()
+    reader._name_of = lambda _: "Remi Wolf"
+    got = run(reader, JOR, "x" * 22)
+    assert got == {"checked": False, "state": "by_name", "missing": ["Remi Wolf"]}
+
+
 def edge(name):
     return {"neighbor_name": name, "track_name": "t", "track_id": "t"}
 
@@ -239,6 +263,10 @@ def test_answer_key_is_well_formed():
     assert len(pairs) == answer_key.PAIRS == len({frozenset(p[:2]) for p in pairs})
     assert any(p[:3] == ("Jorjiana", "Remi Wolf", 2) for p in pairs)
     assert pairs == answer_key.load()
+    assert pairs[0][:3] == ("Jorjiana", "Remi Wolf", 2)
+    nights = [answer_key.sample(pairs, 60, day) for day in range(4)]
+    assert all(len(n) == 60 and n[0] == pairs[0] for n in nights)
+    assert {p for n in nights for p in n} == set(pairs)
 
 
 def test_score_counts_longer_answers_and_errors_as_misses():
@@ -251,7 +279,7 @@ def test_score_counts_longer_answers_and_errors_as_misses():
 
     result = answer_key.score(pairs, ask, log=lambda _: None)
     assert (result["right"], result["total"], len(result["misses"]), len(result["false_checks"])) == (1, 3, 2, 1)
-    assert "33%" in answer_key.report(result)
+    assert "33.3%" in answer_key.report(result)
 
 
 def test_scorer_runs_the_same_steps_as_the_site(monkeypatch):

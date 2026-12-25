@@ -36,8 +36,9 @@ MAX_SHARED_NAMES = 5
 RELEASED = "video:false AND (isrc:* OR status:official)"
 
 _SCHEMA = (
-    # What we learned about an artist. "full" is when their whole catalog was read, or null.
-    "CREATE TABLE IF NOT EXISTS mb_artists (mbid TEXT PRIMARY KEY, name TEXT, spotify TEXT, full_at REAL)",
+    # What we learned about an artist. full_at: when their whole catalog was read, or null.
+    # guessed: 1 if they were matched to Spotify by name alone, so it may be someone else.
+    "CREATE TABLE IF NOT EXISTS mb_artists (mbid TEXT PRIMARY KEY, name TEXT, spotify TEXT, full_at REAL, guessed INTEGER)",
     "CREATE TABLE IF NOT EXISTS mb_pairs (a TEXT, b TEXT, song TEXT, PRIMARY KEY (a, b))",
     # When each question about two artists was answered, or null.
     "CREATE TABLE IF NOT EXISTS mb_checks (a TEXT, b TEXT, direct_at REAL, shared_at REAL, PRIMARY KEY (a, b))",
@@ -53,7 +54,7 @@ def _db():
     return cache._connect()
 
 
-def _save(data: mb.Collaborations, full: Optional[str] = None) -> None:
+def _save(data: mb.Collaborations, full: Optional[str] = None, guessed: bool = False) -> None:
     """Add artists and songs to what's saved. ``full``: an artist whose whole catalog this is."""
     global _version
     known = current()
@@ -63,10 +64,11 @@ def _save(data: mb.Collaborations, full: Optional[str] = None) -> None:
         for mbid, a in data.artists.items():
             old = known.artists.get(mbid) or {"spotify": []}
             conn.execute(
-                "INSERT INTO mb_artists VALUES (?, ?, ?, ?) ON CONFLICT(mbid) DO UPDATE SET "
-                "name = excluded.name, spotify = excluded.spotify, full_at = COALESCE(excluded.full_at, full_at)",
+                "INSERT INTO mb_artists VALUES (?, ?, ?, ?, ?) ON CONFLICT(mbid) DO UPDATE SET "
+                "name = excluded.name, spotify = excluded.spotify, full_at = COALESCE(excluded.full_at, full_at), "
+                "guessed = MAX(guessed, excluded.guessed)",
                 (mbid, a["name"], json.dumps(list(dict.fromkeys(old["spotify"] + a["spotify"]))),
-                 time.time() if mbid == full else None))
+                 time.time() if mbid == full else None, int(guessed)))
         for pair, song in data.pairs.items():
             if mb._better(song, known.pairs.get(pair)):
                 conn.execute("INSERT OR REPLACE INTO mb_pairs VALUES (?, ?, ?)",
@@ -111,6 +113,13 @@ def _is_full(mbid: str) -> bool:
         conn.execute(_SCHEMA[0])
         row = conn.execute("SELECT full_at FROM mb_artists WHERE mbid = ?", (mbid,)).fetchone()
     return bool(row) and _fresh(row[0])
+
+
+def _is_guess(mbid: str) -> bool:
+    with _db() as conn:
+        conn.execute(_SCHEMA[0])
+        row = conn.execute("SELECT guessed FROM mb_artists WHERE mbid = ?", (mbid,)).fetchone()
+    return bool(row and row[0])
 
 
 def _answered(a: str, b: str) -> Tuple[bool, bool]:
@@ -255,38 +264,41 @@ class Reader:
                 return self._remember(relation["artist"]["id"], relation["artist"].get("name", ""), [artist_id])
         name = self._name_of(artist_id) if self._name_of else ""
         exact = self._named(name) if name else []
-        if len(exact) != 1:  # two people with one name: don't guess
+        linked = exact and (current().artists.get(exact[0]["id"]) or {"spotify": []})["spotify"]
+        if len(exact) != 1 or linked:  # two people with one name, or it's someone else's page: don't guess
             return self._unknown(artist_id)
-        return self._remember(exact[0]["id"], exact[0]["name"], [artist_id])
+        return self._remember(exact[0]["id"], exact[0]["name"], [artist_id], guessed=True)
 
-    def _remember(self, mbid: str, name: str, spotify: List[str]) -> str:
+    def _remember(self, mbid: str, name: str, spotify: List[str], guessed: bool = False) -> str:
         data = mb.Collaborations()
         data.artists[mbid] = {"name": name, "spotify": spotify, "read": None}
-        _save(data)
+        _save(data, guessed=guessed)
         return mbid
 
     def _unknown(self, artist_id: str) -> None:
         self._unlisted[artist_id] = time.time()
 
     def _named(self, name: str) -> List[Dict[str, Any]]:
+        """Artists who go by a name now or are also known by it: Miley Cyrus is filed under "MILEY"."""
         safe = name.replace("\\", "").replace('"', "")
         reply = self._client.fetch("artist", query=f'artist:"{safe}" OR alias:"{safe}"', limit=10) or {}
-        return [a for a in reply.get("artists", []) if mb.plain(a["name"]) == mb.plain(name)]
+        return [a for a in reply.get("artists", [])
+                if mb.plain(name) in {mb.plain(n["name"]) for n in [a, *(a.get("aliases") or [])] if n.get("name")}]
 
     def find_by_name(self, name: str, seconds: float) -> Optional[str]:
         """The ``mb:`` id for an artist's name, preferring the one we have the most songs for."""
         data = current()
-        known = [m for m, a in data.artists.items() if mb.plain(a["name"]) == mb.plain(name)]
-        if len(known) > 1:
+        ids = [m for m, a in data.artists.items() if mb.plain(a["name"]) == mb.plain(name) and a["spotify"]]
+        if len(ids) != 1:
+            found = self._pool.submit(self._named, name).result(timeout=seconds)
+            ids = [a["id"] for a in found]
+            if not ids:
+                return None
             degree = data.degrees()
-            known.sort(key=lambda m: -degree[m])
-        if known:
-            return mb.PREFIX + known[0]
-        found = self._pool.submit(self._named, name).result(timeout=seconds)
-        if not found:
-            return None
-        self._remember(found[0]["id"], found[0]["name"], [])
-        return mb.PREFIX + found[0]["id"]
+            ids.sort(key=lambda m: -degree[m])  # keeps the search's order for equals
+            best = next(a for a in found if a["id"] == ids[0])
+            self._remember(best["id"], best["name"], [])
+        return mb.PREFIX + ids[0]
 
     def songs_with_names(self, artist_id: str, names: Iterable[str], seconds: float) -> None:
         """Look for an artist's songs with people we only know from Spotify, by name."""
@@ -338,7 +350,10 @@ class Reader:
         a, b = _find(source["id"]), _find(target["id"])
         direct, shared = _answered(a, b) if a and b else (False, False)
         missing = [x.get("name") or "" for x in (source, target) if x["id"] in self._unlisted]
-        if steps == 1 or (steps == 2 and direct) or (steps == 3 and shared):
+        guesses = [current().artists[m]["name"] for m in (a, b) if m and _is_guess(m)]
+        if guesses and steps != 1:
+            state, missing = "by_name", guesses
+        elif steps == 1 or (steps == 2 and direct) or (steps == 3 and shared):
             state = "checked"
         elif shared:
             state = "beyond"  # not one or two songs; longer routes can't be settled

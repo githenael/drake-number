@@ -103,7 +103,7 @@ python -m drake_number.answer_key                 # this code, reading MusicBrai
 python -m drake_number.answer_key --url <API URL> # a running site
 ```
 
-`.github/workflows/accuracy.yml` runs it on pull requests that change how answers are found, and nightly against the live site. It fails under 90% and lists every miss. It never calls Spotify. When someone finds a wrong answer, add its songs to the file.
+`.github/workflows/accuracy.yml` runs it on pull requests that change how answers are found, and nightly against the live site (60 pairs in turn). It fails under 90% and lists every miss. It never calls Spotify. When someone finds a wrong answer, add its songs to the file.
 
 ## The game
 

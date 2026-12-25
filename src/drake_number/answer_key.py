@@ -56,7 +56,15 @@ def load(path: Path = KEY_FILE, total: int = PAIRS) -> List[Pair]:
                     two.setdefault(frozenset((a, b)), Pair(a, b, 2, f"{song_a}, {middle}, {song_b}"))
     first = {direct[0].source, direct[1].source}
     ranked = sorted(two.values(), key=lambda p: (set(p[:2]) != first, hashlib.md5("|".join(p[:2]).encode()).hexdigest()))
-    return direct + ranked[: max(0, total - len(direct))]
+    # Two-song pairs go first: checking a direct pair saves a song that would make them easier.
+    return ranked[: max(0, total - len(direct))] + direct
+
+
+def sample(pairs: List[Pair], size: int, day: int) -> List[Pair]:
+    """A different ``size`` pairs each day, in turn, always with the first one."""
+    rest = pairs[1:]
+    start = day * (size - 1) % len(rest)
+    return pairs[:1] + (rest + rest)[start:start + min(size - 1, len(rest))]
 
 
 def score(pairs: List[Pair], answer: Callable[[Pair], Dict[str, Any]], log=print) -> Dict[str, Any]:
@@ -85,7 +93,7 @@ def score(pairs: List[Pair], answer: Callable[[Pair], Dict[str, Any]], log=print
 
 def report(result: Dict[str, Any]) -> str:
     share = result["right"] / max(1, result["total"])
-    lines = [f"## Accuracy: {share:.0%} ({result['right']} of {result['total']} pairs)", "",
+    lines = [f"## Accuracy: {share:.1%} ({result['right']} of {result['total']} pairs)", "",
              f"Wrong answers marked \"checked\": {len(result['false_checks'])}", ""]
     lines += [f"- {m}" for m in result["misses"]]
     return "\n".join(lines) + "\n"
@@ -137,9 +145,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--url", help="a running API to ask instead of reading MusicBrainz here")
     parser.add_argument("--floor", type=float, default=0.0, help="fail under this share right, 0 to 1")
     parser.add_argument("--pairs", type=int, default=PAIRS)
+    parser.add_argument("--sample", type=int, help="only this many pairs, different ones each day")
     parser.add_argument("--report", type=Path, help="also write the result here as Markdown")
     args = parser.parse_args(argv)
-    result = score(load(total=args.pairs), ask_site(args.url.rstrip("/")) if args.url else ask_here(),
+    pairs = load(total=args.pairs)
+    if args.sample and args.sample < len(pairs):
+        pairs = sample(pairs, args.sample, int(time.time() // 86400))
+    result = score(pairs, ask_site(args.url.rstrip("/")) if args.url else ask_here(),
                    log=lambda line: print(line, flush=True))
     text = report(result)
     print("\n" + text)

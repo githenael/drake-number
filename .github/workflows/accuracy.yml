@@ -3,7 +3,7 @@ name: Accuracy check
 # Scores the site against songs we know exist (data/answer_key.txt).
 # Uses MusicBrainz and saved songs only, never Spotify.
 # - Pull requests that change how answers are found: this branch's code.
-# - Every night: the live site.
+# - Every night: the live site, 60 pairs in turn.
 on:
   pull_request:
     paths:
@@ -47,7 +47,7 @@ jobs:
           key: accuracy-${{ hashFiles('src/drake_number/musicbrainz.py', 'src/drake_number/checked.py') }}-${{ github.run_id }}
           restore-keys: accuracy-${{ hashFiles('src/drake_number/musicbrainz.py', 'src/drake_number/checked.py') }}-
       - run: mkdir -p .accuracy
-      - run: python -m drake_number.answer_key ${LIVE:+--url "$LIVE"} --floor "$FLOOR" --report .accuracy/report.md
+      - run: python -m drake_number.answer_key ${LIVE:+--url "$LIVE" --sample 60} --floor "$FLOOR" --report .accuracy/report.md
       - if: always()
         run: cat .accuracy/report.md >> "$GITHUB_STEP_SUMMARY" || true
       - if: always() && env.LIVE == ''
