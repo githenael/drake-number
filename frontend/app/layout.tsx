@@ -17,7 +17,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <SiteHeader />
         {children}
         <footer className="foot">
-          Collaborations come from Spotify searches and <a href="https://musicbrainz.org">MusicBrainz</a>. The game uses MusicBrainz only.
+          Artists and songs come from <a href="https://musicbrainz.org">MusicBrainz</a>, the open music encyclopedia.
         </footer>
       </body>
     </html>

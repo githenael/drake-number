@@ -126,8 +126,7 @@ def ask_site(url: str) -> Callable[[Pair], Dict[str, Any]]:
 
 def ask_here() -> Callable[[Pair], Dict[str, Any]]:
     """The same steps as the site's /api/check, without a server."""
-    from . import checked, musicbrainz
-    from .graph import ArtistGraph
+    from . import checked
 
     checked.start()
     reader = checked.reader()
@@ -139,9 +138,8 @@ def ask_here() -> Callable[[Pair], Dict[str, Any]]:
         check = reader.check(*ids)
         if check:
             check.done.wait(300)
-        graph = ArtistGraph.from_neighbor_maps(musicbrainz.add_to({}, checked.current()))
-        source, target = (next((g for g in checked.graph_ids(i) if g in graph), i) for i in ids)
-        steps = graph.bfs_from(target).distance(source) if target in graph else None
+        source, target = (checked.known(i)["id"] for i in ids)
+        steps = checked.graph().bfs_from(target).distance(source)
         return {"steps": steps, "coverage": reader.coverage(
             {"id": ids[0], "name": pair.source}, {"id": ids[1], "name": pair.target}, steps or 0)}
 

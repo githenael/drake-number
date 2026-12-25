@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 
-/** The path finder, with the API mocked. Nothing here reaches Spotify. */
+/** The path finder, with the API mocked. */
 
 const TAYLOR = { id: 'taylor-id', name: 'Taylor Swift', image_url: null, popularity: 98 };
 const DRAKE = { id: 'drake-id', name: 'Drake', image_url: null, popularity: 98 };
@@ -14,7 +14,6 @@ const RESULT = {
     { from_artist: 'Taylor Swift', to_artist: 'Kendrick Lamar', track_id: 't1', track_name: 'Bad Blood' },
     { from_artist: 'Kendrick Lamar', to_artist: 'Drake', track_id: 't2', track_name: 'Poetic Justice' },
   ],
-  stats: { nodes_visited: 150, api_calls: 25, cache_hits: 0, duration: 3.45, phases: [] },
 };
 
 /** Answer /api/compute with `json`, after `delay` ms so the waiting state can be seen. */
@@ -60,7 +59,7 @@ test('finds a route and puts it in the address bar to share', async ({ page }) =
   await expect(page.getByRole('heading', { name: 'Taylor Swift is 2 songs from Drake' })).toBeVisible();
   await expect(page.locator('.compute-progress')).toBeHidden();
   await expect(page.locator('.path-viewer')).toContainText('Bad Blood');
-  await expect(page).toHaveURL(/src=taylor-id&tgt=drake-id&mode=widen/);
+  await expect(page).toHaveURL(/src=taylor-id&tgt=drake-id$/);
 });
 
 test('a dropdown choice can be made with the keyboard', async ({ page }) => {
@@ -79,7 +78,7 @@ test('a shared link runs by itself', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Taylor Swift is 2 songs from Drake' })).toBeVisible();
 });
 
-for (const [code, status, title] of [['SERVER_ERROR', 500, 'Server Error'], ['COMPUTE_BUSY', 429, 'Compute Busy']] as const) {
+for (const [code, status, title] of [['SERVER_ERROR', 500, 'Server Error'], ['COMPUTE_BUSY', 429, 'Too many searches at once']] as const) {
   test(`${code} is explained and keeps both artists`, async ({ page }) => {
     await mockCompute(page, { code, message: 'Something went wrong' }, { status });
     await pick(page, 'From', 'Taylor Swift');
@@ -96,7 +95,7 @@ test('an answer says whether it is settled', async ({ page }) => {
   await pick(page, 'From', 'Taylor Swift');
   await find(page).click();
   await expect(page.getByRole('heading', { name: 'Taylor Swift is at most 5 songs from Drake' })).toBeVisible();
-  await expect(page.locator('.coverage')).toContainText("Best so far. We're still checking MusicBrainz");
+  await expect(page.locator('.coverage')).toContainText("Best so far. We're still reading MusicBrainz");
   if (process.env.SHOT) await page.screenshot({ path: '/tmp/coverage.png' });
 
   await page.unroute('**/api/compute');
@@ -104,6 +103,24 @@ test('an answer says whether it is settled', async ({ page }) => {
   await find(page).click();
   await expect(page.getByRole('heading', { name: 'Taylor Swift is 2 songs from Drake' })).toBeVisible();
   await expect(page.locator('.coverage')).toContainText('Checked.');
+});
+
+test('a better answer replaces the first one by itself', async ({ page }) => {
+  let asked = 0;
+  await page.route('**/api/compute', (route) => {
+    asked += 1;
+    if (asked === 1) return route.fulfill({ status: 404, json: { code: 'NO_PATH', message: 'No route found yet', coverage: { checked: false, state: 'checking', missing: [] } } });
+    if (asked === 2) return route.fulfill({ json: { ...RESULT, steps: 4, coverage: { checked: false, state: 'checking', missing: [] } } });
+    return route.fulfill({ json: { ...RESULT, coverage: { checked: true, state: 'checked', missing: [] } } });
+  });
+  await pick(page, 'From', 'Taylor Swift');
+  await find(page).click();
+  await expect(page.locator('.error-message')).toContainText('No route found yet');
+  await expect(page.getByRole('heading', { name: 'Taylor Swift is at most 4 songs from Drake' })).toBeVisible({ timeout: 8000 });
+  await expect(page.locator('.error-message')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Taylor Swift is 2 songs from Drake' })).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(5000);
+  expect(asked).toBe(3); // settled, so it stops asking
 });
 
 test('one route shows both end names in full', async ({ page }) => {
@@ -116,6 +133,7 @@ test('one route shows both end names in full', async ({ page }) => {
   const box = (await line.boundingBox())!;
   const name = (await line.locator('.card-label').first().boundingBox())!;
   expect(name.x).toBeGreaterThanOrEqual(box.x);
+  if (process.env.SHOT) await page.locator('.answer').screenshot({ path: '/tmp/one-route.png' });
   if ((page.viewportSize()?.width ?? 0) >= 1000) {
     expect(await line.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   }

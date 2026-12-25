@@ -81,18 +81,6 @@ describe('PathViewer', () => {
     expect(screen.getByText('Path Found (2 steps)')).toBeInTheDocument();
   });
 
-  it('renders real img tags for track covers when cover_url is present', () => {
-    render(<PathViewer result={mockResult2Steps} isLoading={false} />);
-    
-    const trackImages = screen.getAllByAltText(/Bad Blood|Poetic Justice/);
-    expect(trackImages.length).toBe(2);
-    
-    trackImages.forEach((img) => {
-      expect(img).toHaveAttribute('src');
-      const src = img.getAttribute('src');
-      expect(src).toMatch(/example\.com/);
-    });
-  });
 
   it('renders correct number of arrows = nodes - 1', () => {
     render(<PathViewer result={mockResult2Steps} isLoading={false} />);
@@ -124,43 +112,7 @@ describe('PathViewer', () => {
     expect(arrows.length).toBe(12);
   });
 
-  it('logs warning when track is missing cover_url', () => {
-    const resultMissingCover = {
-      ...mockResult2Steps,
-      path: [
-        {
-          ...mockResult2Steps.path[0],
-          track_cover_url: null,
-        },
-      ],
-    };
-    
-    render(<PathViewer result={resultMissingCover} isLoading={false} />);
-    
-    expect(consoleWarnSpy).toHaveBeenCalledWith(
-      expect.stringMatching(/\[PathViewer\].*missing cover_url/)
-    );
-  });
 
-  it('renders gray placeholder when cover_url is missing', () => {
-    const resultMissingCover = {
-      ...mockResult2Steps,
-      path: [
-        {
-          ...mockResult2Steps.path[0],
-          track_cover_url: null,
-        },
-      ],
-    };
-    
-    render(<PathViewer result={resultMissingCover} isLoading={false} />);
-    
-    const trackImage = screen.getByAltText('Bad Blood');
-    const src = trackImage.getAttribute('src');
-    // Should use gray SVG placeholder (base64 encoded)
-    expect(src).toContain('data:image/svg+xml;base64,');
-    expect(atob(src!.split(',')[1])).toContain('#E0E0E0'); // Gray color
-  });
 
   it('renders specific track title', () => {
     render(<PathViewer result={mockResult2Steps} isLoading={false} />);
@@ -219,21 +171,17 @@ describe('PathViewer', () => {
     expect(arrows.length).toBe(0);
   });
 
-  it('supports both cover_url and track_cover_url field names', () => {
-    const resultWithCoverUrl = {
-      ...mockResult2Steps,
-      path: [
-        {
-          ...mockResult2Steps.path[0],
-          cover_url: 'https://example.com/cover.jpg',
-          track_cover_url: undefined,
-        },
-      ],
+
+  it('stands in initials for artists without a photo', () => {
+    const result = {
+      source: { id: 'a', name: 'Dominic Fike' },
+      target: { id: 'b', name: 'JENNIE' },
+      steps: 1,
+      path: [{ from_artist: 'Dominic Fike', to_artist: 'JENNIE', track_id: 't', track_name: 'Love Hangover' }],
     };
-    
-    render(<PathViewer result={resultWithCoverUrl} isLoading={false} />);
-    
-    const trackImage = screen.getByAltText('Bad Blood');
-    expect(trackImage).toHaveAttribute('src', 'https://example.com/cover.jpg');
+    render(<PathViewer result={result} />);
+    expect(screen.getByText('DF')).toBeInTheDocument();
+    expect(screen.getByText('JE')).toBeInTheDocument();
+    expect(screen.getByText('Love Hangover')).toBeInTheDocument();
   });
 });

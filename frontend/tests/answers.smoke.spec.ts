@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 /**
  * Known answers on the live site. If one of these is wrong, collaborations are
- * missing. Read-only: the API answers from data it already has, with no Spotify calls.
+ * missing. Read-only: the API answers from data it already has.
  */
 
 const API = process.env.SMOKE_API_URL || 'https://drake-number-production.up.railway.app';

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 /**
  * Read-only checks against the live site, run after each production deploy.
- * They never trigger a live Spotify check or save anything.
+ * They never save anything.
  *
  *   SMOKE_BASE_URL=https://drake-number.vercel.app \
  *   SMOKE_API_URL=https://drake-number-production.up.railway.app \

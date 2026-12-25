@@ -95,6 +95,7 @@ button { cursor: pointer; }
 }
 .dropdown-item { display: flex; align-items: center; gap: 0.75rem; padding: 0.55rem 0.8rem; cursor: pointer; font-weight: 600; }
 .dropdown-item:hover, .dropdown-item.focused { background: var(--ground); }
+.artist-note { color: var(--ink-soft); font-weight: 400; }
 .artist-image { width: 2.4rem; height: 2.4rem; border-radius: 50%; object-fit: cover; }
 
 /* ----- waiting and errors ----- */
@@ -119,12 +120,15 @@ button { cursor: pointer; }
 /* one route, left to right */
 .path-viewer { background: var(--paper); padding: 1.5rem; border-radius: 6px; }
 .path-title { margin: 0 0 0.25rem; font-size: 1.15rem; }
-.path-note { margin: 0; color: var(--ink-soft); }
 .path-timeline { display: flex; align-items: flex-start; overflow-x: auto; padding: 1.25rem 1.25rem 0.5rem; }
 .card { display: flex; flex: none; flex-direction: column; align-items: center; width: 5.5rem; }
 .card-image-container { position: relative; z-index: 1; width: 5.5rem; height: 5.5rem; margin-bottom: 0.5rem; overflow: hidden; background: var(--paper); }
 .artist-card .card-image-container { border: 6px solid var(--ink); border-radius: 50%; }
 .track-card .card-image-container { width: 4rem; height: 4rem; margin: 0.75rem 0 1.25rem; border: 4px solid var(--c); }
+.artist-card .card-image-container { display: grid; place-items: center; padding-top: 0.2rem; font-size: 1.7rem; font-weight: 800; }
+.track-card .card-image-container { background: var(--c); color: #fff; }
+.track-card svg { display: block; width: 60%; margin: 20%; fill: currentColor; }
+.track-card svg path { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; }
 .card-image { width: 100%; height: 100%; object-fit: cover; }
 .card-label { width: 8rem; text-align: center; font-size: 0.95rem; line-height: 1.2; overflow-wrap: anywhere; }
 .artist-card .card-label { font-weight: 800; }

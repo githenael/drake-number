@@ -1,567 +1,161 @@
-"""Tests for FastAPI backend."""
-import os
-from unittest.mock import Mock, patch, MagicMock
+"""The site's API: artist search, routes and limits. MusicBrainz is faked; sample data is in test_api_mock_provider."""
+import subprocess
+import sys
+
 import pytest
 from fastapi.testclient import TestClient
 
-from drake_number.api import app, ComputeRequest, ArtistInput
+from drake_number import api, checked, musicbrainz as mb
+from test_checked import FakeMusicBrainz, JOR, REMI, ship, turn_on  # noqa: F401  (fixture)
 
 
 @pytest.fixture
 def client():
-    """Create a test client."""
-    # Reset rate limiter storage between tests to ensure isolation
-    from drake_number.api import limiter
-    # Clear rate limiter storage to prevent test interference
-    # slowapi uses MemoryStorage which has a reset() method
-    if hasattr(limiter, "_storage") and hasattr(limiter._storage, "reset"):
-        try:
-            limiter._storage.reset()
-        except Exception:
-            # Fallback: try to clear entries manually
-            try:
-                storage = limiter._storage
-                if hasattr(storage, "keys"):
-                    keys = list(storage.keys())
-                    for key in keys:
-                        try:
-                            del storage[key]
-                        except (KeyError, TypeError):
-                            pass
-            except Exception:
-                pass
-    
-    # TestClient doesn't automatically run lifespan handlers
-    # For tests, we don't need to run it since everything is mocked
-    # If config is needed, tests can set env vars or mock config directly
-    return TestClient(app)
+    return TestClient(api.app)
 
 
-@pytest.fixture
-def mock_compute_path():
-    """Mock the compute path function."""
-    with patch("drake_number.api.get_artist_neighbors") as mock_neighbors, \
-         patch("drake_number.api.search_artist") as mock_search, \
-         patch("drake_number.api._resolve_target_artist") as mock_resolve, \
-         patch("drake_number.api.shortest_path") as mock_shortest_path, \
-         patch("drake_number.api._compute_widening") as mock_widening, \
-         patch("drake_number.api.get_stats") as mock_get_stats, \
-         patch("drake_number.api.reset_stats") as mock_reset_stats, \
-         patch("drake_number.api._format_json_output") as mock_format, \
-         patch("drake_number.api.get_artist") as mock_get_artist, \
-         patch("drake_number.api.get_result_store") as mock_get_result_store:
-        
-        # Mock the store's methods
-        mock_store = mock_get_result_store.return_value
-        mock_store.get_compute_result.return_value = None  # Cache miss by default
-        
-        yield {
-            "neighbors": mock_neighbors,
-            "search": mock_search,
-            "resolve": mock_resolve,
-            "shortest_path": mock_shortest_path,
-            "widening": mock_widening,
-            "get_stats": mock_get_stats,
-            "reset_stats": mock_reset_stats,
-            "format": mock_format,
-            "get_artist": mock_get_artist,
-            "result_store": mock_store,
-        }
+def test_the_site_does_not_load_any_spotify_code():
+    """Spotify's terms don't allow a saved database of their data, or games. Keep it out of the server."""
+    code = "import sys, drake_number.api; print([m for m in sys.modules if 'spotify' in m or m.endswith(('.cli', '.bfs'))])"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"
 
 
-class TestHealthEndpoint:
-    """Test the health endpoint."""
-    
-    def test_health_endpoint(self, client):
-        """Test that health endpoint returns ok."""
-        response = client.get("/api/health")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "ok"
-        assert "request_id" in data  # Request ID is included in response
+# ----- finding an artist -----
+def search(client, q, **params):
+    return client.get("/api/search", params={"q": q, **params}).json()
 
 
-class TestComputeEndpoint:
-    """Test the compute endpoint."""
-    
-    def test_compute_happy_path_with_names(self, client, mock_compute_path):
-        """Test compute endpoint with artist names (happy path)."""
-        # Mock responses
-        mock_compute_path["search"].return_value = [
-            {"id": "source_id", "name": "Source Artist"}
-        ]
-        mock_compute_path["resolve"].return_value = ("target_id", "Target Artist")
-        mock_compute_path["neighbors"].return_value = {}  # No direct connection
-        mock_compute_path["shortest_path"].return_value = (
-            [
-                {
-                    "artist_name": "Source Artist",
-                    "via_track_name": "Track 1",
-                    "next_artist_name": "Target Artist",
-                    "track_id": "track_123",
-                }
-            ],
-            {"nodes_visited": 10}
-        )
-        mock_compute_path["get_stats"].return_value = {"api_calls": 5, "rate_limits": 0}
-        mock_compute_path["format"].return_value = '{"source": {"id": "source_id", "name": "Source Artist"}, "target": {"id": "target_id", "name": "Target Artist"}, "steps": 1, "path": [{"from_artist": "Source Artist", "to_artist": "Target Artist", "track_id": "track_123", "track_name": "Track 1"}], "stats": {"nodes_visited": 10, "api_calls": 5, "cache_hits": 0, "duration": 1.5, "phases": []}}'
-        
-        request_data = {
-            "source": {"name": "Source Artist"},
-            "target": {"name": "Target Artist"},
-            "mode": "fast",
-        }
-        
-        response = client.post("/api/compute", json=request_data)
-        
-        assert response.status_code == 200
-        data = response.json()
-        assert "source" in data
-        assert "target" in data
-        assert "steps" in data
-        assert "path" in data
-        assert "stats" in data
-    
-    def test_compute_with_artist_ids(self, client, mock_compute_path):
-        """Test compute endpoint with artist IDs."""
-        mock_compute_path["get_artist"].side_effect = [
-            {"id": "source_id", "name": "Source Artist"},
-            {"id": "target_id", "name": "Target Artist"},
-        ]
-        mock_compute_path["neighbors"].return_value = {}  # No direct connection
-        mock_compute_path["shortest_path"].return_value = (
-            [
-                {
-                    "artist_name": "Source Artist",
-                    "via_track_name": "Track 1",
-                    "next_artist_name": "Target Artist",
-                    "track_id": "track_123",
-                }
-            ],
-            {"nodes_visited": 10}
-        )
-        mock_compute_path["get_stats"].return_value = {"api_calls": 5, "rate_limits": 0}
-        mock_compute_path["format"].return_value = '{"source": {"id": "source_id", "name": "Source Artist"}, "target": {"id": "target_id", "name": "Target Artist"}, "steps": 1, "path": [], "stats": {}}'
-        
-        request_data = {
-            "source": {"id": "source_id"},
-            "target": {"id": "target_id"},
-            "mode": "fast",
-        }
-        
-        response = client.post("/api/compute", json=request_data)
-        
-        assert response.status_code == 200
-        data = response.json()
-        assert "source" in data
-        assert "target" in data
-        # Verify the endpoint works with artist IDs
-    
-    def test_compute_bad_input_missing_source(self, client):
-        """Test compute endpoint with missing source."""
-        request_data = {
-            "source": {},  # Neither id nor name
-            "target": {"name": "Target Artist"},
-        }
-        
-        response = client.post("/api/compute", json=request_data)
-        
-        assert response.status_code == 400
-        assert "must have either 'id' or 'name'" in response.json()["detail"].lower()
-    
-    def test_compute_bad_input_missing_target(self, client):
-        """Test compute endpoint with missing target."""
-        request_data = {
-            "source": {"name": "Source Artist"},
-            "target": {},  # Neither id nor name
-        }
-        
-        response = client.post("/api/compute", json=request_data)
-        
-        assert response.status_code == 400
-        assert "must have either 'id' or 'name'" in response.json()["detail"].lower()
-    
-    def test_compute_artist_not_found(self, client, mock_compute_path):
-        """Test compute endpoint when artist is not found."""
-        mock_compute_path["search"].return_value = []  # No results
-        
-        request_data = {
-            "source": {"name": "Nonexistent Artist"},
-            "target": {"name": "Target Artist"},
-        }
-        
-        response = client.post("/api/compute", json=request_data)
-        
-        assert response.status_code == 404
-        data = response.json()
-        assert data["error_type"] == "artist_not_found"
-        assert "error" in data
-    
-    def test_compute_rate_limited(self, client, mock_compute_path):
-        """Test compute endpoint when rate limited."""
-        from drake_number.spotify_client import SpotifyRateLimited
-        
-        mock_compute_path["search"].return_value = [
-            {"id": "source_id", "name": "Source Artist"}
-        ]
-        mock_compute_path["resolve"].return_value = ("target_id", "Target Artist")
-        mock_compute_path["neighbors"].side_effect = SpotifyRateLimited(60, "test_endpoint")
-        
-        request_data = {
-            "source": {"name": "Source Artist"},
-            "target": {"name": "Target Artist"},
-            "mode": "fast",
-        }
-        
-        response = client.post("/api/compute", json=request_data)
-        
-        assert response.status_code == 429
-        data = response.json()
-        assert data["error_type"] == "rate_limited"
-        assert "rate limited" in data["error"].lower()
-    
-    def test_compute_spotify_api_error(self, client, mock_compute_path):
-        """Test compute endpoint when Spotify API fails."""
-        from drake_number.spotify_client import SpotifyFetchFailed
-        
-        mock_compute_path["search"].return_value = [
-            {"id": "source_id", "name": "Source Artist"}
-        ]
-        mock_compute_path["resolve"].return_value = ("target_id", "Target Artist")
-        mock_compute_path["neighbors"].side_effect = SpotifyFetchFailed("test_endpoint", 500, "Internal Server Error")
-        
-        request_data = {
-            "source": {"name": "Source Artist"},
-            "target": {"name": "Target Artist"},
-            "mode": "fast",
-        }
-        
-        response = client.post("/api/compute", json=request_data)
-        
-        assert response.status_code == 502
-        data = response.json()
-        assert data["error_type"] == "spotify_api_error"
-        assert "spotify api error" in data["error"].lower()
-    
-    def test_compute_widen_mode(self, client, mock_compute_path):
-        """Test compute endpoint with widen mode."""
-        mock_compute_path["search"].return_value = [
-            {"id": "source_id", "name": "Source Artist"}
-        ]
-        mock_compute_path["resolve"].return_value = ("target_id", "Target Artist")
-        mock_compute_path["neighbors"].return_value = {}  # No direct connection
-        mock_compute_path["widening"].return_value = (
-            [
-                {
-                    "artist_name": "Source Artist",
-                    "via_track_name": "Track 1",
-                    "next_artist_name": "Target Artist",
-                    "track_id": "track_123",
-                }
-            ],
-            [
-                {
-                    "name": "Phase 1",
-                    "nodes_visited": 10,
-                    "api_calls": 5,
-                    "duration": 1.0,
-                }
-            ]
-        )
-        mock_compute_path["get_stats"].return_value = {"api_calls": 5, "rate_limits": 0}
-        mock_compute_path["format"].return_value = '{"source": {"id": "source_id", "name": "Source Artist"}, "target": {"id": "target_id", "name": "Target Artist"}, "steps": 1, "path": [], "stats": {"phases": [{"name": "Phase 1"}]}}'
-        
-        request_data = {
-            "source": {"name": "Source Artist"},
-            "target": {"name": "Target Artist"},
-            "mode": "widen",
-        }
-        
-        response = client.post("/api/compute", json=request_data)
-        
-        assert response.status_code == 200
-        mock_compute_path["widening"].assert_called_once()
-        mock_compute_path["shortest_path"].assert_not_called()
-    
-    def test_compute_no_path_found(self, client, mock_compute_path):
-        """Test compute endpoint when no path is found."""
-        mock_compute_path["search"].return_value = [
-            {"id": "source_id", "name": "Source Artist"}
-        ]
-        mock_compute_path["resolve"].return_value = ("target_id", "Target Artist")
-        mock_compute_path["neighbors"].return_value = {}  # No direct connection
-        mock_compute_path["shortest_path"].return_value = (None, {"nodes_visited": 100})
-        mock_compute_path["get_stats"].return_value = {"api_calls": 10, "rate_limits": 0}
-        mock_compute_path["format"].return_value = '{"source": {"id": "source_id", "name": "Source Artist"}, "target": {"id": "target_id", "name": "Target Artist"}, "steps": 0, "path": [], "stats": {"nodes_visited": 100}}'
-        
-        request_data = {
-            "source": {"name": "Source Artist"},
-            "target": {"name": "Target Artist"},
-            "mode": "fast",
-        }
-        
-        response = client.post("/api/compute", json=request_data)
-        
-        assert response.status_code == 404
-        data = response.json()
-        assert data["error_type"] == "path_not_found"
-        assert "no path found" in data["error"].lower()
-    
-    def test_compute_direct_connection(self, client, mock_compute_path):
-        """Test compute endpoint when artists directly collaborate."""
-        mock_compute_path["search"].return_value = [
-            {"id": "source_id", "name": "Source Artist"}
-        ]
-        mock_compute_path["resolve"].return_value = ("target_id", "Target Artist")
-        mock_compute_path["neighbors"].return_value = {
-            "target_id": {
-                "track_id": "track_123",
-                "track_name": "Direct Collaboration",
-            }
-        }
-        mock_compute_path["get_stats"].return_value = {"api_calls": 1, "rate_limits": 0}
-        mock_compute_path["format"].return_value = '{"source": {"id": "source_id", "name": "Source Artist"}, "target": {"id": "target_id", "name": "Target Artist"}, "steps": 1, "path": [{"from_artist": "Source Artist", "to_artist": "Target Artist", "track_id": "track_123", "track_name": "Direct Collaboration"}], "stats": {"nodes_visited": 2}}'
-        
-        request_data = {
-            "source": {"name": "Source Artist"},
-            "target": {"name": "Target Artist"},
-            "mode": "fast",
-        }
-        
-        response = client.post("/api/compute", json=request_data)
-        
-        assert response.status_code == 200
-        data = response.json()
-        assert data["steps"] == 1
-        # Should not call shortest_path for direct connections
-        mock_compute_path["shortest_path"].assert_not_called()
-    
-    def test_compute_invalid_max_depth(self, client):
-        """Test compute endpoint with invalid max_depth."""
-        request_data = {
-            "source": {"name": "Source Artist"},
-            "target": {"name": "Target Artist"},
-            "max_depth": 0,  # Invalid: must be >= 1
-        }
-        
-        response = client.post("/api/compute", json=request_data)
-        
-        assert response.status_code == 422  # Validation error
-        assert "validation error" in response.json()["detail"][0]["type"].lower() or "greater than" in str(response.json()["detail"]).lower()
-    
-    def test_compute_default_target(self, client, mock_compute_path):
-        """Test compute endpoint with default target (Drake)."""
-        mock_compute_path["search"].return_value = [
-            {"id": "source_id", "name": "Source Artist"}
-        ]
-        mock_compute_path["resolve"].return_value = ("drake_id", "Drake")
-        mock_compute_path["neighbors"].return_value = {}
-        mock_compute_path["shortest_path"].return_value = (
-            [
-                {
-                    "artist_name": "Source Artist",
-                    "via_track_name": "Track 1",
-                    "next_artist_name": "Drake",
-                    "track_id": "track_123",
-                }
-            ],
-            {"nodes_visited": 10}
-        )
-        mock_compute_path["get_stats"].return_value = {"api_calls": 5, "rate_limits": 0}
-        mock_compute_path["format"].return_value = '{"source": {"id": "source_id", "name": "Source Artist"}, "target": {"id": "drake_id", "name": "Drake"}, "steps": 1, "path": [], "stats": {}}'
-        
-        request_data = {
-            "source": {"name": "Source Artist"},
-            # target not specified, should default to Drake
-        }
-        
-        response = client.post("/api/compute", json=request_data)
-        
-        assert response.status_code == 200
-        # Verify resolve was called with "Drake"
-        mock_compute_path["resolve"].assert_called_once()
-        call_kwargs = mock_compute_path["resolve"].call_args[1]
-        assert call_kwargs["target_name"] == "Drake"
+def test_known_artists_are_suggested_without_asking_anyone(turn_on, client):
+    ship(("m-jor", "m-fike"), ("m-fike", "m-remi"))
+    turn_on(fake := FakeMusicBrainz())
+    assert [a["name"] for a in search(client, "dominic fike")] == ["Dominic Fike"]
+    assert [a["name"] for a in search(client, "wo")] == []  # too short to look inside names
+    assert fake.calls == []
 
 
-class TestSearchEndpoint:
-    """Test the search endpoint."""
-    
-    def test_search_happy_path(self, client):
-        """Test search endpoint with valid query."""
-        with patch("drake_number.api.search_artist") as mock_search, \
-             patch("drake_number.api.get_artist") as mock_get_artist, \
-             patch("drake_number.api.get_artist_search_store") as mock_get_store:
-    
-            # Cache miss
-            mock_store = mock_get_store.return_value
-            mock_store.get_api_search.return_value = None
-            mock_search.return_value = [
-                {
-                    "id": "artist1",
-                    "name": "Taylor Swift",
-                    "popularity": 95,
-                },
-                {
-                    "id": "artist2",
-                    "name": "Taylor",
-                    "popularity": 80,
-                },
-            ]
-            mock_get_artist.side_effect = lambda aid: {
-                "id": aid,
-                "name": "Taylor Swift" if aid == "artist1" else "Taylor",
-                "image_url": "https://image.url" if aid == "artist1" else None,
-            }
-            
-            response = client.get("/api/search?q=Taylor Swift&limit=8")
-            
-            assert response.status_code == 200
-            data = response.json()
-            assert isinstance(data, list)
-            assert len(data) == 2
-            assert data[0]["id"] == "artist1"
-            assert data[0]["name"] == "Taylor Swift"
-            assert data[0]["image_url"] == "https://image.url"
-            assert data[0]["popularity"] == 95
-            assert data[1]["name"] == "Taylor"
-            assert data[1]["image_url"] is None
-            
-            # Verify exact match is first
-            assert data[0]["name"] == "Taylor Swift"
-            
-            # Verify cache was checked and set
-            mock_store.get_api_search.assert_called_once()
-            mock_store.set_api_search.assert_called_once()
-    
-    def test_search_cache_hit(self, client):
-        """Test search endpoint returns cached results."""
-        with patch("drake_number.api.get_artist_search_store") as mock_get_store:
-            cached_results = [
-                {
-                    "id": "artist1",
-                    "name": "Drake",
-                    "image_url": "https://image.url",
-                    "popularity": 100,
-                }
-            ]
-            mock_store = mock_get_store.return_value
-            mock_store.get_api_search.return_value = cached_results
-    
-            response = client.get("/api/search?q=Drake&limit=8")
-    
-            assert response.status_code == 200
-            data = response.json()
-            assert data == cached_results
-    
-            # Verify cache was checked
-            mock_store.get_api_search.assert_called_once()
-    
-    def test_search_empty_query(self, client):
-        """Test search endpoint with empty query."""
-        response = client.get("/api/search?q=")
-        
-        assert response.status_code == 400
-        assert "required" in response.json()["detail"].lower() or "empty" in response.json()["detail"].lower()
-    
-    def test_search_default_limit(self, client):
-        """Test search endpoint uses default limit of 8."""
-        with patch("drake_number.api.search_artist") as mock_search, \
-             patch("drake_number.api.get_artist") as mock_get_artist, \
-             patch("drake_number.api.get_artist_search_store") as mock_get_store:
-    
-            mock_store = mock_get_store.return_value
-            mock_store.get_api_search.return_value = None
-            mock_search.return_value = []
-            mock_get_artist.return_value = {"id": "test", "name": "Test", "image_url": None}
-    
-            response = client.get("/api/search?q=test")
-    
-            assert response.status_code == 200
-            # Verify limit=8 was used in cache key
-            cache_call = mock_store.get_api_search.call_args[0]
-            assert cache_call[1] == 8  # limit parameter
-    
-    def test_search_custom_limit(self, client):
-        """Test search endpoint with custom limit."""
-        with patch("drake_number.api.search_artist") as mock_search, \
-             patch("drake_number.api.get_artist") as mock_get_artist, \
-             patch("drake_number.api.get_artist_search_store") as mock_get_store:
-            
-            mock_store = mock_get_store.return_value
-            mock_store.get_api_search.return_value = None
-            mock_search.return_value = []
-            mock_get_artist.return_value = {"id": "test", "name": "Test", "image_url": None}
-            
-            response = client.get("/api/search?q=test&limit=20")
-            
-            assert response.status_code == 200
-            # Verify limit=20 was used in cache key
-            cache_call = mock_store.get_api_search.call_args[0]
-            assert cache_call[1] == 20  # limit parameter
-    
-    def test_search_exact_match_ordering(self, client):
-        """Test that exact name matches are prioritized."""
-        with patch("drake_number.api.search_artist") as mock_search, \
-             patch("drake_number.api.get_artist") as mock_get_artist, \
-             patch("drake_number.api.cache.get_api_search") as mock_get_cache, \
-             patch("drake_number.api.cache.set_api_search") as mock_set_cache:
-            
-            mock_get_cache.return_value = None
-            mock_search.return_value = [
-                {"id": "artist1", "name": "Drake (rapper)", "popularity": 90},
-                {"id": "artist2", "name": "Drake", "popularity": 95},
-                {"id": "artist3", "name": "Drake Bell", "popularity": 60},
-            ]
-            mock_get_artist.return_value = {"id": "artist2", "name": "Drake", "image_url": None}
-            
-            response = client.get("/api/search?q=Drake&limit=8")
-            
-            assert response.status_code == 200
-            data = response.json()
-            # Exact match "Drake" should be first, even though "Drake (rapper)" has lower popularity
-            assert data[0]["name"] == "Drake"
-            assert data[0]["popularity"] == 95
-    
-    def test_search_rate_limited(self, client):
-        """Test search endpoint handles rate limiting."""
-        from drake_number.spotify_client import SpotifyRateLimited
-    
-        with patch("drake_number.api.search_artist") as mock_search, \
-             patch("drake_number.api.get_artist_search_store") as mock_get_store:
-    
-            mock_store = mock_get_store.return_value
-            mock_store.get_api_search.return_value = None
-            mock_search.side_effect = SpotifyRateLimited(60, "search")
-    
-            response = client.get("/api/search?q=test")
-    
-            assert response.status_code == 429
-            error_data = response.json()
-            # Check if detail is a dict (new format) or string (old format)
-            if isinstance(error_data.get("detail"), dict):
-                assert "rate limited" in error_data["detail"].get("message", "").lower()
-            else:
-                assert "rate limited" in str(error_data.get("detail", "")).lower()
-    
-    def test_search_ttl_expiry(self, client):
-        """Test that expired cache entries trigger refresh."""
-        import time
-        
-        with patch("drake_number.api.search_artist") as mock_search, \
-             patch("drake_number.api.get_artist") as mock_get_artist, \
-             patch("drake_number.api.get_artist_search_store") as mock_get_store:
-            
-            # Create a mock store
-            mock_store = mock_get_store.return_value
-            mock_store.get_api_search.return_value = None  # Expired cache
-            mock_search.return_value = []
-            mock_get_artist.return_value = {"id": "test", "name": "Test", "image_url": None}
-            
-            response = client.get("/api/search?q=test")
-            
-            assert response.status_code == 200
-            # Verify cache was checked and new result was cached
-            mock_store.get_api_search.assert_called_once()
-            mock_store.set_api_search.assert_called_once()
+def test_suggestions_put_exact_then_best_connected_first(turn_on, client):
+    ship(("Drakeo", "x"), ("Drakeo", "y"), ("Drake", "x"), ("Nick Drake", "x"), ("Mandrake", "x"))
+    turn_on()
+    assert [a["name"] for a in search(client, "drake")] == ["Drake", "Drakeo", "Nick Drake"]
 
+
+def test_someone_new_is_found_on_musicbrainz_with_a_note(turn_on, client):
+    turn_on(fake := FakeMusicBrainz())
+    fake.renamed = [{"id": "m-other", "name": "Remi Wolf", "disambiguation": "German DJ", "aliases": []}]
+    found = search(client, "remi wolf")
+    assert [(a["name"], a["note"]) for a in found] == [("Remi Wolf", ""), ("Remi Wolf", "German DJ")]
+    search(client, "Remi  Wolf")
+    assert fake.calls.count("artist") == 1  # remembered
+
+
+def test_a_name_search_makes_no_second_request_for_the_name(turn_on, client):
+    turn_on(fake := FakeMusicBrainz())
+    picked = search(client, "remi wolf")[0]["id"]
+    assert client.get(f"/api/artist/{picked}").json()["name"] == "Remi Wolf"
+    assert fake.calls == ["artist"]
+
+
+def test_search_still_offers_known_artists_when_musicbrainz_is_down(turn_on, client):
+    ship(("m-jor", "m-remi"))
+    turn_on(FakeMusicBrainz(down=True))
+    assert [a["name"] for a in search(client, "remi")] == ["Remi Wolf"]
+
+
+def test_an_empty_search_is_refused(client):
+    assert client.get("/api/search", params={"q": "  "}).status_code == 400
+
+
+# ----- links people have shared -----
+def test_an_old_spotify_id_link_still_works(turn_on, client):
+    turn_on()
+    assert client.get(f"/api/artist/{REMI}").json() == {"id": REMI, "name": "Remi Wolf", "image_url": None}
+
+
+def test_an_unknown_id_says_so(turn_on, client):
+    turn_on()
+    reply = client.get("/api/artist/" + "x" * 22)
+    assert reply.status_code == 404 and reply.json()["code"] == "ARTIST_NOT_FOUND"
+    body = client.post("/api/compute", json={"source": {"id": "x" * 22}, "target": {"id": REMI}}).json()
+    assert body["code"] == "ARTIST_NOT_FOUND"
+
+
+def test_a_mb_link_works_after_the_artist_gets_a_spotify_id(turn_on, client):
+    ship(("m-jor", "m-fike"), ("m-fike", "m-remi"))
+    turn_on()
+    routes = client.get("/api/routes", params={"source": "mb:m-jor", "target": "mb:m-remi"}).json()
+    assert routes["steps"] == 2
+    assert client.get("/api/drake-number/mb:m-jor", params={"target": "mb:m-remi"}).json()["drake_number"] == 2
+
+
+# ----- routes -----
+def compute(client, source, target):
+    return client.post("/api/compute", json={"source": source, "target": target})
+
+
+def test_routes_by_name(turn_on, client):
+    turn_on()
+    assert compute(client, {"name": "Jorjiana"}, {"name": "Remi Wolf"}).json()["steps"] == 2
+
+
+def test_the_target_is_drake_unless_said(turn_on, client):
+    ship(("m-jor", "Drake"))
+    turn_on()
+    assert client.post("/api/compute", json={"source": {"id": JOR}}).json()["target"]["name"] == "Drake"
+
+
+def test_a_song_together_needs_no_waiting(turn_on, client):
+    ship(("m-jor", "m-remi"))
+    turn_on(fake := FakeMusicBrainz())
+    body = compute(client, {"id": JOR}, {"id": REMI}).json()
+    assert body["steps"] == 1 and body["coverage"]["checked"] and fake.calls == []
+
+
+def test_missing_and_same_artists_are_refused(turn_on, client):
+    ship(("m-jor", "m-remi"))
+    turn_on()
+    assert compute(client, {}, {"id": REMI}).status_code == 400
+    assert compute(client, {"id": JOR}, {"id": "mb:m-jor"}).json()["code"] == "SAME_ARTIST"
+
+
+def test_a_slow_check_answers_with_the_best_so_far(turn_on, client, monkeypatch):
+    ship(("m-jor", "m-fike"), ("m-fike", "m-x"), ("m-x", "m-remi"))
+    reader = turn_on()
+    never = checked.Check()
+    monkeypatch.setattr(reader, "check", lambda a, b: reader._running.setdefault(mb._pair(a, b), never))
+    monkeypatch.setattr(api, "KNOWN_SECONDS", 0.05)
+    body = compute(client, {"id": JOR}, {"id": REMI}).json()
+    assert body["steps"] == 3 and body["coverage"]["state"] == "checking"
+
+
+def test_one_visitor_cannot_take_every_place(turn_on, client):
+    turn_on()
+    api._searching["testclient"] = api.MAX_SEARCHES_PER_VISITOR
+    try:
+        reply = compute(client, {"id": JOR}, {"id": REMI})
+    finally:
+        api._searching.clear()
+    assert reply.status_code == 429 and reply.json()["code"] == "COMPUTE_BUSY"
+    assert compute(client, {"id": JOR}, {"id": REMI}).status_code == 200
+    assert not api._searching  # places are given back
+
+
+def test_too_many_requests_are_refused(client, monkeypatch):
+    monkeypatch.setattr(api.limiter, "enabled", True)
+    api.limiter.reset()
+    codes = [client.post("/api/compute", json={"source": {}}).status_code for _ in range(21)]
+    api.limiter.reset()
+    assert codes[0] == 400 and codes[-1] == 429
+
+
+def test_saved_artists_counts_only_what_searches_found(turn_on, client):
+    ship(("m-jor", "Drake"))
+    turn_on()
+    count = lambda: client.get("/api/drake-number/" + JOR).json()["saved_artists"]
+    assert count() == 0
+    compute(client, {"id": JOR}, {"id": REMI})
+    assert count() > 0
+
+
+def test_health(client):
+    assert client.get("/api/health").json()["status"] == "ok"

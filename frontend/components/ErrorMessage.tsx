@@ -13,15 +13,15 @@ export default function ErrorMessage({ code, message, details, coverage }: Error
   // Determine title and advice based on error code
   const getErrorConfig = () => {
     switch (code) {
-      case 'NOT_FOUND':
+      case 'ARTIST_NOT_FOUND':
         return {
-          title: 'Artist Not Found',
-          suggestion: details || 'Please select an artist from the dropdown suggestions.',
+          title: "We couldn't find that artist",
+          suggestion: details || 'Pick an artist from the suggestions.',
         };
       case 'NO_PATH':
         return {
           title: 'No route found yet',
-          suggestion: details || 'These two may still share a link we haven\'t read. Searching again later can find it.',
+          suggestion: details || '',
         };
       case 'RATE_LIMITED':
         return {
@@ -30,8 +30,8 @@ export default function ErrorMessage({ code, message, details, coverage }: Error
         };
       case 'COMPUTE_BUSY':
         return {
-          title: 'Compute Busy',
-          suggestion: details || 'A compute is already running. Wait or cancel the other tab.',
+          title: 'Too many searches at once',
+          suggestion: details || 'Please try again in a moment.',
         };
       case 'SERVER_ERROR':
         return {
