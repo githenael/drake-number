@@ -33,7 +33,7 @@ from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 from . import musicbrainz as mb
 
 # How good a match is: a word in another name, a word in their name, another name, their name
-MATCH = (0.05, 0.3, 0.25, 1.0)
+MATCH = (0.02, 0.3, 0.05, 1.0)
 EXACT = 30  # and all of it, not just the start
 SONGS_PER_STEP = 6  # songs drawn on each step of the map
 
@@ -67,6 +67,18 @@ def _uuid(raw: bytes) -> str:
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
 
 
+def _find_sorted(blob: bytes, want: bytes, count: int) -> Optional[int]:
+    """Where ``want`` is among ``count`` sorted items of its size, stored end to end."""
+    size, lo, hi = len(want), 0, count
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if blob[size * mid:size * mid + size] < want:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo if lo < count and blob[size * lo:size * lo + size] == want else None
+
+
 class Edge(NamedTuple):
     to: int
     song: str
@@ -93,7 +105,8 @@ class World:
         self._edge_songs, self._edge_counts = array("I"), array("H")
         self._song_ids, self._songs = b"", Text.of([])
         self._keys, self._key_artists, self._key_kinds = Text.of([]), array("I"), b""
-        self._spotify: Dict[str, int] = {}
+        self._spotify_ids, self._spotify_artists = b"", array("I")
+        self._new_spotify: Dict[str, int] = {}
         # Found since: artists numbered after the base ones, and extra edges
         self._n = 0
         self._new: List[Tuple[str, str]] = []  # (mbid, name)
@@ -125,9 +138,7 @@ class World:
             w._edge_songs, w._edge_counts = numbers("edge_songs", "I"), numbers("edge_counts", "H")
             w._keys, w._key_artists = text("search_keys"), numbers("search_artists", "I")
             w._key_kinds = z.read("search_kinds")
-            for line in z.read("spotify").decode().splitlines():
-                sid, i = line.split()
-                w._spotify.setdefault(sid, int(i))
+            w._spotify_ids, w._spotify_artists = z.read("spotify_ids"), numbers("spotify_artists", "I")
         w._n = len(w._names)
         w.complete = True
         return w
@@ -152,7 +163,7 @@ class World:
             self._new.append((mbid, name))
             self._new_index[mbid] = i
         for sid in spotify:
-            self._spotify.setdefault(sid, i)
+            self._new_spotify.setdefault(sid, i)
         return i
 
     def add_pair(self, a: str, b: str, song: Dict[str, Any]) -> bool:
@@ -174,7 +185,8 @@ class World:
     def index(self, artist_id: str) -> Optional[int]:
         """The number of an artist, from ``mb:<mbid>`` or a Spotify id MusicBrainz lists."""
         if not artist_id.startswith(mb.PREFIX):
-            return self._spotify.get(artist_id)
+            k = _find_sorted(self._spotify_ids, artist_id.encode(), len(self._spotify_artists)) if len(artist_id) == 22 else None
+            return self._new_spotify.get(artist_id) if k is None else self._spotify_artists[k]
         mbid = artist_id[len(mb.PREFIX):]
         if mbid in self._new_index:
             return self._new_index[mbid]
@@ -182,14 +194,7 @@ class World:
             want = bytes.fromhex(mbid.replace("-", ""))
         except ValueError:
             return None
-        lo, hi = 0, self._n
-        while lo < hi:
-            mid = (lo + hi) // 2
-            if self._ids[16 * mid:16 * mid + 16] < want:
-                lo = mid + 1
-            else:
-                hi = mid
-        return lo if lo < self._n and self._ids[16 * lo:16 * lo + 16] == want else None
+        return _find_sorted(self._ids, want, self._n)
 
     def in_base(self, i: int) -> bool:
         return i < self._n
@@ -293,7 +298,7 @@ class World:
 
     def _likely(self, e: Edge, last: bool) -> float:
         """How good a step is: they work together a lot, and people know who it leads to."""
-        return math.log1p(e.count) + (0.0 if last else 0.7 * math.log1p(self.known(e.to)))
+        return math.log1p(e.count) + (0.0 if last else 0.4 * math.log1p(self.known(e.to)))
 
     def draw(self, r: Routes, per_step: int = SONGS_PER_STEP) -> Dict[str, Any]:
         """The routes as a map of songs, best first, and the best single route.

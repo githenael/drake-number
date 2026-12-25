@@ -222,6 +222,8 @@ def test_download_replaces_only_with_good_data(built, tmp_path, monkeypatch):
     try:
         assert checked.download_full_data(url, path).complete
         assert checked.download_full_data(url, path) is None  # nothing newer
+        reply["etag"] = '"1b"'
+        assert checked.download_full_data(url, path, load=False) is None and path.with_suffix(".etag").read_text() == '"1b"'
         reply.update(body=b"half a file", etag='"2"')
         with pytest.raises(zipfile.BadZipFile):
             checked.download_full_data(url, path)
@@ -229,6 +231,17 @@ def test_download_replaces_only_with_good_data(built, tmp_path, monkeypatch):
     finally:
         server.shutdown()
     assert requests
+
+
+def test_a_small_server_keeps_the_small_data(turn_on, built, monkeypatch):
+    turn_on()
+    monkeypatch.setenv("FULL_DATA_PATH", str(built))
+    monkeypatch.setattr(checked, "memory_limit_mb", lambda: 256)
+    checked.start("off")
+    assert checked._full is None
+    monkeypatch.setattr(checked, "memory_limit_mb", lambda: 1024)
+    checked.start("off")
+    assert checked.world().complete
 
 
 def test_a_build_is_checked_before_it_is_published(built, capsys, monkeypatch):

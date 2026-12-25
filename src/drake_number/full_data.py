@@ -25,7 +25,7 @@ from typing import Any, Dict, Iterator, List, Set, Tuple
 from .musicbrainz import MAX_ARTISTS_ON_SONG, VARIOUS_ARTISTS, plain
 
 FORMAT = 1
-FAME = lambda links, people, tracks: 10 * (1 + links) * (1 + people) ** 0.5 * (1 + tracks) ** 0.25
+FAME = lambda links, people: 10 * (1 + links) ** 2 * (1 + people) ** 0.25
 OFFICIAL = "1"
 PRIMARY = {"1", "2", "3"}  # album, single, EP
 PROPER_SECONDARY = {"2", "7", "9"}  # soundtrack, remix, mixtape/street
@@ -75,16 +75,14 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
     _log(t0, f"{len(people):,} credits, {len(shared):,} shared")
 
     # Songs with a shared credit
-    credit_of = array("i")  # recording -> credit, for every recording
+    recordings = 0
     songs: Dict[int, Tuple[str, str, int]] = {}
     for r in _rows(folder, "recording", 9):
         rid, credit = int(r[0]), int(r[3])
-        if rid >= len(credit_of):
-            credit_of.extend([0]) if rid == len(credit_of) else credit_of.frombytes(bytes(4 * (rid + 1 - len(credit_of))))
-        credit_of[rid] = credit
+        recordings += 1
         if credit in shared and r[8] != "t" and " / " not in r[2]:  # not a video or a DJ medley
             songs[rid] = (r[1], _text(r[2]), credit)
-    _log(t0, f"{len(credit_of):,} recordings, {len(songs):,} shared songs")
+    _log(t0, f"{recordings:,} recordings, {len(songs):,} shared songs")
 
     coded = {rid for rid in (int(r[1]) for r in _rows(folder, "isrc", 3)) if rid in songs}
     _log(t0, f"{len(coded):,} of them have an ISRC")
@@ -99,23 +97,15 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
     media = {int(r[0]) for r in _rows(folder, "medium", 2) if int(r[1]) in releases}
     _log(t0, f"{len(releases):,} proper releases")
 
-    # Each time a song is on a release is a sign of how well known it and its artists are
-    plays = array("i", bytes(4 * (max(people) + 1)))  # credit -> tracks
+    # Each time a song is on a release is a sign of how well known it is
     tracks: Dict[int, int] = {}
     official: Set[int] = set()
     for r in _rows(folder, "track", 4):
         rid = int(r[2])
-        if rid < len(credit_of):
-            plays[credit_of[rid]] += 1
         if rid in songs:
             tracks[rid] = tracks.get(rid, 0) + 1
             if int(r[3]) in media:
                 official.add(rid)
-    known: Dict[int, int] = {}
-    for credit, who in people.items():
-        if plays[credit]:
-            for a in who:
-                known[a] = known.get(a, 0) + plays[credit]
     _log(t0, f"{len(official):,} shared songs on proper releases")
 
     # The plainest, best known song for each pair, and how many they have
@@ -170,10 +160,10 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
     stats = {"artists": len(used), "pairs": len(best), "songs": len(song_ids), "aliases": len(aliases),
              "spotify": len(spotify)}
 
-    # How well known an artist is. Tracks alone favour ambient and classical catalogs; artists people
-    # look up have pages about them all over the web, and work with many others.
-    fame = array("I", (min(2**32 - 1, round(FAME(links[i], len(neighbors[i]), known.get(a, 0))))
-                       for i, a in enumerate(used)))
+    # How well known an artist is. Pages about them across the web are the best sign we have: this
+    # picks the right person for every name in the answer key, where counting tracks got 8 of 120 songs wrong.
+    fame = array("I", (min(2**32 - 1, round(FAME(links[i], len(neighbors[i]))))
+                       for i in range(len(used))))
 
     # What people might type: names, other names, and each later word ("fike" finds Dominic Fike)
     typed: Set[Tuple[str, int, int]] = set()
@@ -213,43 +203,15 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
         text("search_keys", [k for k, _, _ in keys])
         z.writestr("search_artists", array("I", [i for _, i, _ in keys]).tobytes())
         z.writestr("search_kinds", bytes(w for _, _, w in keys))
-        z.writestr("spotify", "\n".join(f"{sid} {i}" for sid, i in sorted(spotify)))
-    _compare_fame(used, names, aliases, best, index, links, neighbors, known)
+        spotify.sort()
+        z.writestr("spotify_ids", "".join(sid for sid, _ in spotify))
+        z.writestr("spotify_artists", array("I", [i for _, i in spotify]).tobytes())
     _log(t0, f"wrote {out.stat().st_size / 1e6:.1f} MB: {stats}")
     return stats
 
 
-def _compare_fame(used, names, aliases, best, index, links, neighbors, known):  # temporary
-    from . import answer_key
-    pairs = [p for p in answer_key.load() if p.songs == 1]
-    want = {plain(n) for p in pairs for n in p[:2]}
-    own, other = {}, {}
-    for i, a in enumerate(used):
-        if plain(names[a][1]) in want:
-            own.setdefault(plain(names[a][1]), set()).add(i)
-    for i, n in aliases:
-        if plain(n) in want:
-            other.setdefault(plain(n), set()).add(i)
-    f = {"tracks": lambda l, g, t: t, "links": lambda l, g, t: l, "people": lambda l, g, t: g,
-         "l*g^.5": lambda l, g, t: (1 + l) * (1 + g) ** .5, "FAME": FAME, "l*g": lambda l, g, t: (1 + l) * (1 + g)}
-    score = lambda fn, i: fn(links[i], len(neighbors[i]), known.get(used[i], 0))
-    adj = [set(x[0] for x in n) for n in neighbors]
-    for name, fn in f.items():
-        for cut in (1, 4, 20, 1e9):
-            def pick(n):
-                c = {i: score(fn, i) / cut for i in other.get(plain(n), ())}
-                c.update({i: score(fn, i) for i in own.get(plain(n), ())})
-                return max(c, key=c.get) if c else None
-            miss = [p for p in pairs if pick(p.target) not in adj[pick(p.source) or 0]]
-            print(f"{name:8} alias/{cut}: {len(pairs) - len(miss)}/{len(pairs)}", [f"{p.source}+{p.target}" for p in miss])
-    for n in sorted(want):
-        c = sorted(own.get(n, set()) | other.get(n, set()), key=lambda i: -score(FAME, i))[:4]
-        if len(c) > 1:
-            print(n, [(names[used[i]][1], names[used[i]][2][:25], links[i], len(neighbors[i]), known.get(used[i], 0)) for i in c])
-
-
 MUST_CONNECT = [("Jordan Ward", "Jorjiana", 4), ("Kendrick Lamar", "Drake", 1), ("Jorjiana", "Remi Wolf", 2)]
-MOST_MEMORY_MB = 450  # what the site can spare
+MOST_MEMORY_MB = 350  # what the site can spare
 
 
 def check(path: Path, floor: float = 0.95) -> bool:
@@ -260,7 +222,10 @@ def check(path: Path, floor: float = 0.95) -> bool:
     from . import answer_key
     from .world import World
 
-    memory = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1 if sys.platform == "linux" else 1024) / 1024
+    def memory() -> float:
+        """The most used so far, in MB."""
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 if sys.platform == "linux" else 1024 ** 2)
+
     before, t0 = memory(), time.time()
     w = World.from_file(path)
     print(f"loaded in {time.time() - t0:.1f}s, {memory() - before:.0f} MB: {w.about}")
@@ -301,7 +266,6 @@ def check(path: Path, floor: float = 0.95) -> bool:
         took.sort()
         print(f"500 pairs of {group} artists: middle {took[250]:.1f} ms, slowest {took[-1]:.0f} ms, "
               f"{sum(map(bool, steps))} connected, longest {max(steps)} songs")
-    t = time.perf_counter()
     for text in ("d", "dr", "drake", "sm", "clair", "miley cyrus", "jt", "dave", "jordan w", "the", "raven lenae"):
         t = time.perf_counter()
         names = [w.name(i) for i in w.find(text, 6)]

@@ -25,6 +25,7 @@ import os
 import re
 import threading
 import time
+import zipfile
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
@@ -175,6 +176,20 @@ LOOK_AGAIN_SECONDS = 6 * 60 * 60
 RETRY_DOWNLOAD_SECONDS = 5 * 60
 
 
+FULL_DATA_MB = 450  # the whole app with the export in memory, with some room
+SWAP_MB = 700  # and while a newer export replaces it
+
+
+def memory_limit_mb() -> float:
+    """How much memory this container may use."""
+    for limit in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            return int(Path(limit).read_text()) / 1024 ** 2
+        except (OSError, ValueError):  # not there, or "max"
+            continue
+    return float("inf")
+
+
 def full_data_path() -> Path:
     return Path(os.getenv("FULL_DATA_PATH") or Path(cache._db_path()).parent / "collaborations.zip")
 
@@ -188,8 +203,8 @@ def use_full_data(loaded: World) -> None:
                 f"{loaded.about['artists']:,} artists, {loaded.about['pairs']:,} pairs")
 
 
-def download_full_data(url: str, path: Path) -> Optional[World]:
-    """Fetch and load the export if there's a newer one."""
+def download_full_data(url: str, path: Path, load: bool = True) -> Optional[World]:
+    """Fetch the export if there's a newer one, and load it."""
     import requests
 
     mark = path.with_suffix(".etag")
@@ -203,7 +218,11 @@ def download_full_data(url: str, path: Path) -> Optional[World]:
         with open(part, "wb") as f:
             for piece in reply.iter_content(1 << 20):
                 f.write(piece)
-    loaded = World.from_file(part)  # a broken download must not replace a good file
+    # A broken download must not replace a good file
+    loaded = World.from_file(part) if load else None
+    with zipfile.ZipFile(part) as z:
+        if z.testzip():
+            raise zipfile.BadZipFile(f"damaged download: {part}")
     os.replace(part, path)
     mark.write_text(etag)
     return loaded
@@ -212,7 +231,8 @@ def download_full_data(url: str, path: Path) -> Optional[World]:
 def _keep_up_to_date(url: str, path: Path) -> None:
     while True:
         try:
-            newer = download_full_data(url, path)
+            room = _full is None or memory_limit_mb() >= SWAP_MB  # for two at once; if not, the next restart loads it
+            newer = download_full_data(url, path, load=room)
             if newer:
                 use_full_data(newer)
             del newer  # so an older export isn't kept in memory between looks
@@ -585,6 +605,9 @@ def start(url: Optional[str] = None) -> None:
     """Load the export if we have it, and keep it up to date in the background."""
     global _reader
     _reader = Reader()
+    if memory_limit_mb() < FULL_DATA_MB:
+        logger.error(f"only {memory_limit_mb():.0f} MB of memory: using the small data file, not the full export")
+        return
     path = full_data_path()
     if path.exists():
         try:
