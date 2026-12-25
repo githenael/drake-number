@@ -1,4 +1,4 @@
-"""Mock provider for testing without Spotify API.
+"""Sample artists and songs, for tests and trying the app offline.
 
 Returns deterministic data from a fixture JSON file.
 """

@@ -6,7 +6,7 @@ import { defineConfig, devices } from '@playwright/test';
  *  - chromium:        Path finder UI with mocked API responses (tests/compute.spec.ts)
  *  - game-desktop,
  *    game-mobile:     the game end to end, against the real FastAPI backend running
- *                     on mock artist data (tests/game.spec.ts). Nothing calls Spotify.
+ *                     on mock artist data (tests/game.spec.ts).
  *  - smoke:           read-only checks against the live site after a deploy
  *                     (tests/smoke.spec.ts). Only runs when SMOKE_BASE_URL is set.
  *
@@ -74,12 +74,10 @@ export default defineConfig({
           timeout: 120_000,
           env: {
             PROVIDER: 'mock',
-            MOCK_HIDDEN_LINKS: '1', // one song "Spotify" knows that the cache doesn't
+            MOCK_HIDDEN_LINKS: '1', // one song the graph is missing
             GAME_MIN_DEGREE: '1',
             GAME_TIME_LIMIT_SECONDS: '30',
             SQLITE_PATH: '/tmp/drake-e2e.sqlite',
-            SPOTIFY_CLIENT_ID: 'test',
-            SPOTIFY_CLIENT_SECRET: 'test',
           },
         },
         {

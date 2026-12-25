@@ -2,13 +2,10 @@
 import re
 
 import pytest
-from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 from drake_number import answer_key, api, checked, musicbrainz as mb
 from drake_number.cli import _compute_widening
-from drake_number.graph import load_cached_graph
-from drake_number.storage_memory import MemoryNeighborStore
 
 JOR, REMI, FIKE = "j" * 22, "r" * 22, "f" * 22
 NAMES = {"m-jor": "Jorjiana", "m-remi": "Remi Wolf", "m-fike": "Dominic Fike"}
@@ -22,6 +19,17 @@ def song(title, *artists, isrc=True, kind="Album", status="Official", extra=()):
 
 
 SONGS = [song("CITY OF STEEL", "m-fike", "m-jor", isrc=False), song("Photo ID", "m-remi", "m-fike")]
+
+
+def ship(*pairs):
+    """Put these collaborations in the data that ships with the app."""
+    data = mb.Collaborations()
+    for a, b in pairs:
+        for m in (a, b):
+            data.artists[m] = {"name": NAMES.get(m, m), "spotify": [{**LINKS, "Drake": api.DRAKE_ID}[m]] if m in LINKS or m == "Drake" else [], "read": None}
+        data.pairs[mb._pair(a, b)] = {"song": f"{a} {b}", "recording": "r", "artists": 2, "date": ""}
+    data.save(mb.DATA_FILE)
+    mb.shipped.cache_clear()
 
 
 class FakeMusicBrainz:
@@ -65,66 +73,58 @@ class FakeMusicBrainz:
 
 @pytest.fixture
 def turn_on(monkeypatch):
-    """Switch the reader on with a fake MusicBrainz and an empty song cache."""
-    def on(fake=None, store=None):
+    """Switch the reader on with a fake MusicBrainz, and nothing saved."""
+    def on(fake=None):
         reader = checked.Reader(fake or FakeMusicBrainz())
         monkeypatch.setattr(checked, "_reader", reader)
-        monkeypatch.setattr(api, "get_neighbor_store", lambda: store or MemoryNeighborStore())
+        monkeypatch.setattr(api, "_is_mock", lambda: False)
+        monkeypatch.setattr(api.limiter, "enabled", False)
         api._distance_tables.clear()
         return reader
     yield on
     api._distance_tables.clear()
 
 
-def compute(monkeypatch, answer):
-    async def live(request, body):
-        return answer
-
-    monkeypatch.setattr(api, "_live_search", live)
-    monkeypatch.setattr(api.limiter, "enabled", False)
-    return TestClient(api.app).post("/api/compute", json={"source": {"id": JOR}, "target": {"id": REMI}})
+def compute(source=JOR, target=REMI):
+    return TestClient(api.app).post("/api/compute", json={"source": {"id": source}, "target": {"id": target}})
 
 
-def found(steps):
-    return {"source": {"id": JOR, "name": "Jorjiana"}, "target": {"id": REMI, "name": "Remi Wolf"},
-            "steps": steps, "path": [{}] * steps, "stats": {}}
-
-
-def failure(code, **more):
-    return JSONResponse(status_code=404, content={"code": code, "source": None, "target": None, **more})
-
-
-@pytest.mark.parametrize("answer", [
-    found(5),
-    failure("NO_PATH"),
-    failure("RATE_LIMITED", error_type="rate_limited"),
-    failure("SERVER_ERROR"),
-], ids=["a longer route", "no route", "Spotify says slow down", "Spotify is down"])
-def test_musicbrainz_corrects_the_search(turn_on, monkeypatch, answer):
+def test_a_route_is_found_from_musicbrainz_alone(turn_on):
     turn_on()
-    reply = compute(monkeypatch, answer)
-    body = reply.json()
-    assert reply.status_code == 200 and body["steps"] == 2
+    body = compute().json()
+    assert body["steps"] == 2
     assert [s["track_name"] for s in body["path"]] == ["CITY OF STEEL", "Photo ID"]
-    assert body["source"]["name"] == "Jorjiana" and body["target"]["name"] == "Remi Wolf"
+    assert body["source"] == {"id": JOR, "name": "Jorjiana", "image_url": None}
     assert body["coverage"]["checked"] is True
 
 
-def test_no_route_is_never_called_settled(turn_on, monkeypatch):
+def test_no_route_is_never_called_settled(turn_on):
     turn_on(FakeMusicBrainz(songs=[song("Solo A", "m-jor"), song("Solo B", "m-remi")]))
-    reply = compute(monkeypatch, failure("NO_PATH"))
-    assert reply.status_code == 404
+    reply = compute()
+    assert reply.status_code == 404 and reply.json()["code"] == "NO_PATH"
     assert reply.json()["coverage"]["checked"] is False
     assert reply.json()["coverage"]["state"] == "beyond"
 
 
-@pytest.mark.parametrize("fake", [FakeMusicBrainz(down=True), None], ids=["down", "off"])
-def test_the_search_still_answers_without_musicbrainz(turn_on, monkeypatch, fake):
-    if fake:
-        turn_on(fake)
-    body = compute(monkeypatch, found(5)).json()
-    assert body["steps"] == 5
-    assert "coverage" not in body if fake is None else body["coverage"]["checked"] is False
+def test_when_musicbrainz_is_down_known_artists_still_get_an_answer(turn_on):
+    ship(("m-jor", "m-fike"), ("m-fike", "m-x"), ("m-x", "m-remi"))
+    turn_on(FakeMusicBrainz(down=True))
+    body = compute().json()
+    assert body["steps"] == 3 and body["coverage"]["checked"] is False
+
+
+def test_when_musicbrainz_is_down_a_new_artist_gets_a_clear_message(turn_on):
+    turn_on(FakeMusicBrainz(down=True))
+    reply = compute()
+    assert reply.status_code == 503 and "MusicBrainz" in reply.json()["message"]
+
+
+def test_someone_new_is_connected_through_the_people_around_them(turn_on):
+    """Two artists nobody has searched before, four songs apart."""
+    chain = ["m-jor", "m-a", "m-b", "m-c", "m-remi"]
+    turn_on(FakeMusicBrainz([song(f"{a} {b}", a, b) for a, b in zip(chain, chain[1:])]))
+    body = compute().json()
+    assert body["steps"] == 4 and body["coverage"]["state"] == "beyond"
 
 
 @pytest.mark.parametrize("steps, answered, settled", [
@@ -247,67 +247,29 @@ def test_a_renamed_artist_beats_a_namesake(turn_on, monkeypatch):
     assert turn_on(FakeMusicBrainz(down=True)).find_by_name("MILEY", 5) == "mb:m-real"
 
 
-def test_a_match_by_name_alone_is_never_called_checked(turn_on):
+def test_an_old_guess_at_who_someone_is_is_forgotten(turn_on):
+    """Rows saved when artists could be matched to Spotify by name alone."""
     reader = turn_on()
-    reader._name_of = lambda _: "Remi Wolf"
-    got = run(reader, JOR, "x" * 22)
-    assert got == {"checked": False, "state": "by_name", "missing": ["Remi Wolf"]}
+    run(reader)
+    with checked._db() as conn:
+        conn.execute("UPDATE mb_artists SET guessed = 1 WHERE mbid = 'm-remi'")
+    checked._version += 1
+    assert checked.known(REMI) is None and checked.known(JOR)["name"] == "Jorjiana"
 
 
-def edge(name):
-    return {"neighbor_name": name, "track_name": "t", "track_id": "t"}
-
-
-def test_one_middle_artist_under_two_ids_is_joined(turn_on, monkeypatch):
-    """The song with one side came from Spotify, the other side's from MusicBrainz."""
-    store = MemoryNeighborStore()
-    store.set_artist_neighbors(JOR, "album", 50, "US", {FIKE: edge("Dominic Fike")})
-    turn_on(FakeMusicBrainz(songs=[song("Solo", "m-jor"), SONGS[1]]), store)
-    assert compute(monkeypatch, failure("NO_PATH")).json()["steps"] == 2
-
-
-def test_a_shared_name_alone_does_not_join_two_artists():
-    data = mb.Collaborations()
-    data.artists = {"x": {"name": "Khalid", "spotify": [], "read": None},
-                    "y": {"name": "Remi Wolf", "spotify": [REMI], "read": None}}
-    data.pairs = {("x", "y"): {"song": "s", "recording": "r", "artists": 2, "date": ""}}
-    stranger = {JOR: {"k1": edge("Khalid")}}
-    assert "mb:x" in mb.add_to(dict(stranger), data)[REMI]
-    friend = {REMI: {"k1": edge("Khalid")}, JOR: {REMI: edge("Remi Wolf")}}
-    assert "mb:x" not in mb.add_to(friend, data)[REMI]
-
-
-def test_saved_reads_reach_the_graph_but_not_the_game(turn_on, monkeypatch):
+def test_searches_reach_path_finder_but_not_the_game(turn_on):
     run(turn_on())
-    assert load_cached_graph(MemoryNeighborStore()).bfs_from(REMI).distance(JOR) == 2
-    monkeypatch.setattr(api, "get_config", lambda: type("C", (), {"provider": "spotify"})())
+    assert checked.graph().bfs_from(REMI).distance(JOR) == 2
     assert api._game_neighbor_maps() == {}
 
 
-def test_check_endpoint_answers_by_name(turn_on, monkeypatch):
+def test_check_endpoint_answers_by_name(turn_on):
     turn_on()
-    monkeypatch.setattr(api.limiter, "enabled", False)
     client = TestClient(api.app)
     body = client.post("/api/check", json={"source": "jorjiana", "target": "Remi Wolf"}).json()
     assert body["steps"] == 2 and body["coverage"]["checked"]
     assert client.post("/api/check", json={"source": "jorjiána", "target": "remi-wolf"}).json()["steps"] == 2
     assert client.post("/api/check", json={"source": "Nobody", "target": "Remi Wolf"}).status_code == 404
-
-
-def test_check_endpoint_finds_artists_known_by_their_spotify_id(turn_on, monkeypatch):
-    """MusicBrainz has no Spotify link for them, and a search has saved them under their Spotify id."""
-    store = MemoryNeighborStore()
-    store.set_artist_neighbors(JOR, "album", 50, "US", {FIKE: edge("Dominic Fike")})
-    store.set_artist_neighbors(FIKE, "album", 50, "US", {REMI: edge("Remi Wolf"), JOR: edge("Jorjiana")})
-    data = mb.Collaborations()
-    data.artists = {m: {"name": n, "spotify": [FIKE] if m == "m-fike" else [], "read": None} for m, n in NAMES.items()}
-    data.pairs = {mb._pair("m-fike", m): {"song": "s", "recording": "r", "artists": 2, "date": ""} for m in ("m-jor", "m-remi")}
-    data.save(mb.DATA_FILE)
-    mb.shipped.cache_clear()
-    turn_on(store=store)
-    monkeypatch.setattr(api.limiter, "enabled", False)
-    body = TestClient(api.app).post("/api/check", json={"source": "Jorjiana", "target": "Remi Wolf"}).json()
-    assert body["steps"] == 2 and body["coverage"]["checked"]
 
 
 def test_no_route_does_not_exit_the_server(monkeypatch):

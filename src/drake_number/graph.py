@@ -355,22 +355,3 @@ class DistanceTable:
             if d >= 0:
                 out[d] = out.get(d, 0) + 1
         return dict(sorted(out.items()))
-
-
-def merge_neighbor_maps(maps: Iterable[NeighborMap]) -> Dict[str, Dict[str, Mapping[str, Any]]]:
-    """Union several neighbor maps (e.g. the same artist cached under different settings)."""
-    merged: Dict[str, Dict[str, Mapping[str, Any]]] = {}
-    for m in maps:
-        for aid, neighbors in m.items():
-            merged.setdefault(aid, {}).update(neighbors)
-    return merged
-
-
-def load_cached_graph(store: Any) -> ArtistGraph:
-    """Build the graph from every cached neighbor map plus the MusicBrainz data."""
-    from . import checked, musicbrainz
-
-    by_artist: Dict[str, Dict[str, Mapping[str, Any]]] = {}
-    for artist_id, neighbors in store.iter_neighbor_maps():
-        by_artist.setdefault(artist_id, {}).update(neighbors)
-    return ArtistGraph.from_neighbor_maps(musicbrainz.add_to(by_artist, checked.current()))

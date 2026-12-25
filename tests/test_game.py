@@ -279,7 +279,6 @@ def test_credit_time_gives_back_waiting():
 
 def test_live_check_unlocks_a_song_and_updates_routes(monkeypatch):
     """A player knows a real song the cache doesn't: it's checked, saved and used everywhere."""
-    import asyncio
     import os
 
     os.environ.setdefault("PROVIDER", "mock")
@@ -307,12 +306,6 @@ def test_live_check_unlocks_a_song_and_updates_routes(monkeypatch):
             return {"artist-drake": {**hidden, "neighbor_name": "Drake"}}
         return {}
 
-    from drake_number import cli
-
-    def no_images(*a, **k):  # no Spotify in tests: exercise the no-images fallback
-        raise RuntimeError("offline")
-
-    monkeypatch.setattr(cli, "_enrich_path_with_images", no_images)
     monkeypatch.setattr(api, "search_artist", fake_search)
     monkeypatch.setattr(api, "get_artist_neighbors", fake_neighbors)
     api._game_state.update(game=None, built_at=0.0)
@@ -340,12 +333,6 @@ def test_live_check_unlocks_a_song_and_updates_routes(monkeypatch):
     dn = client.get("/api/drake-number/artist-taylor", params={"target": "artist-drake"}).json()
     assert dn["drake_number"] == 1
 
-    # A path finder result that came back longer gets the shorter known route instead.
-    stale = {"source": {"id": "artist-taylor", "name": "Taylor Swift"},
-             "target": {"id": "artist-drake", "name": "Drake"}, "steps": 2, "path": [], "stats": {}}
-    better = asyncio.run(api._with_known_route(stale))
-    assert better["steps"] == 1 and better["shorter_route_from_cache"] is True
-    assert better["path"][0]["track_name"] == "Hidden Song"
     api._game_state.update(game=None, built_at=0.0)
     api._distance_tables.clear()
 

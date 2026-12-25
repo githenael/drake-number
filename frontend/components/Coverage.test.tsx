@@ -11,9 +11,8 @@ test('a settled answer says what was ruled out', () => {
 });
 
 test('an unsettled answer says why', () => {
-  expect(text('checking', 5)).toMatch(/^Best so far\. We're still checking/);
+  expect(text('checking', 5)).toMatch(/^Best so far\. We're still reading/);
   expect(text('not_listed', 5, ['Remi Wolf'])).toContain("couldn't find Remi Wolf on MusicBrainz");
-  expect(text('by_name', 3, ['Dave'])).toContain('could only match Dave');
   expect(text('beyond', 5)).toContain("it's not 1 or 2");
 });
 

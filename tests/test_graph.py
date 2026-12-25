@@ -4,7 +4,7 @@ from collections import deque
 
 import pytest
 
-from drake_number.graph import ArtistGraph, load_cached_graph
+from drake_number.graph import ArtistGraph
 from drake_number.storage_memory import MemoryNeighborStore
 
 
@@ -82,44 +82,10 @@ def test_path_walks_parent_pointers_to_target():
     assert table.histogram() == {0: 1, 1: 1, 2: 1, 3: 1}
 
 
-def test_loads_from_neighbor_store_across_settings():
-    store = MemoryNeighborStore()
-    store.set_artist_neighbors("drake", "album", 100, "US", {"future": _edge("Future", "t1")})
-    store.set_artist_neighbors("drake", "album,single", 400, "US", {"rihanna": _edge("Rihanna", "t2")})
-    g = load_cached_graph(store)
-    assert g.edge_count == 2
-    assert g.bfs_from("drake").distance("rihanna") == 1
-
-
 def test_unknown_source_gives_empty_table():
     g = ArtistGraph.from_neighbor_maps({"a": {"b": _edge("B", "t")}})
     t = g.bfs_from("zzz")
     assert t.distance("a") is None
-
-
-def test_drake_number_endpoint(monkeypatch):
-    import os
-
-    os.environ.setdefault("PROVIDER", "mock")
-    os.environ.setdefault("SPOTIFY_CLIENT_ID", "x")
-    os.environ.setdefault("SPOTIFY_CLIENT_SECRET", "x")
-    from fastapi.testclient import TestClient
-
-    from drake_number import api
-
-    store = MemoryNeighborStore()
-    store.set_artist_neighbors("d", "album", 100, "US", {"f": _edge("Future", "Jumpman")})
-    store.set_artist_neighbors("f", "album", 100, "US", {"m": _edge("Metro", "Mask Off")})
-    monkeypatch.setattr(api, "get_neighbor_store", lambda: store)
-    api._distance_tables.clear()
-
-    body = TestClient(api.app).get("/api/drake-number/m", params={"target": "d"}).json()
-    assert body["drake_number"] == 2
-    assert [s["via_track_name"] for s in body["path"]] == ["Mask Off", "Jumpman"]
-    assert body["graph"] == {"artists": 3, "collaborations": 2}
-
-    missing = TestClient(api.app).get("/api/drake-number/zzz", params={"target": "d"}).json()
-    assert missing["drake_number"] is None
 
 
 def _diamond():

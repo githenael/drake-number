@@ -13,6 +13,7 @@ export interface Artist {
   id: string;
   name: string;
   image_url: string | null;
+  note?: string; // tells apart artists with the same name
 }
 
 interface ArtistSelectorProps {
@@ -243,7 +244,10 @@ export default function ArtistSelector({
                   className="artist-image"
                 />
               )}
-              <span className="artist-name">{artist.name}</span>
+              <span className="artist-name">
+                {artist.name}
+                {artist.note && <span className="artist-note"> {artist.note}</span>}
+              </span>
             </div>
           ))}
         </div>

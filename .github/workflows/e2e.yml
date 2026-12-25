@@ -38,7 +38,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
 
       # Starts the API on mock data and a production build of the site, then
-      # plays the game in a desktop and a phone-sized browser. No Spotify calls.
+      # plays the game in a desktop and a phone-sized browser.
       - name: Run browser tests
         run: npx playwright test
         env:

@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import threading
 import time
 import unicodedata
 from bisect import bisect_left, bisect_right
@@ -98,20 +99,15 @@ class Collaborations:
             count[b] += 1
         return count
 
-    def neighbor_maps(self, known_ids: Iterable[str] = (), same: Optional[Dict[str, str]] = None) -> Dict[str, Dict[str, Dict[str, Any]]]:
-        """The same shape the Spotify cache uses, so both can go into one graph.
+    def neighbor_maps(self) -> Dict[str, Dict[str, Dict[str, Any]]]:
+        """Everyone's collaborators, in the shape ArtistGraph takes.
 
-        Artists are keyed by Spotify id when we know it. Some have several; one
-        that is already in ``known_ids`` wins, so the two sources line up.
-        ``same`` gives ids for artists MusicBrainz has no Spotify link for.
+        Artists are keyed by the Spotify id MusicBrainz lists for them, when
+        there is one, so links people have shared keep working.
         """
-        known = set(known_ids)
-        same = same or {}
-
         def node(mbid: str) -> str:
             spotify = self.artists[mbid]["spotify"]
-            return next((s for s in spotify if s in known),
-                        spotify[0] if spotify else same.get(mbid, PREFIX + mbid))
+            return spotify[0] if spotify else PREFIX + mbid
 
         key = {mbid: node(mbid) for mbid in self.artists}
         maps: Dict[str, Dict[str, Dict[str, Any]]] = {}
@@ -179,49 +175,6 @@ def shipped() -> Collaborations:
     return Collaborations.load(DATA_FILE)
 
 
-def add_to(neighbor_maps: Dict[str, Dict[str, Any]], data: Optional[Collaborations] = None) -> Dict[str, Dict[str, Any]]:
-    """Add MusicBrainz collaborations to maps from the cache, which keep priority."""
-    data = shipped() if data is None else data
-    known = set(neighbor_maps)
-    for neighbors in neighbor_maps.values():
-        known.update(neighbors)
-    for artist, neighbors in data.neighbor_maps(known, _same_artists(neighbor_maps, data, known)).items():
-        mine = neighbor_maps.setdefault(artist, {})
-        for other, info in neighbors.items():
-            mine.setdefault(other, info)
-    return neighbor_maps
-
-
-def _same_artists(cached: Dict[str, Dict[str, Any]], data: Collaborations, known: Set[str]) -> Dict[str, str]:
-    """Match artists without a Spotify link to the cached artist they are.
-
-    Otherwise one person is two dots on the map, and routes through them break.
-    A name alone isn't enough (there are many Khalids): they must also share a
-    collaborator, and only one cached artist may fit.
-    """
-    friends: Dict[str, Set[str]] = {}
-    named: Dict[str, Set[str]] = {}
-    for artist, neighbors in cached.items():
-        for other, info in neighbors.items():
-            friends.setdefault(artist, set()).add(other)
-            friends.setdefault(other, set()).add(artist)
-            if not is_musicbrainz_id(other):
-                named.setdefault(plain(info.get("neighbor_name") or other), set()).add(other)
-    unlinked = {m for m, a in data.artists.items() if not a["spotify"] and plain(a["name"]) in named}
-    theirs: Dict[str, Set[str]] = {m: set() for m in unlinked}
-    for pair in data.pairs:
-        for me, other in (pair, pair[::-1]):
-            if me in unlinked:
-                theirs[me].update(s for s in data.artists[other]["spotify"] if s in known)
-    taken = {s for a in data.artists.values() for s in a["spotify"]}
-    same: Dict[str, str] = {}
-    for mbid in unlinked:
-        fits = [s for s in named[plain(data.artists[mbid]["name"])] - taken if friends[s] & theirs[mbid]]
-        if len(fits) == 1:
-            same[mbid] = fits[0]
-    return same
-
-
 # ----- reading MusicBrainz ----------------------------------------------------
 class Client:
     """One request a second, with patience when the server is busy."""
@@ -234,6 +187,7 @@ class Client:
             get = requests.get
         self._get, self._sleep, self._clock = get, sleep, clock
         self._last = float("-inf")
+        self._turn = threading.Lock()  # threads share the one request a second
         self._attempts = attempts
         self.requests = 0
 
@@ -242,10 +196,11 @@ class Client:
         problem = ""
         for attempt in range(self._attempts):
             pause = min(60, 2 ** (attempt + 1))
-            wait = 1.1 - (self._clock() - self._last)
-            if wait > 0:
-                self._sleep(wait)
-            self._last = self._clock()
+            with self._turn:
+                wait = 1.1 - (self._clock() - self._last)
+                if wait > 0:
+                    self._sleep(wait)
+                self._last = self._clock()
             self.requests += 1
             try:
                 reply = self._get(f"{API}/{path}", params={**params, "fmt": "json"},

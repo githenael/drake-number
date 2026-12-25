@@ -2,13 +2,12 @@
 import asyncio
 from collections import OrderedDict
 import os
-import json
 import logging
 import time
 import uuid
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from typing import Any, Callable, Dict, List, Optional, Literal
+from typing import Any, Callable, Dict, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -21,31 +20,12 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
-from .cli import (
-    _format_json_output,
-    _resolve_target_artist,
-    _normalize_include_groups,
-)
+from . import checked, musicbrainz
 from .config import Config, ConfigError, init_config, get_config
-from .provider import init_provider, search_artist, get_artist, get_artist_neighbors
-from .spotify_client import (
-    reset_stats,
-    get_stats,
-    SpotifyFetchFailed,
-    SpotifyRateLimited,
-)
-from . import cache, checked, musicbrainz
-from .graph import ArtistGraph, DistanceTable, load_cached_graph
+from .graph import ArtistGraph, DistanceTable
 from . import game as game_mod
-from .storage_factory import (
-    get_result_store,
-    get_neighbor_store,
-    get_artist_search_store,
-    init_storage,
-)
-from .bfs import FULL_GROUPS, FULL_TRACKS, shortest_path
-from .cli import _compute_widening
-from .path_refinement import refine_path_subpaths
+from .mock_provider import get_artist_neighbors, search_artist  # sample data
+from .storage_factory import get_neighbor_store, init_storage
 
 
 # Lifespan context manager for startup/shutdown events
@@ -53,39 +33,20 @@ from .path_refinement import refine_path_subpaths
 async def lifespan(app: FastAPI):
     """Handle startup and shutdown events."""
     # Startup
-    global _app_config, MAX_DEPTH_CAP, MAX_NODES_CAP, MAX_TRACKS_CAP, SEARCH_RATE_LIMIT, COMPUTE_RATE_LIMIT
-    global MAX_CONCURRENT_COMPUTE, _global_compute_semaphore
-    
+    global _app_config
+
     try:
         _app_config = init_config(env_file=None)  # Use environment variables (Railway provides these)
     except ConfigError as e:
         logger.error(f"Configuration failed on startup: {e}")
         raise
     
-    # Update global caps from config
-    MAX_DEPTH_CAP = _app_config.max_depth
-    MAX_NODES_CAP = _app_config.max_nodes
-    MAX_TRACKS_CAP = _app_config.max_tracks
-    SEARCH_RATE_LIMIT = f"{_app_config.search_rate_limit_per_minute}/minute"
-    COMPUTE_RATE_LIMIT = f"{_app_config.compute_rate_limit_per_minute}/minute"
-    MAX_CONCURRENT_COMPUTE = _app_config.max_concurrent_compute
-    
-    # Initialize global compute semaphore
-    _global_compute_semaphore = asyncio.Semaphore(MAX_CONCURRENT_COMPUTE)
-    
     # Initialize storage (SQLite by default, memory for testing)
     init_storage(use_memory=False)
     
-    # Initialize provider (spotify or mock)
-    init_provider(_app_config)
-    
-    # Set Spotify credentials from config (only needed for spotify provider)
-    if _app_config.provider == "spotify":
-        from .spotify_client import set_client_credentials
-        set_client_credentials(_app_config.spotify_client_id, _app_config.spotify_client_secret)
-        # Reads the artists people search for from MusicBrainz too.
-        checked.start(name_of=lambda artist_id: (get_artist(artist_id) or {}).get("name", ""))
-    
+    if _app_config.provider != "mock":
+        checked.start()
+
     logger.info("Configuration initialized successfully")
     
     yield  # App is running
@@ -113,23 +74,6 @@ logging.basicConfig(
 # Each endpoint uses a separate rate limit counter
 limiter = Limiter(key_func=get_remote_address)
 app.state.limiter = limiter
-
-# Helper function to format wait time
-def _format_wait_time(seconds: int) -> str:
-    """Format seconds as hours/minutes/seconds."""
-    hours = seconds // 3600
-    minutes = (seconds % 3600) // 60
-    secs = seconds % 60
-    
-    wait_time_parts = []
-    if hours > 0:
-        wait_time_parts.append(f"{hours} hour{'s' if hours != 1 else ''}")
-    if minutes > 0:
-        wait_time_parts.append(f"{minutes} minute{'s' if minutes != 1 else ''}")
-    if secs > 0 and hours == 0:  # Only show seconds if less than an hour
-        wait_time_parts.append(f"{secs} second{'s' if secs != 1 else ''}")
-    
-    return ", ".join(wait_time_parts) if wait_time_parts else "a moment"
 
 # Custom rate limit exception handler with structured error response
 def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
@@ -199,27 +143,18 @@ app.add_middleware(
 # Add request ID middleware (after CORS so it runs first - middleware runs in reverse order)
 app.add_middleware(RequestIDMiddleware)
 
-# Server-side maximums (caps that override client input) - initialized in lifespan startup
 _app_config: Optional[Config] = None
-MAX_DEPTH_CAP = 8  # Server-side cap for max_depth (default, updated from config in startup)
-MAX_NODES_CAP = 50000  # Server-side cap for max_nodes (default, updated from config in startup)
-MAX_TRACKS_CAP = 400  # Server-side cap for max_tracks (default, updated from config in startup)
-SEARCH_RATE_LIMIT = "60/minute"  # Rate limit for search endpoint (default, updated from config in startup)
-COMPUTE_RATE_LIMIT = "8/minute"  # Rate limit for compute endpoint (default, updated from config in startup)
-MAX_CONCURRENT_COMPUTE = 2  # Global max concurrent compute requests (default, updated from config in startup)
-
-# Concurrency tracking for compute requests
-_compute_concurrency_lock = asyncio.Lock()  # Protects the tracking dictionaries
-_per_ip_compute_count: Dict[str, int] = defaultdict(int)  # Track concurrent compute per IP
-_global_compute_semaphore: Optional[asyncio.Semaphore] = None  # Global semaphore for compute requests
-
-# Note: Startup/shutdown logic is now handled by the lifespan context manager above
+SEARCH_RATE_LIMIT = "60/minute"
+COMPUTE_RATE_LIMIT = "20/minute"
+MAX_SEARCHES = 12  # route searches at once
+MAX_SEARCHES_PER_VISITOR = 3
+_searching: Dict[str, int] = defaultdict(int)  # client ip -> searches under way
 
 
 # Request/Response models
 class ArtistInput(BaseModel):
     """Artist input - either ID or name."""
-    id: Optional[str] = Field(None, description="Spotify artist ID")
+    id: Optional[str] = Field(None, description="An id from /api/search, or the Spotify id MusicBrainz lists for the artist")
     name: Optional[str] = Field(None, description="Artist name to search for")
 
 
@@ -230,25 +165,6 @@ class ComputeRequest(BaseModel):
         default_factory=lambda: ArtistInput(name="Drake"),
         description="Target artist (default: Drake)"
     )
-    mode: Literal["fast", "widen"] = Field("fast", description="Search mode: fast or widen")
-    max_depth: int = Field(6, ge=1, le=20, description="Maximum BFS depth (server cap: 8)")
-    max_nodes: int = Field(20000, ge=1, le=200000, description="Maximum nodes to expand (server cap: 50000)")
-    max_tracks: Optional[int] = Field(None, ge=1, le=1000, description="Max tracks per artist (server cap: 400, fast mode only)")
-    include_groups: Optional[str] = Field(None, description="Album types (fast mode only)")
-    market: str = Field("US", description="Market code for track availability")
-    refine: bool = Field(True, description="Enable subpath refinement to find shorter paths")
-
-
-class ErrorResponse(BaseModel):
-    """Error response model."""
-    error: str
-    error_type: str
-    source: Optional[Dict] = None
-    target: Optional[Dict] = None
-    steps: int = 0
-    path: List[Dict] = []
-    stats: Dict = {}
-
 
 @app.get("/api/health")
 async def health(request: Request):
@@ -259,49 +175,60 @@ async def health(request: Request):
 
 
 DRAKE_ID = "3TVXtAsR1Inumwj472S9r4"
-_TABLE_TTL_SECONDS = 600
-_distance_tables: Dict[str, tuple] = {}  # target_id -> (built_at, DistanceTable, saved artist count)
+_distance_tables: "OrderedDict[str, tuple]" = OrderedDict()  # target id -> (graph, DistanceTable)
 _distance_lock = asyncio.Lock()
 
 
+def _is_mock() -> bool:
+    try:
+        return get_config().provider == "mock"
+    except ConfigError:
+        return False
+
+
+def _graph() -> ArtistGraph:
+    """Every collaboration Path finder knows."""
+    return ArtistGraph.from_neighbor_maps(_game_neighbor_maps()) if _is_mock() else checked.graph()
+
+
 async def _distance_table(target_id: str) -> DistanceTable:
-    """Precomputed BFS from ``target_id`` over the cached graph, rebuilt every 10 min."""
-    from starlette.concurrency import run_in_threadpool
-    import time as _time
-
+    """Precomputed BFS from ``target_id``, redone only when new songs are found."""
     async with _distance_lock:
+        graph = await run_in_threadpool(_graph)
         entry = _distance_tables.get(target_id)
-        if entry and _time.time() - entry[0] < _TABLE_TTL_SECONDS:
+        if entry and entry[0] is graph:
             return entry[1]
-
-        def build() -> tuple:
-            store = get_neighbor_store()
-            saved = len({artist for artist, _ in store.iter_neighbor_maps()})
-            return load_cached_graph(store).bfs_from(target_id), saved
-
-        table, saved = await run_in_threadpool(build)
-        _distance_tables[target_id] = (_time.time(), table, saved)
+        table = await run_in_threadpool(graph.bfs_from, target_id)
+        _distance_tables[target_id] = (graph, table)
+        while len(_distance_tables) > 50:
+            _distance_tables.popitem(last=False)
         return table
+
+
+def _graph_id(artist_id: str) -> str:
+    """The graph's own id for any id of an artist."""
+    found = None if _is_mock() else checked.known(artist_id)
+    return found["id"] if found else artist_id
 
 
 @app.get("/api/drake-number/{artist_id}")
 async def drake_number(artist_id: str, target: str = Query(DRAKE_ID)):
     """O(1) lookup of an artist's distance to ``target`` (Drake by default).
 
-    Answers from a single-source BFS over every collaboration already in the
-    cache, so it makes no API calls. Artists the cache hasn't reached yet come
-    back with ``drake_number: null``; run /api/compute for a live search.
+    Answers from a single-source BFS over every collaboration we know, so it
+    asks nobody else. Artists we haven't reached yet come back with
+    ``drake_number: null``; /api/compute looks further.
     """
-    table = await _distance_table(target)
+    table = await _distance_table(_graph_id(target))
     g = table.graph
     return {
         "artist_id": artist_id,
         "target_id": target,
-        "drake_number": table.distance(artist_id),
-        "path": table.path(artist_id),
+        "drake_number": table.distance(_graph_id(artist_id)),
+        "path": table.path(_graph_id(artist_id)),
         "graph": {"artists": len(g), "collaborations": g.edge_count},
-        # Artists saved from live searches, apart from the data that ships with the app.
-        "saved_artists": _distance_tables[target][2],
+        # Artists saved from searches, apart from the data that ships with the app.
+        "saved_artists": await run_in_threadpool(checked.saved_artists),
     }
 
 
@@ -311,13 +238,13 @@ async def routes(
     target: str = Query(..., max_length=64),
     max_songs_per_step: int = Query(6, ge=1, le=20),
 ):
-    """Every shortest route between two artists that the cache knows, as a tree of songs.
+    """Every shortest route we know between two artists, as a tree of songs.
 
-    Uses the precomputed BFS from ``target`` (no API calls). Path finder calls
-    this after a search to draw all the equally short routes, not just one.
+    Path finder calls this after a search to draw all the equally short routes,
+    not just one.
     """
-    table = await _distance_table(target)
-    result = table.routes(source, max_songs_per_step=max_songs_per_step)
+    table = await _distance_table(_graph_id(target))
+    result = table.routes(_graph_id(source), max_songs_per_step=max_songs_per_step)
     if result is None:
         raise HTTPException(status_code=404, detail="No known route between those artists yet.")
     return result
@@ -332,10 +259,10 @@ _game_lock = asyncio.Lock()
 def _game_neighbor_maps() -> Dict[str, Dict[str, Any]]:
     """The game's artists and songs: MusicBrainz only, or sample data in mock mode.
 
-    Spotify's developer policy doesn't allow games, so nothing that came from
-    Spotify may be used here, including songs saved from Path finder searches.
+    Only the data that ships with the app, so the daily puzzle is the same for
+    everyone all day, whatever people search for.
     """
-    if get_config().provider != "mock":
+    if not _is_mock():
         return musicbrainz.shipped().neighbor_maps()
     maps: Dict[str, Dict[str, Any]] = {}
     for artist_id, neighbors in get_neighbor_store().iter_neighbor_maps():
@@ -369,7 +296,6 @@ async def _game() -> game_mod.Game:
 
     Runs in progress keep working across a rebuild because they're carried over.
     """
-    from starlette.concurrency import run_in_threadpool
     import time as _time
 
     async with _game_lock:
@@ -470,12 +396,11 @@ _verify_lock = asyncio.Lock()
 
 
 async def _verify_link(current_id: str, current_name: str, guess: str) -> Optional[Dict[str, str]]:
-    """Check Spotify for a song between ``current_id`` and the guessed artist.
+    """Sample data only: check for a song between ``current_id`` and the guessed artist.
 
     Returns the new link (artist id/name and track) and saves it to the neighbor
     store in both directions, or returns None if there's no such song.
     """
-    from starlette.concurrency import run_in_threadpool
 
     key = (current_id, game_mod.normalize(guess))
     if key in _verify_misses:
@@ -487,12 +412,12 @@ async def _verify_link(current_id: str, current_name: str, guess: str) -> Option
         candidates = [a for a in (exact or found[:1]) if a.get("id") and a["id"] != current_id]
         if not candidates:
             return None
-        mine = get_artist_neighbors(current_id, max_tracks=MAX_TRACKS_CAP, include_groups=_VERIFY_GROUPS)
+        mine = get_artist_neighbors(current_id, include_groups=_VERIFY_GROUPS)
         for a in candidates:
             if a["id"] in mine:
                 return {"artist_id": a["id"], "artist_name": a.get("name", guess), **_link(mine[a["id"]])}
         for a in candidates:  # their discography may list a song ours missed
-            theirs = get_artist_neighbors(a["id"], max_tracks=MAX_TRACKS_CAP, include_groups=_VERIFY_GROUPS)
+            theirs = get_artist_neighbors(a["id"], include_groups=_VERIFY_GROUPS)
             if current_id in theirs:
                 return {"artist_id": a["id"], "artist_name": a.get("name", guess), **_link(theirs[current_id])}
         return None
@@ -501,7 +426,7 @@ async def _verify_link(current_id: str, current_name: str, guess: str) -> Option
         return {"track_id": info.get("track_id", ""), "track_name": info.get("track_name", ""),
                 "cover_url": info.get("cover_url", "")}
 
-    async with _verify_lock:  # one live check at a time keeps us under Spotify's limits
+    async with _verify_lock:  # one check at a time
         try:
             link = await run_in_threadpool(work)
         except Exception as exc:  # rate limited, auth, network: treat as "couldn't confirm"
@@ -545,7 +470,7 @@ async def game_guess(body: GameGuessRequest):
     except game_mod.UnknownLink as exc:
         # Not in our graph. In sample-data mode, try the pretend live check.
         run = g.get_run(body.run_id)
-        if get_config().provider != "mock":  # no Spotify data in the game
+        if get_config().provider != "mock":  # only sample data has more songs to find
             raise _game_error(exc)
         if run.verifications >= MAX_VERIFICATIONS_PER_RUN:
             raise _game_error(exc)
@@ -554,7 +479,7 @@ async def game_guess(body: GameGuessRequest):
 
         t0 = _time.time()
         verified = await _verify_link(exc.current_id, g.graph.name(g.graph.index_of(exc.current_id)), exc.guess)
-        g.credit_time(body.run_id, _time.time() - t0)  # waiting on Spotify doesn't cost the player
+        g.credit_time(body.run_id, _time.time() - t0)  # waiting doesn't cost the player
         if verified is None:
             raise _game_error(exc)
         g = await _game()  # rebuilt with the new song
@@ -609,328 +534,132 @@ async def game_suggest(q: str = Query("", max_length=100)):
     return (await _game()).suggest(q)
 
 
+def _problem(status_code: int, code: str, message: str, **more: Any) -> JSONResponse:
+    return JSONResponse(status_code=status_code, content={"code": code, "message": message, "error": message, **more})
+
+
+BUSY = "MusicBrainz, where our songs come from, isn't answering right now. Please try again in a minute."
+
+
 @app.get("/api/artist/{artist_id}")
 async def get_artist_by_id(artist_id: str):
-    """
-    Get artist metadata by ID.
-    
-    Returns artist info with id, name, and image_url.
-    """
+    """An artist's id and name."""
     try:
-        artist_info = get_artist(artist_id)
-        return artist_info
-    except SpotifyFetchFailed as exc:
-        return JSONResponse(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            content={
-                "code": "SERVER_ERROR",
-                "message": "Failed to fetch artist from Spotify",
-                "details": str(exc),
-                "error": f"Failed to fetch artist: {exc}",
-            }
-        )
-    except Exception as e:
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={
-                "code": "SERVER_ERROR",
-                "message": "Internal server error",
-                "details": str(e),
-                "error": f"Internal server error: {str(e)}",
-            }
-        )
+        found = await _artist(ArtistInput(id=artist_id))
+    except Exception as exc:
+        logger.warning(f"artist lookup failed for {artist_id}: {exc!r}")
+        return _problem(503, "SERVER_ERROR", BUSY)
+    return found or _problem(404, "ARTIST_NOT_FOUND", "MusicBrainz doesn't list that artist.")
+
+
+async def _artist(asked: ArtistInput) -> Optional[Dict[str, Any]]:
+    """{"id", "name", "image_url"} for an id or a name, or None if there's no such artist. Raises if we can't tell."""
+    if _is_mock():
+        maps = await run_in_threadpool(search_artist, asked.name, 1) if asked.name and not asked.id else None
+        from . import mock_provider
+
+        artist = maps[0] if maps else mock_provider.get_artist(asked.id) if asked.id else None
+        return {"id": artist["id"], "name": artist["name"], "image_url": artist.get("image_url")} if artist else None
+    reader = checked.reader()
+    artist_id = asked.id
+    if not artist_id:
+        if reader is None:
+            return None
+        artist_id = await run_in_threadpool(reader.find_by_name, asked.name, LOOKUP_SECONDS)
+        if not artist_id:
+            return None
+    found = await run_in_threadpool(reader.artist, artist_id, LOOKUP_SECONDS) if reader else checked.known(artist_id)
+    return {**found, "image_url": None} if found else None
 
 
 @app.get("/api/search")
-@limiter.limit(SEARCH_RATE_LIMIT)  # Rate limit from config (default: 60/minute per IP)
+@limiter.limit(SEARCH_RATE_LIMIT)
 async def search_artists(
     request: Request,
-    q: str = Query(..., description="Search query string"),
-    limit: int = Query(8, ge=1, le=50, description="Maximum number of results"),
-    market: str = Query("US", description="Market code for search"),
+    q: str = Query(..., max_length=120, description="What someone has typed so far"),
+    limit: int = Query(8, ge=1, le=50),
 ):
-    """
-    Search for artists by name.
-    
-    Returns a list of artists with id, name, image_url, and popularity.
-    Results are cached for 7 days. Exact name matches are prioritized.
-    """
-    request_id = getattr(request.state, "request_id", "unknown")
-    start_time = time.time()
-    
-    logger.info(f"[{request_id}] GET /api/search | q={q} | limit={limit} | market={market}")
-    
-    if not q or not q.strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Query parameter 'q' is required and cannot be empty"
-        )
-    
-    # Normalize query for cache key
-    normalized_query = q.strip().lower()
-    
-    # Check cache first
-    search_store = get_artist_search_store()
-    SEARCH_TTL = 7 * 24 * 60 * 60  # 7 days
-    cached_results = search_store.get_api_search(normalized_query, limit, market, SEARCH_TTL)
-    if cached_results is not None:
-        duration = time.time() - start_time
-        logger.info(f"[{request_id}] Cache HIT | duration={duration:.3f}s | q={q}")
-        return cached_results
-    
-    # Not in cache, fetch from provider
-    try:
-        # Use provider to search for artists
-        provider_results = search_artist(q, limit=limit, refresh_cache=False)
-        
-        # Build results with all required fields
-        # Provider.search_artist now returns image_url directly (for both spotify and mock)
-        results: List[Dict[str, Any]] = []
-        for artist in provider_results:
-            artist_id = artist.get("id")
-            if not artist_id:
-                continue
-            
-            # If image_url is missing, try to fetch it via get_artist (fallback)
-            image_url = artist.get("image_url")
-            if not image_url:
-                try:
-                    artist_detail = get_artist(artist_id)
-                    image_url = artist_detail.get("image_url")
-                except Exception:
-                    image_url = None
-            
-            results.append({
-                "id": artist_id,
-                "name": artist.get("name", ""),
-                "image_url": image_url,
-                "popularity": artist.get("popularity", 0),
-            })
-        
-        # Sort: exact name match first (case-insensitive), then by popularity
-        query_lower = q.lower().strip()
-        exact_matches = []
-        other_results = []
-        
-        for artist in results:
-            if artist.get("name", "").lower() == query_lower:
-                exact_matches.append(artist)
-            else:
-                other_results.append(artist)
-        
-        # Sort exact matches by popularity (descending)
-        exact_matches.sort(key=lambda x: x.get("popularity", 0), reverse=True)
-        # Sort other results by popularity (descending)
-        other_results.sort(key=lambda x: x.get("popularity", 0), reverse=True)
-        
-        # Combine: exact matches first, then others
-        sorted_results = exact_matches + other_results
-        
-        # Cache the results
-        search_store.set_api_search(normalized_query, limit, market, sorted_results)
-        
-        duration = time.time() - start_time
-        logger.info(
-            f"[{request_id}] Cache MISS | duration={duration:.3f}s | q={q} | results={len(sorted_results)}"
-        )
-        
-        return sorted_results
-        
-    except SpotifyRateLimited as exc:
-        wait_time_str = _format_wait_time(exc.retry_after_seconds)
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail={
-                "code": "RATE_LIMITED",
-                "message": f"Rate limited by Spotify. Please try again in {wait_time_str}.",
-                "retry_after_seconds": exc.retry_after_seconds,
-                "wait_time": wait_time_str,
-            }
-        )
-    except SpotifyFetchFailed as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Spotify API error: {exc.message}"
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Internal server error: {str(e)}"
-        )
+    """Artists whose name matches: ones we know first, then MusicBrainz's own search."""
+    if not q.strip():
+        raise HTTPException(status_code=400, detail="Query parameter 'q' is required and cannot be empty")
+    if _is_mock():
+        from . import mock_provider
+
+        return [{**a, "image_url": mock_provider.get_artist(a["id"])["image_url"], "note": ""}
+                for a in search_artist(q, limit=limit)]
+    reader = checked.reader()
+    if reader:
+        found = await run_in_threadpool(reader.search, q, limit, SEARCH_SECONDS)
+    else:
+        found = await run_in_threadpool(checked.search_known, q, limit)
+    return [{"id": a["id"], "name": a["name"], "note": a["note"], "image_url": None} for a in found]
 
 
-async def _with_known_route(result: Any) -> Any:
-    """Swap in a shorter route if the cached graph knows one.
-
-    Game players can teach the cache songs the live search skipped (it fetches
-    a capped number of tracks per artist). Any route found that way is real,
-    so if it's shorter than what this search returned, show it instead.
-    """
-    if not isinstance(result, dict) or not result.get("source") or not result.get("target"):
-        return result
-    source_id, target_id = result["source"].get("id"), result["target"].get("id")
-    if not source_id or not target_id:
-        return result
-    try:
-        table = await _distance_table(target_id)
-    except Exception:
-        return result
-    known = table.path(source_id)
-    steps = result.get("steps") or 0
-    if not known or (steps and len(known) >= steps):
-        return result
-    from starlette.concurrency import run_in_threadpool
-
-    def reformat() -> Dict[str, Any]:
-        try:
-            return _reformat(True)
-        except Exception:  # images are a nice-to-have
-            return _reformat(False)
-
-    def _reformat(images: bool) -> Dict[str, Any]:
-        stats = result.get("stats", {}) or {}
-        out = json.loads(_format_json_output(
-            source_id=source_id,
-            source_name=result["source"].get("name", ""),
-            target_id=target_id,
-            target_name=result["target"].get("name", ""),
-            path=known,
-            stats={"nodes_visited": stats.get("nodes_visited", 0)},
-            api_stats={"api_calls": stats.get("api_calls", 0)},
-            duration=float(stats.get("duration", 0) or 0),
-            phases=stats.get("phases") or None,
-            enrich_images=images,
-        ))
-        out["shorter_route_from_cache"] = True
-        out["search_found_steps"] = steps or None
-        return out
-
-    try:
-        return await run_in_threadpool(reformat)
-    except Exception:
-        return result
-
-
-# Longest a search waits for MusicBrainz, counted from its start. Checking goes on after that.
-CHECK_SECONDS = 20.0
+# Longest a request waits for MusicBrainz. Route checks carry on after that.
+CHECK_SECONDS = 20.0  # when we have no route to show yet
+KNOWN_SECONDS = 3.0  # when we do: show it, and let the page ask again
+LOOKUP_SECONDS = 12.0
+SEARCH_SECONDS = 4.0
 
 
 @app.post("/api/compute", response_model=None)
-@limiter.limit(COMPUTE_RATE_LIMIT)  # Rate limit from config
-async def compute_path(
-    request: Request,  # FastAPI Request object (required by slowapi)
-    body: ComputeRequest,  # Renamed to avoid conflict
-):
-    """
-    Compute shortest collaboration path between two artists.
+@limiter.limit(COMPUTE_RATE_LIMIT)
+async def compute_path(request: Request, body: ComputeRequest):
+    """The shortest route we can find between two artists.
 
-    Returns JSON with path, stats, and metadata. ``coverage`` says whether the
-    answer is settled or only the best so far.
+    ``coverage`` says whether the answer is settled or only the best so far. If
+    its state is "checking", asking again a little later may give a better one.
     """
-    started = time.monotonic()
-    reader = checked.reader()
-    if reader and body.source.id and body.target.id:  # start while the search runs
-        await run_in_threadpool(reader.check, body.source.id, body.target.id)
-    answer = await _live_search(request, body)
-    if not reader:
-        return answer
+    for asked, which in ((body.source, "source"), (body.target, "target")):
+        if not (asked.id or (asked.name or "").strip()):
+            raise HTTPException(status_code=400, detail=f"Either {which}.id or {which}.name must be provided")
+    visitor = get_remote_address(request)
+    if _searching[visitor] >= MAX_SEARCHES_PER_VISITOR or sum(_searching.values()) >= MAX_SEARCHES:
+        if not _searching[visitor]:
+            del _searching[visitor]
+        return _problem(429, "COMPUTE_BUSY", "Too many searches at once. Please try again in a moment.")
+    _searching[visitor] += 1
     try:
-        return await _second_opinion(reader, answer, body, started)
-    except Exception as exc:  # never lose an answer over the extra check
-        logger.warning(f"second opinion failed: {exc!r}")
-        return answer
+        return await _find_route(body, time.monotonic())
+    finally:
+        _searching[visitor] -= 1
+        if not _searching[visitor]:
+            del _searching[visitor]
 
 
-async def _second_opinion(reader: checked.Reader, answer: Any, body: ComputeRequest, started: float) -> Any:
-    """Compare a search's answer with MusicBrainz: use a shorter route if there is one, and say how sure we are.
+async def _find_route(body: ComputeRequest, started: float) -> Any:
+    try:
+        source, target = await asyncio.gather(_artist(body.source), _artist(body.target))
+    except Exception as exc:
+        logger.warning(f"artist lookup failed: {exc!r}")
+        return _problem(503, "SERVER_ERROR", BUSY)
+    for found, asked in ((source, body.source), (target, body.target)):
+        if not found:
+            name = asked.name or "one of those artists"
+            return _problem(404, "ARTIST_NOT_FOUND", f"MusicBrainz, where our songs come from, doesn't list {name}.")
+    if source["id"] == target["id"]:
+        return _problem(400, "SAME_ARTIST", "Those are the same artist. Pick two different ones.")
 
-    Also turns "no path" and Spotify trouble into a route when MusicBrainz knows one.
-    """
-    if isinstance(answer, JSONResponse):
-        failed = json.loads(answer.body)
-        if failed.get("code") not in ("NO_PATH", "SERVER_ERROR") and failed.get("error_type") not in (
-                "rate_limited", "spotify_api_error"):
-            return answer  # busy, or no such artist
-        result: Dict[str, Any] = {"source": failed.get("source"), "target": failed.get("target"), "steps": 0,
-                                  "path": [], "stats": failed.get("stats") or {}}
-    elif isinstance(answer, dict):
-        failed, result = None, answer
-    else:
-        return answer
-    for side, asked in (("source", body.source), ("target", body.target)):
-        if not (result.get(side) or {}).get("id"):
-            if not asked.id:
-                return answer
-            result[side] = {"id": asked.id, "name": asked.name or "", "image_url": None}
-    source, target = result["source"], result["target"]
-    steps = result.get("steps") or 0
-
-    def left(limit: float) -> float:
-        return limit - (time.monotonic() - started)
-
-    if steps != 1:
+    reader = None if _is_mock() else checked.reader()
+    path = (await _distance_table(target["id"])).path(source["id"]) or []
+    if reader and len(path) != 1:
         check = await run_in_threadpool(reader.check, source["id"], target["id"])
         if check:  # for a two-song answer, only a song together could be shorter
-            event = check.direct if steps == 2 else check.done
-            await run_in_threadpool(event.wait, max(0.0, left(CHECK_SECONDS)))
-        _distance_tables.clear()
-        result = await _with_known_route(result)
-        if (result.get("steps") or 0) not in (1, 2):
-            table = await _distance_table(target["id"])
-            # Spotify may know one half of a link and MusicBrainz the other.
-            for mine, theirs in ((source["id"], target["id"]), (target["id"], source["id"])):
-                await run_in_threadpool(reader.songs_with_names, mine, _spotify_friends(table.graph, theirs), left(CHECK_SECONDS))
-            _distance_tables.clear()
-            result = await _with_known_route(result)
-            table = await _distance_table(target["id"])
-            names = await run_in_threadpool(_split_middles, table.graph, source["id"], target["id"])
-            if names and await run_in_threadpool(reader.join_shared_names, names, left(CHECK_SECONDS)):
-                _distance_tables.clear()
-                result = await _with_known_route(result)
+            event = check.direct if len(path) == 2 else check.done
+            limit = KNOWN_SECONDS if path else CHECK_SECONDS
+            await run_in_threadpool(event.wait, max(0.0, limit - (time.monotonic() - started)))
+            path = (await _distance_table(target["id"])).path(source["id"]) or []
 
-    for side, was in (("source", source), ("target", target)):  # a failed lookup leaves these blank
-        if not result[side].get("name"):
-            artist = checked.name_of(was["id"])
-            result[side] = {**result[side], "id": was["id"], "name": was.get("name") or artist or was["id"]}
-    result["coverage"] = await run_in_threadpool(
-        reader.coverage, result["source"], result["target"], result.get("steps") or 0)
-    if failed is not None and not result.get("steps"):
-        return JSONResponse(status_code=answer.status_code, content={**failed, "coverage": result["coverage"]})
+    result: Dict[str, Any] = {"source": source, "target": target, "steps": len(path), "path": [
+        {"from_artist": step["artist_name"], "to_artist": step["next_artist_name"],
+         "track_id": step.get("track_id", ""), "track_name": step.get("via_track_name", "")} for step in path]}
+    if reader:
+        result["coverage"] = await run_in_threadpool(reader.coverage, source, target, len(path))
+    logger.info(f"route {source['name']} -> {target['name']}: {len(path) or 'none'} "
+                f"({(result.get('coverage') or {}).get('state', '-')}) in {time.monotonic() - started:.1f}s")
+    if not path:
+        return _problem(404, "NO_PATH", "No route found yet", **result)
     return result
-
-
-def _spotify_friends(graph: ArtistGraph, artist_id: str) -> List[str]:
-    """Names of an artist's collaborators that came from Spotify."""
-    i = graph.index_of(artist_id)
-    return [] if i is None else sorted(
-        graph.name(v) for v in graph.neighbors(i) if not musicbrainz.is_musicbrainz_id(graph.artist_id(v)))
-
-
-def _split_middles(graph: ArtistGraph, source_id: str, target_id: str) -> List[str]:
-    """MusicBrainz ids of artists who look like the missing middle: one name next to both ends, under two ids."""
-    sides = []
-    for artist_id in (source_id, target_id):
-        i = graph.index_of(artist_id)
-        sides.append({} if i is None else {graph.artist_id(v): musicbrainz.plain(graph.name(v)) for v in graph.neighbors(i)})
-    names = set(sides[0].values()) & set(sides[1].values())
-    return sorted({a for side in sides for a, name in side.items() if name in names and musicbrainz.is_musicbrainz_id(a)})
-
-
-def _graph_nodes(graph: ArtistGraph, artist_id: str) -> List[str]:
-    """Where a ``mb:`` artist is in the graph.
-
-    Usually under their Spotify id. Most artists have no Spotify link in
-    MusicBrainz, and those are joined to the Spotify artist with their name and
-    a shared collaborator, so look for the name last.
-    """
-    nodes = [i for i in checked.graph_ids(artist_id) if i in graph]
-    if nodes:
-        return nodes
-    name = musicbrainz.plain(checked.name_of(artist_id))
-    same = [v for v in range(len(graph)) if musicbrainz.plain(graph.name(v)) == name]
-    return [graph.artist_id(max(same, key=lambda v: len(list(graph.neighbors(v)))))] if same else []
 
 
 class CheckRequest(BaseModel):
@@ -941,10 +670,7 @@ class CheckRequest(BaseModel):
 @app.post("/api/check", response_model=None)
 @limiter.limit("30/minute")
 async def check_pair(request: Request, body: CheckRequest):
-    """The answer for two artist names from saved songs and MusicBrainz alone.
-
-    Never calls Spotify, so the nightly accuracy check can use it.
-    """
+    """The answer for two artist names, waiting longer than a visitor would. For the accuracy check."""
     reader = checked.reader()
     if not reader:
         raise HTTPException(status_code=503, detail="MusicBrainz reading is off.")
@@ -958,679 +684,11 @@ async def check_pair(request: Request, body: CheckRequest):
     check = await run_in_threadpool(reader.check, *ids)
     if check:
         await run_in_threadpool(check.done.wait, 90.0)
-    _distance_tables.clear()
-    graph = (await _distance_table(ids[1])).graph
-    source, target = [await run_in_threadpool(_graph_nodes, graph, i) for i in ids]
-    best = None
-    for target_id in target:
-        table = await _distance_table(target_id)
-        for source_id in source:
-            path = table.path(source_id)
-            if path and (best is None or len(path) < len(best)):
-                best = path
-    steps = len(best) if best else 0
+    source, target = (_graph_id(i) for i in ids)
+    path = (await _distance_table(target)).path(source) or []
     coverage = await run_in_threadpool(
-        reader.coverage, {"id": ids[0], "name": body.source}, {"id": ids[1], "name": body.target}, steps)
-    return {"steps": steps, "path": best or [], "coverage": coverage}
-
-
-async def _live_search(
-    request: Request,  # FastAPI Request object (required by slowapi)
-    body: ComputeRequest,  # Renamed to avoid conflict
-):
-    """
-    Compute shortest collaboration path between two artists.
-    
-    Returns JSON with path, stats, and metadata.
-    """
-    # Get request ID (with fallback to generated one if middleware didn't set it)
-    request_id = getattr(request.state, "request_id", None)
-    if not request_id:
-        # Fallback: generate one if middleware didn't run
-        request_id = str(uuid.uuid4())
-        request.state.request_id = request_id
-    
-    start_time = time.time()
-    
-    # Extract source/target identifiers for logging (safe - no secrets)
-    source_id_or_name = body.source.id or body.source.name or "unknown"
-    target_id_or_name = body.target.id or body.target.name or "unknown"
-    
-    logger.info(
-        f"[{request_id}] POST /api/compute | source={source_id_or_name} | target={target_id_or_name} | mode={body.mode}"
-    )
-    
-    # Concurrency guard: per-IP and global limits
-    client_ip = get_remote_address(request)
-    semaphore_acquired = False
-    
-    # Check per-IP limit (max 1 concurrent compute per IP)
-    async with _compute_concurrency_lock:
-        if _per_ip_compute_count[client_ip] >= 1:
-            return JSONResponse(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={
-                    "code": "COMPUTE_BUSY",
-                    "message": "Compute in progress—try again soon",
-                    "request_id": request_id,
-                },
-            )
-        
-        # Check global limit by inspecting semaphore value
-        if _global_compute_semaphore is None:
-            # Config not initialized yet, allow the request but log warning
-            logger.warning(f"[{request_id}] Global compute semaphore not initialized, allowing request")
-        elif _global_compute_semaphore._value == 0:
-            # All slots taken - cannot proceed
-            return JSONResponse(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={
-                    "code": "COMPUTE_BUSY",
-                    "message": "Compute in progress—try again soon",
-                    "request_id": request_id,
-                },
-            )
-        
-        # Increment per-IP counter
-        _per_ip_compute_count[client_ip] += 1
-    
-    # Acquire global semaphore (blocking)
-    try:
-        if _global_compute_semaphore is not None:
-            await _global_compute_semaphore.acquire()
-            semaphore_acquired = True
-        
-        # Proceed with compute logic
-    except Exception as guard_error:
-        # If semaphore acquisition fails, decrement per-IP counter and return error
-        async with _compute_concurrency_lock:
-            _per_ip_compute_count[client_ip] -= 1
-            if _per_ip_compute_count[client_ip] == 0:
-                del _per_ip_compute_count[client_ip]
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={
-                "code": "SERVER_ERROR",
-                "message": "Internal server error",
-                "details": f"Failed to acquire compute slot: {str(guard_error)}",
-                "request_id": request_id,
-            },
-        )
-    
-    try:
-        # Validate that at least one of id or name is provided for source
-        if not body.source.id and not body.source.name:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Source artist must have either 'id' or 'name'"
-            )
-        
-        # Validate that at least one of id or name is provided for target
-        if not body.target.id and not body.target.name:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Target artist must have either 'id' or 'name'"
-            )
-        
-        # Resolve source artist
-        if body.source.id:
-            source_id = body.source.id
-            try:
-                source_info = get_artist(source_id)
-                source_name = source_info.get("name") if isinstance(source_info, dict) else source_id
-            except Exception:
-                source_name = source_id
-        else:
-            # Search by name
-            artists = search_artist(body.source.name, limit=1, refresh_cache=False)
-            if not artists:
-                return JSONResponse(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    content={
-                        "code": "NOT_FOUND",
-                        "message": f"No artist found matching {body.source.name!r}",
-                        "details": "Please select an artist from the dropdown suggestions.",
-                        "error": f"No artist found matching {body.source.name!r}",
-                        "error_type": "artist_not_found",
-                        "source": None,
-                        "target": None,
-                        "steps": 0,
-                        "path": [],
-                        "stats": {},
-                    }
-                )
-            source_artist = artists[0]
-            source_name = source_artist.get("name")
-            source_id = source_artist.get("id")
-            
-            if not source_id:
-                return JSONResponse(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    content={
-                        "code": "SERVER_ERROR",
-                        "message": "Invalid artist data",
-                        "details": "Resolved source artist has no id",
-                        "error": "Resolved source artist has no id",
-                        "error_type": "invalid_artist_data",
-                        "source": None,
-                        "target": None,
-                        "steps": 0,
-                        "path": [],
-                        "stats": {},
-                    }
-                )
-        
-        # Resolve target artist
-        if body.target.id:
-            target_id = body.target.id
-            try:
-                target_info = get_artist(target_id)
-                target_name = target_info.get("name") if isinstance(target_info, dict) else target_id
-            except Exception:
-                target_name = target_id
-        else:
-            # Search by name or use default
-            target_name = body.target.name or "Drake"
-            target_id, target_name_resolved = _resolve_target_artist(
-                target_name=target_name,
-                target_id=None,
-                refresh_cache=False,
-            )
-            target_name = target_name_resolved
-        
-        # Apply server-side caps (override client input if necessary)
-        actual_max_depth = min(body.max_depth, MAX_DEPTH_CAP)
-        actual_max_nodes = min(body.max_nodes, MAX_NODES_CAP)
-        actual_max_tracks = min(body.max_tracks, MAX_TRACKS_CAP) if body.max_tracks else None
-        
-        # Validate that server-side caps were not exceeded
-        if body.max_depth > MAX_DEPTH_CAP:
-            duration = time.time() - start_time
-            error_response = {
-                "code": "LIMIT_EXCEEDED",
-                "message": f"max_depth exceeds server limit of {MAX_DEPTH_CAP}",
-                "details": f"Requested: {body.max_depth}, Server cap: {MAX_DEPTH_CAP}",
-                "error": f"max_depth ({body.max_depth}) exceeds server limit ({MAX_DEPTH_CAP})",
-                "error_type": "limit_exceeded",
-                "source": None,
-                "target": None,
-                "steps": 0,
-                "path": [],
-                "stats": {},
-                "request_id": request_id,
-            }
-            logger.warning(f"[{request_id}] LIMIT_EXCEEDED | duration={duration:.3f}s | max_depth={body.max_depth} > {MAX_DEPTH_CAP}")
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content=error_response
-            )
-        
-        if body.max_nodes > MAX_NODES_CAP:
-            duration = time.time() - start_time
-            error_response = {
-                "code": "LIMIT_EXCEEDED",
-                "message": f"max_nodes exceeds server limit of {MAX_NODES_CAP}",
-                "details": f"Requested: {body.max_nodes}, Server cap: {MAX_NODES_CAP}",
-                "error": f"max_nodes ({body.max_nodes}) exceeds server limit ({MAX_NODES_CAP})",
-                "error_type": "limit_exceeded",
-                "source": None,
-                "target": None,
-                "steps": 0,
-                "path": [],
-                "stats": {},
-                "request_id": request_id,
-            }
-            logger.warning(f"[{request_id}] LIMIT_EXCEEDED | duration={duration:.3f}s | max_nodes={body.max_nodes} > {MAX_NODES_CAP}")
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content=error_response
-            )
-        
-        if body.max_tracks and body.max_tracks > MAX_TRACKS_CAP:
-            duration = time.time() - start_time
-            error_response = {
-                "code": "LIMIT_EXCEEDED",
-                "message": f"max_tracks exceeds server limit of {MAX_TRACKS_CAP}",
-                "details": f"Requested: {body.max_tracks}, Server cap: {MAX_TRACKS_CAP}",
-                "error": f"max_tracks ({body.max_tracks}) exceeds server limit ({MAX_TRACKS_CAP})",
-                "error_type": "limit_exceeded",
-                "source": None,
-                "target": None,
-                "steps": 0,
-                "path": [],
-                "stats": {},
-                "request_id": request_id,
-            }
-            logger.warning(f"[{request_id}] LIMIT_EXCEEDED | duration={duration:.3f}s | max_tracks={body.max_tracks} > {MAX_TRACKS_CAP}")
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content=error_response
-            )
-        
-        # Determine search mode
-        use_widen = body.mode == "widen"
-        
-        # Check compute result cache first (using actual capped values)
-        result_store = get_result_store()
-        cached_result = result_store.get_compute_result(
-            source_id=source_id,
-            target_id=target_id,
-            mode=body.mode,
-            max_depth=actual_max_depth,
-            max_nodes=actual_max_nodes,
-            max_tracks=None if use_widen else actual_max_tracks,
-            include_groups=None if use_widen else _normalize_include_groups(
-                body.include_groups or "album,single"
-            ),
-            market=body.market,
-            refine=body.refine,
-            ttl_seconds=cache.SONGS_TTL_SECONDS,
-        )
-        if cached_result is not None:
-            # Return cached result
-            cached_result = await _with_known_route(cached_result)
-            cached_result["request_id"] = request_id
-            duration = time.time() - start_time
-            steps = cached_result.get("steps", 0)
-            logger.info(
-                f"[{request_id}] Cache HIT | duration={duration:.3f}s | source_id={source_id} | target_id={target_id} | steps={steps}"
-            )
-            return cached_result
-        
-        logger.info(f"[{request_id}] Cache MISS | source_id={source_id} | target_id={target_id}")
-        
-        # Fast path: Check if target is a direct neighbor
-        try:
-            if use_widen:
-                include_groups = _normalize_include_groups("album,single")
-                max_tracks = 50
-            else:
-                include_groups = _normalize_include_groups(
-                    body.include_groups or "album,single"
-                )
-                max_tracks = body.max_tracks or 50
-            
-            source_neighbors = get_artist_neighbors(  # read in full; the search below reuses it
-                source_id,
-                max_tracks=FULL_TRACKS,
-                include_groups=FULL_GROUPS,
-                market=body.market,
-                refresh_cache=False,
-            )
-            
-            if target_id in source_neighbors:
-                # Direct connection found!
-                edge_info = source_neighbors[target_id]
-                track_name = edge_info.get("track_name", "")
-                track_id = edge_info.get("track_id", "")
-                
-                path = [
-                    {
-                        "artist_name": source_name,
-                        "via_track_name": track_name,
-                        "next_artist_name": target_name,
-                        "track_id": track_id,
-                    }
-                ]
-                
-                duration = time.time() - start_time
-                reset_stats()
-                api_stats = get_stats()
-                bfs_stats = {"nodes_visited": 2}
-                phases_info = None
-                
-                result = json.loads(_format_json_output(
-                    source_id=source_id,
-                    source_name=source_name,
-                    target_id=target_id,
-                    target_name=target_name,
-                    path=path,
-                    stats=bfs_stats,
-                    api_stats=api_stats,
-                    duration=duration,
-                    phases=phases_info,
-                    enrich_images=True,  # Enable image enrichment for API responses
-                ))
-                # Cache the direct connection result (using actual capped values)
-                result_store.set_compute_result(
-                    source_id=source_id,
-                    target_id=target_id,
-                    mode=body.mode,
-                    max_depth=actual_max_depth,
-                    max_nodes=actual_max_nodes,
-                    max_tracks=actual_max_tracks if actual_max_tracks else max_tracks,
-                    include_groups=include_groups,
-                    market=body.market,
-                    refine=body.refine,
-                    result=result,
-                )
-                return result
-        except SpotifyRateLimited as exc:
-            # Rate limited during fast path check - return error immediately
-            wait_time_str = _format_wait_time(exc.retry_after_seconds)
-            return JSONResponse(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={
-                    "code": "RATE_LIMITED",
-                    "message": f"Rate limited by Spotify. Please try again in {wait_time_str}.",
-                    "details": "Your inputs have been preserved.",
-                    "retry_after_seconds": exc.retry_after_seconds,
-                    "wait_time": wait_time_str,
-                    "error": f"Rate limited by Spotify: {exc}",
-                    "error_type": "rate_limited",
-                    "source": None,
-                    "target": None,
-                    "steps": 0,
-                    "path": [],
-                    "stats": {},
-                }
-            )
-        except SpotifyFetchFailed as exc:
-            # API error during fast path check - return error immediately
-            duration = time.time() - start_time
-            error_response = {
-                "code": "SERVER_ERROR",
-                "message": "Spotify API error",
-                "details": exc.message,
-                "error": f"Spotify API error: {exc.message}",
-                "error_type": "spotify_api_error",
-                "source": None,
-                "target": None,
-                "steps": 0,
-                "path": [],
-                "stats": {},
-                "request_id": request_id,
-            }
-            logger.error(f"[{request_id}] SPOTIFY_ERROR | duration={duration:.3f}s | error={exc.message}")
-            return JSONResponse(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                content=error_response
-            )
-        except Exception:
-            # Other errors - continue with BFS
-            pass
-        
-        # Reset stats before BFS
-        reset_stats()
-        
-        # Run compute in thread pool to avoid blocking the event loop
-        # This allows search and other async operations to run concurrently
-        loop = asyncio.get_event_loop()
-        
-        try:
-            if use_widen:
-                # Progressive widening mode - run in thread pool
-                path, phases_info = await loop.run_in_executor(
-                    None,  # Use default executor
-                    _compute_widening,
-                    source_id,
-                    target_id,
-                    source_name,
-                    target_name,
-                    actual_max_depth,
-                    actual_max_nodes,
-                    body.market,
-                    True,  # json_mode
-                )
-                duration = time.time() - start_time
-                api_stats = get_stats()
-                total_nodes = sum(phase.get("nodes_visited", 0) for phase in phases_info) if phases_info else 0
-                bfs_stats = {"nodes_visited": total_nodes}
-                if path is None:  # not saved, so the next search tries again
-                    return JSONResponse(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        content={
-                            "source": {"id": source_id, "name": source_name, "image_url": None},
-                            "target": {"id": target_id, "name": target_name, "image_url": None},
-                            "steps": 0,
-                            "path": [],
-                            "stats": bfs_stats,
-                            "code": "NO_PATH",
-                            "message": "No route found yet",
-                            "error": "No route found yet",
-                            "error_type": "path_not_found",
-                        },
-                    )
-            else:
-                # Fast mode - run in thread pool
-                include_groups = _normalize_include_groups(
-                    body.include_groups or "album,single"
-                )
-                max_tracks = body.max_tracks or 50
-                
-                path, stats = await loop.run_in_executor(
-                    None,  # Use default executor
-                    shortest_path,
-                    source_id,
-                    target_id,
-                    actual_max_depth,
-                    actual_max_nodes,
-                    actual_max_tracks if actual_max_tracks else max_tracks,
-                    include_groups,
-                    body.market,
-                    None,  # get_neighbors_fn
-                    True,  # full_ends
-                )
-                duration = time.time() - start_time
-                api_stats = get_stats()
-                bfs_stats = stats
-                phases_info = None
-                
-                if path is None:
-                    result = json.loads(_format_json_output(
-                        source_id=source_id,
-                        source_name=source_name,
-                        target_id=target_id,
-                        target_name=target_name,
-                        path=None,
-                        stats=bfs_stats,
-                        api_stats=api_stats,
-                        duration=duration,
-                        phases=phases_info,
-                    ))
-                    # Cache no-path result (using actual capped values)
-                    result_store.set_compute_result(
-                        source_id=source_id,
-                        target_id=target_id,
-                        mode=body.mode,
-                        max_depth=actual_max_depth,
-                        max_nodes=actual_max_nodes,
-                        max_tracks=actual_max_tracks if actual_max_tracks else max_tracks,
-                        include_groups=include_groups,
-                        market=body.market,
-                        refine=body.refine,
-                        result=result,
-                    )
-                    return JSONResponse(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        content={
-                            **result,
-                            "code": "NO_PATH",
-                            "message": "No route found yet",
-                            "error": "No path found between artists",
-                            "error_type": "path_not_found",
-                        }
-                    )
-        except SpotifyRateLimited as exc:
-            wait_time_str = _format_wait_time(exc.retry_after_seconds)
-            return JSONResponse(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={
-                    "code": "RATE_LIMITED",
-                    "message": f"Rate limited by Spotify. Please try again in {wait_time_str}.",
-                    "details": "Your inputs have been preserved.",
-                    "retry_after_seconds": exc.retry_after_seconds,
-                    "wait_time": wait_time_str,
-                    "error": f"Rate limited by Spotify: {exc}",
-                    "error_type": "rate_limited",
-                    "source": None,
-                    "target": None,
-                    "steps": 0,
-                    "path": [],
-                    "stats": {},
-                }
-            )
-        except SpotifyFetchFailed as exc:
-            return JSONResponse(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                content={
-                    "code": "SERVER_ERROR",
-                    "message": "Spotify API error",
-                    "details": exc.message,
-                    "error": f"Spotify API error: {exc.message}",
-                    "error_type": "spotify_api_error",
-                    "source": None,
-                    "target": None,
-                    "steps": 0,
-                    "path": [],
-                    "stats": {},
-                }
-            )
-        
-        # Run subpath refinement if requested (also in thread pool to avoid blocking)
-        refinement_applied = False
-        if body.refine and path:
-            try:
-                original_length = len(path)
-                refined_path, improvement_desc = await loop.run_in_executor(
-                    None,  # Use default executor
-                    refine_path_subpaths,
-                    path,
-                    source_id,
-                    target_id,
-                    actual_max_depth,
-                    actual_max_nodes,
-                    min(400, MAX_TRACKS_CAP),  # Phase 3 max_tracks for refinement, capped
-                    "album,single,appears_on,compilation",  # Phase 3 include_groups
-                    body.market,
-                    8.0,  # time_budget_seconds
-                )
-                
-                if len(refined_path) < original_length:
-                    path = refined_path
-                    refinement_applied = True
-            except Exception:
-                # If refinement fails, continue with original path
-                # Don't fail the whole request due to refinement issues
-                pass
-        
-        # Format and return result with image enrichment
-        result = json.loads(_format_json_output(
-            source_id=source_id,
-            source_name=source_name,
-            target_id=target_id,
-            target_name=target_name,
-            path=path,
-            stats=bfs_stats,
-            api_stats=api_stats,
-            duration=duration,
-            phases=phases_info,
-            enrich_images=True,  # Enable image enrichment for API responses
-        ))
-        
-        # Add refinement info to result if applied
-        if refinement_applied:
-            result["refinement_applied"] = True
-        
-        # Cache the result (using actual capped values)
-        result_store.set_compute_result(
-                        source_id=source_id,
-                        target_id=target_id,
-                        mode=body.mode,
-                        max_depth=actual_max_depth,
-                        max_nodes=actual_max_nodes,
-                        max_tracks=None if use_widen else actual_max_tracks,
-                        include_groups=None if use_widen else _normalize_include_groups(
-                            body.include_groups or "album,single"
-                        ),
-                        market=body.market,
-                        refine=body.refine,
-                        result=result,
-                    )
-        
-        _distance_tables.clear()  # this search may have saved new songs
-        result = await _with_known_route(result)
-        # Add request ID to result
-        result["request_id"] = request_id
-        
-        # Log successful completion
-        duration = time.time() - start_time
-        api_stats = get_stats()
-        api_calls = api_stats.get("api_calls", 0)
-        cache_hits = api_stats.get("cache_hits", 0)
-        steps = result.get("steps", 0)
-        logger.info(
-            f"[{request_id}] SUCCESS | duration={duration:.3f}s | steps={steps} | "
-            f"api_calls={api_calls} | cache_hits={cache_hits} | nodes_visited={result.get('stats', {}).get('nodes_visited', 0)}"
-        )
-        
-        return result
-        
-    except SpotifyRateLimited as exc:
-        wait_time_str = _format_wait_time(exc.retry_after_seconds)
-        return JSONResponse(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            content={
-                "code": "RATE_LIMITED",
-                "message": f"Rate limited by Spotify. Please try again in {wait_time_str}.",
-                "retry_after_seconds": exc.retry_after_seconds,
-                "wait_time": wait_time_str,
-                "error": f"Rate limited by Spotify: {exc}",
-                "error_type": "rate_limited",
-                "source": None,
-                "target": None,
-                "steps": 0,
-                "path": [],
-                "stats": {},
-            }
-        )
-    except SpotifyFetchFailed as exc:
-        return JSONResponse(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            content={
-                "error": f"Spotify API error: {exc.message}",
-                "error_type": "spotify_api_error",
-                "source": None,
-                "target": None,
-                "steps": 0,
-                "path": [],
-                "stats": {},
-            }
-        )
-    except HTTPException:
-        # Re-raise HTTP exceptions
-        raise
-    except Exception as e:
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={
-                "code": "SERVER_ERROR",
-                "message": "Internal server error",
-                "details": str(e),
-                "error": f"Internal server error: {str(e)}",
-                "error_type": "internal_error",
-                "source": None,
-                "target": None,
-                "steps": 0,
-                "path": [],
-                "stats": {},
-            }
-        )
-    finally:
-        # Release concurrency guards
-        # Release global semaphore
-        if semaphore_acquired and _global_compute_semaphore is not None:
-            _global_compute_semaphore.release()
-        
-        # Decrement per-IP counter (use async helper since we're in an async function)
-        async def _cleanup():
-            async with _compute_concurrency_lock:
-                _per_ip_compute_count[client_ip] -= 1
-                if _per_ip_compute_count[client_ip] == 0:
-                    del _per_ip_compute_count[client_ip]
-        
-        # We're already in an async function, so we can use await
-        await _cleanup()
+        reader.coverage, {"id": source, "name": body.source}, {"id": target, "name": body.target}, len(path))
+    return {"steps": len(path), "path": path, "coverage": coverage}
 
 
 def run_api_server(host="127.0.0.1", port=8000, reload=False, env_file=None):

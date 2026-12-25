@@ -7,13 +7,13 @@ describe('ErrorMessage', () => {
   test('renders NOT_FOUND error with correct message and suggestion', () => {
     render(
       <ErrorMessage
-        code="NOT_FOUND"
+        code="ARTIST_NOT_FOUND"
         message="No artist found matching 'Unknown Artist'"
         details="Please select an artist from the dropdown suggestions."
       />
     );
 
-    expect(screen.getByText('Artist Not Found')).toBeInTheDocument();
+    expect(screen.getByText("We couldn't find that artist")).toBeInTheDocument();
     expect(screen.getByText(/No artist found matching/)).toBeInTheDocument();
     expect(screen.getByText(/Please select an artist from the dropdown/)).toBeInTheDocument();
   });
@@ -36,13 +36,13 @@ describe('ErrorMessage', () => {
     render(
       <ErrorMessage
         code="RATE_LIMITED"
-        message="Rate limited by Spotify"
+        message="Rate limit exceeded"
         details="Please try again later. Your inputs have been preserved."
       />
     );
 
     expect(screen.getByText('Rate Limited')).toBeInTheDocument();
-    expect(screen.getByText('Rate limited by Spotify')).toBeInTheDocument();
+    expect(screen.getByText('Rate limit exceeded')).toBeInTheDocument();
     expect(screen.getByText(/Please try again later/)).toBeInTheDocument();
   });
 

@@ -5,80 +5,30 @@
 ![Taylor Swift is 2 songs from Drake: End Game with Future, then Tony Montana](docs/demo.png)
 <sub>Recorded in the app's offline sample-data mode.</sub>
 
-Six Degrees of Drake finds the shortest collaboration chain between any two artists on Spotify, like a Bacon number for music. Every shared track is an edge in a graph, and a bidirectional breadth-first search runs from both artists at once, widening from albums and singles to features and compilations when a path is hard to find. The backend is Python and FastAPI on the Spotify Web API, with a SQLite cache, rate-limit backoff and a concurrency guard. The frontend is Next.js 14, React and TypeScript, tested with pytest, Jest and Playwright.
+Six Degrees of Drake finds the shortest collaboration chain between any two artists, like a Bacon number for music. Every shared song is an edge in a graph, and the shortest chain is a breadth-first search over it. The data comes from [MusicBrainz](https://musicbrainz.org). The backend is Python and FastAPI with SQLite. The frontend is Next.js 14, React and TypeScript, tested with pytest, Jest and Playwright.
 
+If Taylor Swift made a song with Kendrick Lamar, and Kendrick Lamar made one with Drake, then Taylor Swift is **2 songs** from Drake.
 
-## What It Does
-
-`drake-number` finds the shortest path between two music artists by analyzing their collaboration network on Spotify. It builds a graph where artists are connected if they appear together on the same track, then uses a bidirectional breadth-first search (BFS) algorithm to find the shortest collaboration chain.
-
-For example, if Taylor Swift collaborated with Kendrick Lamar on a track, and Kendrick Lamar collaborated with Drake on another track, then the path from Taylor Swift to Drake would be: **Taylor Swift → Kendrick Lamar → Drake** (2 steps).
-
-The tool handles the complexity of fetching artist data, building the collaboration graph, and finding paths efficiently while respecting Spotify's API rate limits and managing a local cache to minimize API calls.
-
-## Why It's Hard
-
-This problem is deceptively challenging for several reasons:
-
-**Graph Explosion**: Popular artists can have hundreds of tracks, each potentially featuring multiple collaborators. A single artist might connect to thousands of other artists, and each of those connects to thousands more. The search space grows exponentially, making exhaustive searches impractical. The tool uses bidirectional BFS to search from both ends simultaneously, dramatically reducing the number of nodes that need to be explored.
-
-**Rate Limits**: Spotify's Web API enforces strict rate limits (typically 300 requests per 30 seconds per app). Fetching tracks for just a few popular artists can easily exhaust this quota. The tool implements intelligent caching, request throttling, automatic retry with exponential backoff, and graceful handling of rate limit responses to maximize efficiency.
-
-**Catalog Completeness**: Not all tracks are available in all markets, remixes and alternate versions may be missing, and some collaborations might only appear on compilation albums or as "appears_on" credits rather than main album tracks. The tool offers a progressive widening search strategy that starts with core albums and singles, then expands to include appears_on tracks and compilations if needed.
-
-## Installation
+## Run it
 
 ```bash
 pip install -e .
+uvicorn drake_number.api:app          # the API, on port 8000. No keys needed.
+cd frontend && npm install && npm run dev   # the site, on port 3000
 ```
 
-## Setup
+`PROVIDER=mock` runs the API on built-in sample data. `SQLITE_PATH` says where to keep what searches find.
 
-Create a `.env` file with your Spotify API credentials:
+## Why it's hard
 
-```
-SPOTIFY_CLIENT_ID=your_client_id
-SPOTIFY_CLIENT_SECRET=your_client_secret
-```
-
-Get your credentials from the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
-
-## Usage
-
-```bash
-# Find path from Taylor Swift to Drake (default target)
-drake-number compute "Taylor Swift"
-
-# Find path between any two artists
-drake-number compute "Taylor Swift" --target "Kendrick Lamar"
-
-# JSON output for programmatic use
-drake-number compute "Taylor Swift" --target "Kendrick Lamar" --json
-
-# Progressive widening for thorough search
-drake-number compute "Aminé" --target "Drake" --widen --max-depth 6
-```
-
-### Search Modes
-
-**Fast Mode (Default)**: Searches albums/singles (50 tracks). Fast, efficient.
-
-**Widen Mode (`--widen`)**: Progressive 3-phase search (50→150→400 tracks, adds appears_on/compilations). More thorough, slower.
-
-### Credentials
-
-Supports primary/secondary Spotify credential profiles via `SPOTIFY_PROFILE` env var:
-- Primary: `SPOTIFY_CLIENT_ID_PRIMARY` / `SPOTIFY_CLIENT_SECRET_PRIMARY` (or legacy `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET`)
-- Secondary: `SPOTIFY_CLIENT_ID_SECONDARY` / `SPOTIFY_CLIENT_SECRET_SECONDARY`
-
-### Limitations
-
-Track availability varies by market. Some collaborations may be missing from Spotify's catalog. Very popular artists may exceed search bounds (`--max-depth` default: 6, `--max-nodes` default: 20,000).
+- **The catalog is huge and the source is slow.** MusicBrainz allows one request a second for the whole site, and a famous artist can have thousands of recordings. Reading everything isn't an option, so each request has to settle as much as possible.
+- **A missing song looks the same as no song.** An answer is only as good as what was read, so the app keeps track of that and says when it isn't sure.
+- **Names are messy.** Miley Cyrus is filed under "MILEY", and many artists share a name.
 
 ## Where the collaborations come from
 
-- **Live searches** read Spotify and save what they find.
-- **[MusicBrainz](https://musicbrainz.org)** fills in the rest. A data file ships with the app (`src/drake_number/data/musicbrainz.json`), so known answers are right from the start. MusicBrainz's core data is CC0.
+- **A data file ships with the app** (`src/drake_number/data/musicbrainz.json`), so most answers are immediate. MusicBrainz's core data is CC0.
+- **Searches fill in the rest.** Picking two artists reads what's needed about them and saves it (`src/drake_number/checked.py`).
 
 The importer (`src/drake_number/musicbrainz.py`) starts from a list of well-known artists and works outward, reading the best-connected artists first. It makes one request a second, counts only recordings with an ISRC (the code labels give commercial releases), and keeps the plainest song for each pair.
 
@@ -90,7 +40,9 @@ python -m drake_number.musicbrainz --minutes 60   # picks up where it left off
 
 ### How sure is an answer?
 
-A route of one or two songs depends only on the two chosen artists, so every search also asks MusicBrainz (`src/drake_number/checked.py`): did these two make a song together, and does anyone have a song with each of them? The second question reads the smaller of the two catalogs, then asks for the other artist's songs with any of those people. Results are saved for two weeks.
+A route of one or two songs depends only on the two chosen artists, so every search asks MusicBrainz: did these two make a song together, and does anyone have a song with each of them? The second question reads the smaller of the two catalogs, then asks for the other artist's songs with any of those people. Results are saved for two weeks. If the two are still far apart or not connected, it reads outward through the people around them.
+
+A search shows the best route it knows within a few seconds. The check carries on in the background, and the page updates itself.
 
 Each answer is then either **checked** or **best so far** ("at most 5 songs"). No route is never reported as final. "Checked" covers what MusicBrainz lists, not songs it has never heard of.
 
@@ -103,11 +55,11 @@ python -m drake_number.answer_key                 # this code, reading MusicBrai
 python -m drake_number.answer_key --url <API URL> # a running site
 ```
 
-`.github/workflows/accuracy.yml` runs 60 of the pairs, in turn, on pull requests that change how answers are found and nightly against the live site. It fails under 90% and lists every miss. It never calls Spotify. When someone finds a wrong answer, add its songs to the file.
+`.github/workflows/accuracy.yml` runs 60 of the pairs, in turn, on pull requests that change how answers are found and nightly against the live site. It fails under 90% and lists every miss. When someone finds a wrong answer, add its songs to the file.
 
 ## The game
 
-The game uses only MusicBrainz data, because Spotify's developer policy doesn't allow games built on theirs. Set `NEXT_PUBLIC_SHOW_GAME=0` when building the frontend to hide it.
+Set `NEXT_PUBLIC_SHOW_GAME=0` when building the frontend to hide it.
 
 The daily puzzle draws from the well-known artists whose full catalogs the importer has read, so the names are recognizable and the links are real.
 
@@ -125,15 +77,15 @@ Logic: `src/drake_number/game.py` (pure, tested with a fake clock in `tests/test
 
 ## Data structures and design decisions
 
-**Shortest paths that are actually shortest.** The search is a *level-synchronous* bidirectional BFS: each round expands one whole level of the smaller frontier, then picks the meeting point with the smallest total distance. The earlier version expanded node by node and stopped at the first meeting, which returned a longer-than-necessary path on 2.6% of 1,209 random test graphs. Now it matches plain BFS on all of them (`tests/test_bfs_shortest.py`). `max_depth` is now enforced as the total path length.
+**Shortest paths that are actually shortest.** The original search, still used by the command-line tool, is a *level-synchronous* bidirectional BFS: each round expands one whole level of the smaller frontier, then picks the meeting point with the smallest total distance. The earlier version expanded node by node and stopped at the first meeting, which returned a longer-than-necessary path on 2.6% of 1,209 random test graphs. Now it matches plain BFS on all of them (`tests/test_bfs_shortest.py`). `max_depth` is now enforced as the total path length.
 
-**A compact in-memory graph** (`src/drake_number/graph.py`). Every collaboration already in the cache can be loaded into memory:
+**A compact in-memory graph** (`src/drake_number/graph.py`). Every collaboration we know is held in memory:
 
-- **Interning:** each 22-character Spotify id is mapped to a dense integer once.
+- **Interning:** each artist's id string is mapped to a dense integer once.
 - **CSR adjacency:** all edges in one flat array sorted by artist, with an offsets array marking each artist's slice (no hash table per artist).
-- **Symmetric edges:** if either artist's cached data shows the collaboration, both directions exist.
+- **Symmetric edges:** if either artist's data shows the collaboration, both directions exist.
 
-**Precomputed Drake numbers.** One single-source BFS from Drake fills `dist[]` and `parent[]` arrays for every cached artist. `GET /api/drake-number/{artist_id}` is then an O(1) read plus an O(d) parent walk for the path, with no Spotify calls. The table rebuilds from the cache every 10 minutes. The trade-off is that it only knows artists the cache has reached, so a miss falls back to the live search.
+**Precomputed Drake numbers.** One single-source BFS from the target fills `dist[]` and `parent[]` arrays for every artist. A distance is then an O(1) read, and the path an O(d) walk up the parents. The tables are rebuilt only when a search finds something new.
 
 Benchmark on a 50,000-artist synthetic network (preferential attachment, ~150K collaborations; `python scripts/bench_graph.py`):
 
@@ -143,15 +95,15 @@ Benchmark on a 50,000-artist synthetic network (preferential attachment, ~150K c
 | Nodes expanded per query | 336 (one-way BFS) | 12 (bidirectional) |
 | Query time | 0.29 ms (live search) | 2.9 µs (precomputed lookup; table built once in 58 ms) |
 
-Against the real API, nodes expanded is the cost that matters: each expansion is several Spotify requests.
+When each expansion is a network request, nodes expanded is the cost that matters.
 
 ## Technical Details
 
-- **Algorithm**: Bidirectional BFS with on-the-fly graph construction
 - **Language**: Python 3.9+
-- **Storage**: SQLite for caching
-- **API**: Spotify Web API
-- **Dependencies**: `requests`, `python-dotenv`
+- **Storage**: SQLite
+- **Data**: MusicBrainz
+
+`drake-number compute "Taylor Swift"` is the original command-line tool. It searches Spotify live with your own API keys, and the site doesn't use it.
 
 ## License
 
@@ -169,7 +121,7 @@ Path finder and the game's results draw **every equally short route** the cache 
 
 ## Browser tests
 
-Playwright plays the game in a real browser, at desktop and phone sizes, against the real API running on mock artist data (`tests/fixtures/mock_data.json`). No Spotify calls.
+Playwright plays the game in a real browser, at desktop and phone sizes, against the real API running on mock artist data (`tests/fixtures/mock_data.json`).
 
 ```bash
 pip install -e .

@@ -4,7 +4,6 @@ from datetime import date
 import pytest
 
 from drake_number import musicbrainz as mb
-from drake_number.graph import load_cached_graph
 from drake_number.storage_memory import MemoryNeighborStore
 
 DRAKE, SZA, WIZKID = "m-drake", "m-sza", "m-wizkid"
@@ -162,22 +161,6 @@ def ship(songs, links):
     mb.shipped.cache_clear()
 
 
-def test_shipped_data_shortens_a_cached_route():
-    """SZA was 3 steps from Drake because the song they made together was missing."""
-    store = MemoryNeighborStore()
-    edge = lambda name: {"neighbor_name": name, "track_name": "t " + name, "track_id": "t" + name}
-    store.set_artist_neighbors(SZA_SPOTIFY, "album", 50, "US", {"kendrick": edge("Kendrick Lamar")})
-    store.set_artist_neighbors("kendrick", "album", 50, "US", {"future": edge("Future")})
-    store.set_artist_neighbors("future", "album", 50, "US", {DRAKE_SPOTIFY: edge("Drake")})
-    assert load_cached_graph(store).bfs_from(DRAKE_SPOTIFY).distance(SZA_SPOTIFY) == 3
-
-    # Drake has two Spotify ids here; the one already in the cache must be used.
-    ship([song("Slime You Out", DRAKE, SZA)], {DRAKE: ["z" * 22, DRAKE_SPOTIFY], SZA: [SZA_SPOTIFY]})
-    table = load_cached_graph(store).bfs_from(DRAKE_SPOTIFY)
-    assert table.distance(SZA_SPOTIFY) == 1
-    assert table.path(SZA_SPOTIFY)[0]["via_track_name"] == "Slime You Out"
-
-
 def test_game_uses_only_musicbrainz_outside_sample_mode(monkeypatch):
     from drake_number import api
 
@@ -185,7 +168,7 @@ def test_game_uses_only_musicbrainz_outside_sample_mode(monkeypatch):
     store.set_artist_neighbors("spotify-only", "album", 50, "US",
                                {"x": {"neighbor_name": "X", "track_name": "T", "track_id": "t"}})
     monkeypatch.setattr(api, "get_neighbor_store", lambda: store)
-    monkeypatch.setattr(api, "get_config", lambda: type("C", (), {"provider": "spotify"})())
+    monkeypatch.setattr(api, "get_config", lambda: type("C", (), {"provider": "musicbrainz"})())
     ship([song("Slime You Out", DRAKE, SZA)], {})
     assert set(api._game_neighbor_maps()) == {"mb:" + DRAKE, "mb:" + SZA}
     assert 0 <= api._track_popularity()("mb:r-Slime You Out") <= 100
