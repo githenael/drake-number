@@ -918,6 +918,21 @@ def _split_middles(graph: ArtistGraph, source_id: str, target_id: str) -> List[s
     return sorted({a for side in sides for a, name in side.items() if name in names and musicbrainz.is_musicbrainz_id(a)})
 
 
+def _graph_nodes(graph: ArtistGraph, artist_id: str) -> List[str]:
+    """Where a ``mb:`` artist is in the graph.
+
+    Usually under their Spotify id. Most artists have no Spotify link in
+    MusicBrainz, and those are joined to the Spotify artist with their name and
+    a shared collaborator, so look for the name last.
+    """
+    nodes = [i for i in checked.graph_ids(artist_id) if i in graph]
+    if nodes:
+        return nodes
+    name = musicbrainz.plain(checked.name_of(artist_id))
+    same = [v for v in range(len(graph)) if musicbrainz.plain(graph.name(v)) == name]
+    return [graph.artist_id(max(same, key=lambda v: len(list(graph.neighbors(v)))))] if same else []
+
+
 class CheckRequest(BaseModel):
     source: str = Field(..., min_length=1, max_length=120)
     target: str = Field(..., min_length=1, max_length=120)
@@ -944,8 +959,8 @@ async def check_pair(request: Request, body: CheckRequest):
     if check:
         await run_in_threadpool(check.done.wait, 90.0)
     _distance_tables.clear()
-    # The graph uses a Spotify id once one is known.
-    source, target = (checked.graph_ids(i) for i in ids)
+    graph = (await _distance_table(ids[1])).graph
+    source, target = [await run_in_threadpool(_graph_nodes, graph, i) for i in ids]
     best = None
     for target_id in target:
         table = await _distance_table(target_id)

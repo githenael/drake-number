@@ -294,6 +294,22 @@ def test_check_endpoint_answers_by_name(turn_on, monkeypatch):
     assert client.post("/api/check", json={"source": "Nobody", "target": "Remi Wolf"}).status_code == 404
 
 
+def test_check_endpoint_finds_artists_known_by_their_spotify_id(turn_on, monkeypatch):
+    """MusicBrainz has no Spotify link for them, and a search has saved them under their Spotify id."""
+    store = MemoryNeighborStore()
+    store.set_artist_neighbors(JOR, "album", 50, "US", {FIKE: edge("Dominic Fike")})
+    store.set_artist_neighbors(FIKE, "album", 50, "US", {REMI: edge("Remi Wolf"), JOR: edge("Jorjiana")})
+    data = mb.Collaborations()
+    data.artists = {m: {"name": n, "spotify": [FIKE] if m == "m-fike" else [], "read": None} for m, n in NAMES.items()}
+    data.pairs = {mb._pair("m-fike", m): {"song": "s", "recording": "r", "artists": 2, "date": ""} for m in ("m-jor", "m-remi")}
+    data.save(mb.DATA_FILE)
+    mb.shipped.cache_clear()
+    turn_on(store=store)
+    monkeypatch.setattr(api.limiter, "enabled", False)
+    body = TestClient(api.app).post("/api/check", json={"source": "Jorjiana", "target": "Remi Wolf"}).json()
+    assert body["steps"] == 2 and body["coverage"]["checked"]
+
+
 def test_no_route_does_not_exit_the_server(monkeypatch):
     monkeypatch.setattr("drake_number.cli.shortest_path", lambda **_: (None, {"nodes_visited": 1}))
     assert _compute_widening("a", "b", "A", "B", 6, 10, json_mode=True)[0] is None

@@ -106,6 +106,21 @@ test('an answer says whether it is settled', async ({ page }) => {
   await expect(page.locator('.coverage')).toContainText('Checked.');
 });
 
+test('one route shows both end names in full', async ({ page }) => {
+  const source = { ...TAYLOR, name: 'Kendrick Lamar' };
+  await mockCompute(page, { ...RESULT, source, path: RESULT.path.map((s, i) => (i ? s : { ...s, from_artist: source.name })) }, { delay: 0 });
+  await pick(page, 'From', 'Taylor Swift');
+  await find(page).click();
+  const line = page.locator('.path-timeline');
+  await expect(line).toBeVisible();
+  const box = (await line.boundingBox())!;
+  const name = (await line.locator('.card-label').first().boundingBox())!;
+  expect(name.x).toBeGreaterThanOrEqual(box.x);
+  if ((page.viewportSize()?.width ?? 0) >= 1000) {
+    expect(await line.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+});
+
 test('a search can be cancelled', async ({ page }) => {
   await mockCompute(page, RESULT, { delay: 3000 });
   await pick(page, 'From', 'Taylor Swift');
