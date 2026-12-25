@@ -33,11 +33,21 @@ jobs:
         with:
           python-version: "3.11"
       - run: sudo apt-get install -y -q lbzip2 && df -h / && nproc && free -g
+      - id: latest
+        run: echo "name=$(curl -fsSL "$EXPORT/LATEST")" >> "$GITHUB_OUTPUT"
+      # The download takes 20 minutes, so a second run on the same export skips it.
+      - id: kept
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/export
+          key: export-${{ steps.latest.outputs.name }}
       # Straight from the download into only the tables we need: the whole export wouldn't fit.
       - name: Download and unpack
+        if: steps.kept.outputs.cache-hit != 'true'
+        env:
+          LATEST: ${{ steps.latest.outputs.name }}
         run: |
           set -o pipefail
-          LATEST=$(curl -fsSL "$EXPORT/LATEST")
           echo "export $LATEST"
           mkdir -p "$RUNNER_TEMP/export"
           curl -fsSL --retry 5 "$EXPORT/$LATEST/mbdump.tar.bz2" | lbzip2 -dc | tar -x -C "$RUNNER_TEMP/export" -f - \
@@ -47,6 +57,11 @@ jobs:
           cp "$RUNNER_TEMP/export/TIMESTAMP" "$RUNNER_TEMP/export/mbdump/"
           ls -la "$RUNNER_TEMP/export/mbdump"; df -h /
           for t in artist recording release release_group medium track url isrc; do echo "$t: $(head -1 "$RUNNER_TEMP/export/mbdump/$t" | cut -c1-200)"; done
+      - if: steps.kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/export
+          key: export-${{ steps.latest.outputs.name }}
       - run: pip install -q -e . && /usr/bin/time -v python -m drake_number.full_data build "$RUNNER_TEMP/export/mbdump" collaborations.zip
       # Right answers, speed and memory. A build that fails this is never published.
       - run: python -m drake_number.full_data check collaborations.zip

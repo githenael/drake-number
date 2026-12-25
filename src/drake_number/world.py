@@ -32,6 +32,9 @@ from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from . import musicbrainz as mb
 
+# How good a match is: a word in another name, a word in their name, another name, their name
+MATCH = (0.05, 0.3, 0.25, 1.0)
+EXACT = 30  # and all of it, not just the start
 SONGS_PER_STEP = 6  # songs drawn on each step of the map
 
 
@@ -89,7 +92,7 @@ class World:
         self._offsets, self._targets = array("I", [0]), array("I")
         self._edge_songs, self._edge_counts = array("I"), array("H")
         self._song_ids, self._songs = b"", Text.of([])
-        self._keys, self._key_artists, self._key_whole = Text.of([]), array("I"), b""
+        self._keys, self._key_artists, self._key_kinds = Text.of([]), array("I"), b""
         self._spotify: Dict[str, int] = {}
         # Found since: artists numbered after the base ones, and extra edges
         self._n = 0
@@ -121,7 +124,7 @@ class World:
             w._offsets, w._targets = numbers("offsets", "I"), numbers("targets", "I")
             w._edge_songs, w._edge_counts = numbers("edge_songs", "I"), numbers("edge_counts", "H")
             w._keys, w._key_artists = text("search_keys"), numbers("search_artists", "I")
-            w._key_whole = z.read("search_whole")
+            w._key_kinds = z.read("search_kinds")
             for line in z.read("spotify").decode().splitlines():
                 sid, i = line.split()
                 w._spotify.setdefault(sid, int(i))
@@ -201,7 +204,7 @@ class World:
         return self._notes[i] if i < self._n else ""
 
     def known(self, i: int) -> int:
-        """How well known: how many times their songs appear on releases."""
+        """How well known someone is (see ``full_data.FAME``)."""
         return self._known[i] if i < self._n else self.degree(i)
 
     # ----- edges -----
@@ -347,26 +350,43 @@ class World:
                 "target": {"id": self.id(r.target), "name": self.name(r.target)}}
 
     # ----- finding an artist by name -----
-    def find_exact(self, text: str) -> List[int]:
-        """Artists who go by exactly this name, or are also known by it."""
-        want = mb.plain(text)
-        out = [i for i, how in self._matches(want) if how == 0]
-        return list(dict.fromkeys(out))
-
     def find(self, text: str, limit: int) -> List[int]:
-        """Artists whose name, other name, or a word in it starts with ``text``. Exact first, then best known."""
+        """Artists for what someone has typed so far, likeliest first. Forgives one wrong letter."""
         want = mb.plain(text)
-        if not want or not any(c.isalnum() for c in want):
+        if not any(c.isalnum() for c in want):
             return []
-        rank: Dict[int, Tuple[int, int]] = {}
-        for i, how in self._matches(want):
-            r = (how, -self.known(i))
-            if i not in rank or r < rank[i]:
-                rank[i] = r
-        return heapq.nsmallest(limit, rank, key=lambda i: (rank[i], i))
+        found = self._score(want) or (self._score_misspelled(want) if len(want) > 4 else {})
+        return heapq.nsmallest(limit, found, key=lambda i: (-found[i], i))
 
-    def _matches(self, want: str) -> Iterable[Tuple[int, int]]:
-        """(artist, 0 exact / 1 name starts with it / 2 a later word does)."""
+    def find_exact(self, text: str) -> List[int]:
+        """Artists who go by exactly this name, or are also known by it, likeliest first."""
+        want = mb.plain(text)
+        found = self._score(want, whole=True)
+        return sorted(found, key=lambda i: (-found[i], i))
+
+    def _score(self, want: str, whole: bool = False) -> Dict[int, float]:
+        """How likely each artist is to be who they mean: how well it matches, times how well known they are."""
+        out: Dict[int, float] = {}
+        for i, match in self._matches(want, whole):
+            score = match * (1 + self.known(i))
+            if score > out.get(i, 0):
+                out[i] = score
+        return out
+
+    def _score_misspelled(self, want: str) -> Dict[int, float]:
+        letters = "abcdefghijklmnopqrstuvwxyz"
+        near = {want[:i] + c + want[i + 1:] for i in range(len(want)) for c in letters}  # one wrong
+        near |= {want[:i] + want[i + 1:] for i in range(len(want))}  # one extra
+        near |= {want[:i] + c + want[i:] for i in range(len(want)) for c in letters}  # one missing
+        near |= {want[:i] + want[i + 1] + want[i] + want[i + 2:] for i in range(len(want) - 1)}  # two swapped
+        out: Dict[int, float] = {}
+        for word in near:
+            for i, score in self._score(word).items():
+                out[i] = max(score, out.get(i, 0))
+        return out
+
+    def _matches(self, want: str, whole: bool = False) -> Iterable[Tuple[int, float]]:
+        """(artist, how good a match) for every name, other name or later word starting with ``want``."""
         raw = want.encode()
         lo, hi = 0, len(self._keys)
         while lo < hi:
@@ -377,13 +397,18 @@ class World:
                 hi = mid
         for k in range(lo, len(self._keys)):
             key = self._keys.raw(k)
-            if not key.startswith(raw):
+            if not key.startswith(raw) or (whole and key != raw):
                 break
-            whole = self._key_whole[k]
-            yield self._key_artists[k], (0 if key == raw else 1) if whole else 2
+            kind = self._key_kinds[k]
+            if kind >= 2 or not whole:
+                yield self._key_artists[k], MATCH[kind] * (EXACT if key == raw and kind >= 2 else 1)
         for j, (_, name) in enumerate(self._new):
             p = mb.plain(name)
-            if p.startswith(want):
-                yield self._n + j, 0 if p == want else 1
+            if p == want:
+                yield self._n + j, MATCH[3] * EXACT
+            elif whole:
+                continue
+            elif p.startswith(want):
+                yield self._n + j, MATCH[3]
             elif len(want) > 2 and any(mb.plain(w).startswith(want) for w in name.split()[1:]):
-                yield self._n + j, 2
+                yield self._n + j, MATCH[1]

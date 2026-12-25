@@ -500,7 +500,7 @@ class Reader:
     def find_by_name(self, name: str, seconds: float) -> Optional[str]:
         """The id for an artist's name: the best known artist who goes by it."""
         w = world()
-        ours = [i for i in w.find(name, 5) if self._goes_by(i, name)]
+        ours = w.find_exact(name)
         if ours and w.complete:
             return w.id(ours[0])
         try:
@@ -516,11 +516,6 @@ class Reader:
         if ours:
             return w.id(max(ours, key=lambda i: (w.known(i), -i)))
         return mb.PREFIX + self._remember(found[0]["id"], found[0]["name"], []) if found else None
-
-    @staticmethod
-    def _goes_by(i: int, name: str) -> bool:
-        w = world()
-        return mb.plain(w.name(i)) == mb.plain(name) or i in w.find_exact(name)
 
     def search(self, text: str, limit: int, seconds: float) -> List[Dict[str, Any]]:
         """Artists matching what someone has typed so far: those we know, then MusicBrainz's own search.

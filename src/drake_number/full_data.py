@@ -25,6 +25,7 @@ from typing import Any, Dict, Iterator, List, Set, Tuple
 from .musicbrainz import MAX_ARTISTS_ON_SONG, VARIOUS_ARTISTS, plain
 
 FORMAT = 1
+FAME = lambda links, people, tracks: 10 * (1 + links) * (1 + people) ** 0.5 * (1 + tracks) ** 0.25
 OFFICIAL = "1"
 PRIMARY = {"1", "2", "3"}  # album, single, EP
 PROPER_SECONDARY = {"2", "7", "9"}  # soundtrack, remix, mixtape/street
@@ -157,24 +158,33 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
         m = re.search(r"open\.spotify\.com/artist/([A-Za-z0-9]{22})", r[2])
         if m:
             pages[r[0]] = m[1]
+    links = array("I", bytes(4 * len(used)))  # pages elsewhere about each artist
     for r in _rows(folder, "l_artist_url", 4):
-        if r[3] in pages and int(r[2]) in index:
-            spotify.append((pages[r[3]], index[int(r[2])]))
+        i = index.get(int(r[2]))
+        if i is not None:
+            links[i] += 1
+            if r[3] in pages:
+                spotify.append((pages[r[3]], i))
     aliases = sorted({(index[int(r[1])], _text(r[2])) for r in _rows(folder, "artist_alias", 3)
                       if int(r[1]) in index and _text(r[2]) != names[int(r[1])][1]})
     stats = {"artists": len(used), "pairs": len(best), "songs": len(song_ids), "aliases": len(aliases),
              "spotify": len(spotify)}
 
+    # How well known an artist is. Tracks alone favour ambient and classical catalogs; artists people
+    # look up have pages about them all over the web, and work with many others.
+    fame = array("I", (min(2**32 - 1, round(FAME(links[i], len(neighbors[i]), known.get(a, 0))))
+                       for i, a in enumerate(used)))
+
     # What people might type: names, other names, and each later word ("fike" finds Dominic Fike)
     typed: Set[Tuple[str, int, int]] = set()
-    for i, name in [(i, names[a][1]) for a, i in index.items()] + aliases:
+    for i, name, own in [(i, names[a][1], 1) for a, i in index.items()] + [(i, name, 0) for i, name in aliases]:
         words = name.split()
         whole = plain(name)
-        typed.add((whole, i, 1))
+        typed.add((whole, i, 2 + own))
         for k in range(1, min(len(words), 6)):
             rest = plain(" ".join(words[k:]))
             if len(rest) > 1 and rest != whole:
-                typed.add((rest, i, 0))
+                typed.add((rest, i, own))
     keys = sorted(typed, key=lambda t: (t[0].encode(), t[1], t[2]))
 
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
@@ -193,7 +203,7 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
         z.writestr("artist_ids", gids(names[a][0] for a in used))
         text("artist_names", [names[a][1] for a in used])
         text("artist_notes", [names[a][2] for a in used])
-        z.writestr("artist_known", array("I", [known.get(a, 0) for a in used]).tobytes())
+        z.writestr("artist_known", fame.tobytes())
         z.writestr("song_ids", gids(songs[r][0] for r in song_ids))
         text("song_names", [songs[r][1] for r in song_ids])
         z.writestr("offsets", offsets.tobytes())
@@ -202,10 +212,40 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
         z.writestr("edge_counts", edge_counts.tobytes())
         text("search_keys", [k for k, _, _ in keys])
         z.writestr("search_artists", array("I", [i for _, i, _ in keys]).tobytes())
-        z.writestr("search_whole", bytes(w for _, _, w in keys))
+        z.writestr("search_kinds", bytes(w for _, _, w in keys))
         z.writestr("spotify", "\n".join(f"{sid} {i}" for sid, i in sorted(spotify)))
+    _compare_fame(used, names, aliases, best, index, links, neighbors, known)
     _log(t0, f"wrote {out.stat().st_size / 1e6:.1f} MB: {stats}")
     return stats
+
+
+def _compare_fame(used, names, aliases, best, index, links, neighbors, known):  # temporary
+    from . import answer_key
+    pairs = [p for p in answer_key.load() if p.songs == 1]
+    want = {plain(n) for p in pairs for n in p[:2]}
+    own, other = {}, {}
+    for i, a in enumerate(used):
+        if plain(names[a][1]) in want:
+            own.setdefault(plain(names[a][1]), set()).add(i)
+    for i, n in aliases:
+        if plain(n) in want:
+            other.setdefault(plain(n), set()).add(i)
+    f = {"tracks": lambda l, g, t: t, "links": lambda l, g, t: l, "people": lambda l, g, t: g,
+         "l*g^.5": lambda l, g, t: (1 + l) * (1 + g) ** .5, "FAME": FAME, "l*g": lambda l, g, t: (1 + l) * (1 + g)}
+    score = lambda fn, i: fn(links[i], len(neighbors[i]), known.get(used[i], 0))
+    adj = [set(x[0] for x in n) for n in neighbors]
+    for name, fn in f.items():
+        for cut in (1, 4, 20, 1e9):
+            def pick(n):
+                c = {i: score(fn, i) / cut for i in other.get(plain(n), ())}
+                c.update({i: score(fn, i) for i in own.get(plain(n), ())})
+                return max(c, key=c.get) if c else None
+            miss = [p for p in pairs if pick(p.target) not in adj[pick(p.source) or 0]]
+            print(f"{name:8} alias/{cut}: {len(pairs) - len(miss)}/{len(pairs)}", [f"{p.source}+{p.target}" for p in miss])
+    for n in sorted(want):
+        c = sorted(own.get(n, set()) | other.get(n, set()), key=lambda i: -score(FAME, i))[:4]
+        if len(c) > 1:
+            print(n, [(names[used[i]][1], names[used[i]][2][:25], links[i], len(neighbors[i]), known.get(used[i], 0)) for i in c])
 
 
 MUST_CONNECT = [("Jordan Ward", "Jorjiana", 4), ("Kendrick Lamar", "Drake", 1), ("Jorjiana", "Remi Wolf", 2)]
@@ -230,7 +270,7 @@ def check(path: Path, floor: float = 0.95) -> bool:
         found = w.find_exact(name) or w.find(name, 1)
         if not found:
             raise RuntimeError(f"{name} isn't here")
-        return max(found, key=w.known)
+        return found[0]
 
     def ask(pair: Any) -> Dict[str, Any]:
         found = w.routes(who(pair.source), who(pair.target))
@@ -262,7 +302,7 @@ def check(path: Path, floor: float = 0.95) -> bool:
         print(f"500 pairs of {group} artists: middle {took[250]:.1f} ms, slowest {took[-1]:.0f} ms, "
               f"{sum(map(bool, steps))} connected, longest {max(steps)} songs")
     t = time.perf_counter()
-    for text in ("d", "dr", "drake", "jordan w", "the", "raven lenae"):
+    for text in ("d", "dr", "drake", "sm", "clair", "miley cyrus", "jt", "dave", "jordan w", "the", "raven lenae"):
         t = time.perf_counter()
         names = [w.name(i) for i in w.find(text, 6)]
         print(f"typing {text!r}: {(time.perf_counter() - t) * 1000:.0f} ms, {names}")
