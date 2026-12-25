@@ -17,6 +17,7 @@ import json
 import re
 import sys
 import time
+import unicodedata
 import zipfile
 from array import array
 from pathlib import Path
@@ -27,6 +28,7 @@ from .musicbrainz import MAX_ARTISTS_ON_SONG, VARIOUS_ARTISTS, plain
 FORMAT = 1
 FAME = lambda links, people: 10 * (1 + links) ** 2 * (1 + people) ** 0.25
 STRENGTH_UNIT = 100  # a song by just the two of them
+TWO_SONGS = re.compile(r"\w\W*\s[xX×]\s\W*\w")
 OFFICIAL = "1"
 PRIMARY = {"1", "2", "3"}  # album, single, EP
 PROPER_SECONDARY = {"2", "7", "9"}  # soundtrack, remix, mixtape/street
@@ -43,6 +45,20 @@ def _rows(folder: Path, table: str, columns: int) -> Iterator[List[str]]:
     with open(folder / table, encoding="utf-8", newline="\n") as f:
         for line in f:
             yield line.rstrip("\n").split("\t", columns)
+
+
+def _mashups(folder: Path) -> Set[int]:
+    """Recordings made by mixing other recordings together. Their artists never met."""
+    if not (folder / "l_recording_recording").exists():
+        return set()
+    kinds = {r[0] for r in _rows(folder, "link_type", 8) if "mash" in r[6].lower()}
+    links = {r[0] for r in _rows(folder, "link", 2) if r[1] in kinds}
+    return {int(r[2]) for r in _rows(folder, "l_recording_recording", 4) if r[1] in links}  # r[3] is what it's made of
+
+
+def _latin(name: str) -> bool:
+    letters = [c for c in name if c.isalpha()]
+    return not letters or any("LATIN" in unicodedata.name(c, "") for c in letters)
 
 
 def _log(started: float, message: str) -> None:
@@ -75,13 +91,18 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
               if 2 <= len(p) <= MAX_ARTISTS_ON_SONG and not skip.intersection(p)}
     _log(t0, f"{len(people):,} credits, {len(shared):,} shared")
 
+    mashups = _mashups(folder)
+    _log(t0, f"{len(mashups):,} recordings listed as mashups")
+
     # Songs with a shared credit
     recordings = 0
     songs: Dict[int, Tuple[str, str, int]] = {}
     for r in _rows(folder, "recording", 9):
         rid, credit = int(r[0]), int(r[3])
         recordings += 1
-        if credit in shared and r[8] != "t" and " / " not in r[2]:  # not a video or a DJ medley
+        # Not a video, a DJ medley, or "Skyfall X Mask Off"
+        if credit in shared and r[8] != "t" and " / " not in r[2] and not TWO_SONGS.search(r[2]) \
+                and rid not in mashups:
             songs[rid] = (r[1], _text(r[2]), credit)
     _log(t0, f"{recordings:,} recordings, {len(songs):,} shared songs")
 
@@ -92,23 +113,30 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
     secondary: Dict[str, Set[str]] = {}
     for r in _rows(folder, "release_group_secondary_type_join", 2):
         secondary.setdefault(r[0], set()).add(r[1])
-    groups = {r[0] for r in _rows(folder, "release_group", 5)
+    groups = {r[0]: secondary.get(r[0], set()) for r in _rows(folder, "release_group", 5)
               if r[4] in PRIMARY and secondary.get(r[0], set()) <= PROPER_SECONDARY}
-    releases = {int(r[0]) for r in _rows(folder, "release", 6) if r[5] == OFFICIAL and r[4] in groups}
-    media = {int(r[0]) for r in _rows(folder, "medium", 2) if int(r[1]) in releases}
+    releases = {int(r[0]): r[4] for r in _rows(folder, "release", 6) if r[5] == OFFICIAL and r[4] in groups}
+    media = {int(r[0]): int(r[1]) for r in _rows(folder, "medium", 2) if int(r[1]) in releases}
     _log(t0, f"{len(releases):,} proper releases")
 
     # Each time a song is on a release is a sign of how well known it is
     tracks: Dict[int, int] = {}
     official: Set[int] = set()
+    on: Dict[int, Set[str]] = {}  # songs without an ISRC -> release groups
+    mixed: Dict[str, Set[int]] = {}  # release group -> mashups on it
     for r in _rows(folder, "track", 4):
         rid = int(r[2])
         if rid in songs:
             tracks[rid] = tracks.get(rid, 0) + 1
             if int(r[3]) in media:
                 official.add(rid)
+                if rid not in coded:
+                    on.setdefault(rid, set()).add(releases[media[int(r[3])]])
+        elif rid in mashups and int(r[3]) in media:
+            mixed.setdefault(releases[media[int(r[3])]], set()).add(rid)
     _log(t0, f"{len(official):,} shared songs on proper releases")
 
+    _explain(songs, shared, names, coded, official, on, mixed, groups, tracks)
     # The plainest, best known song for each pair, and how closely they've worked together
     best: Dict[Tuple[int, int], Tuple[tuple, int]] = {}
     # A song by two people says more about them than one of six, where some may only be credited
@@ -146,6 +174,7 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
         offsets.append(len(targets))
 
     spotify: List[Tuple[str, int]] = []
+    renamed: List[Tuple[int, str]] = []
     pages = {}
     for r in _rows(folder, "url", 3):
         m = re.search(r"open\.spotify\.com/artist/([A-Za-z0-9]{22})", r[2])
@@ -158,8 +187,15 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
             links[i] += 1
             if r[3] in pages:
                 spotify.append((pages[r[3]], i))
+    # Show ሙላቱ አስታጥቄ as "Mulatu Astatke", the name English speakers look for. The original still finds him.
+    for r in _rows(folder, "artist_alias", 15):
+        a = int(r[1])
+        if a in index and r[3].startswith("en") and r[14] == "t" and not _latin(names[a][1]) and _latin(_text(r[2])):
+            gid, original, note = names[a]
+            names[a] = (gid, _text(r[2]), f"{original}, {note}" if note else original)
+            renamed.append((index[a], original))
     aliases = sorted({(index[int(r[1])], _text(r[2])) for r in _rows(folder, "artist_alias", 3)
-                      if int(r[1]) in index and _text(r[2]) != names[int(r[1])][1]})
+                      if int(r[1]) in index and _text(r[2]) != names[int(r[1])][1]} | set(renamed))
     stats = {"artists": len(used), "pairs": len(best), "songs": len(song_ids), "aliases": len(aliases),
              "spotify": len(spotify)}
 
@@ -211,6 +247,40 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
         z.writestr("spotify_artists", array("I", [i for _, i in spotify]).tobytes())
     _log(t0, f"wrote {out.stat().st_size / 1e6:.1f} MB: {stats}")
     return stats
+
+
+def _explain(songs, shared, names, coded, official, on, mixed, groups, tracks):  # temporary
+    from collections import Counter
+    mash_groups = {g for g, m in mixed.items() if len(m) >= 2}
+    print("mashup groups", len(mash_groups))
+    kind = {}
+    for rid in official - coded:
+        gs = on.get(rid, set())
+        kind[rid] = ("mashgroup" if gs <= mash_groups else "plain" if any(not groups[g] - {"2"} for g in gs)
+                     else "mixtape" if any("9" in groups[g] for g in gs) else "remix")
+    for rid in coded & set(songs):
+        kind[rid] = "isrc"
+    pairs = {}
+    for rid, k in kind.items():
+        who = sorted(shared[songs[rid][2]])
+        for i, a in enumerate(who):
+            for b in who[i + 1:]:
+                pairs.setdefault((a, b), {}).setdefault(k, rid)
+    print("songs", Counter(kind.values()), "pairs by only kind", Counter(tuple(sorted(v)) for v in pairs.values()).most_common(15))
+    deg = Counter(a for p in pairs for a in p)
+    by = {}
+    for n in ("Radiohead", "JAŸ-Z", "Adele", "Future", "Aphex Twin", "Ye", "Yo‐Yo Ma", "Little Dragon", "Pink Floyd", "2Pac", "Lil Wayne", "Drake"):
+        by[n] = max((a for a in names if names[a][1] == n), key=lambda a: deg[a], default=None)
+    for x, y in (("Radiohead", "JAŸ-Z"), ("Adele", "Future"), ("Aphex Twin", "Ye"), ("Yo‐Yo Ma", "Little Dragon"), ("Pink Floyd", "2Pac")):
+        p = tuple(sorted((by[x], by[y]))) if by[x] and by[y] else None
+        print(x, y, {k: (songs[r][1], [names[a][1] for a in shared[songs[r][2]]]) for k, r in pairs.get(p, {}).items()})
+    famous = {a for a, _ in deg.most_common(1500)}
+    for k in ("mashgroup", "remix", "mixtape", "plain"):
+        only = [(p, v[k]) for p, v in pairs.items() if set(v) == {k} and set(p) <= famous]
+        only.sort(key=lambda x: -tracks.get(x[1], 0))
+        print(f"\n== only {k}: {len(only)} famous pairs")
+        for p, r in only[:12] + only[12::max(1, len(only) // 45)]:
+            print("  ", " + ".join(names[a][1] for a in p), "|", songs[r][1], "|", len(shared[songs[r][2]]), "|", tracks.get(r))
 
 
 MUST_CONNECT = [("Jordan Ward", "Jorjiana", 4), ("Kendrick Lamar", "Drake", 1), ("Jorjiana", "Remi Wolf", 2)]

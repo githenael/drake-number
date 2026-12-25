@@ -40,7 +40,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/export
-          key: export-${{ steps.latest.outputs.name }}
+          key: export2-${{ steps.latest.outputs.name }}
       # Straight from the download into only the tables we need: the whole export wouldn't fit.
       - name: Download and unpack
         if: steps.kept.outputs.cache-hit != 'true'
@@ -53,15 +53,15 @@ jobs:
           curl -fsSL --retry 5 "$EXPORT/$LATEST/mbdump.tar.bz2" | lbzip2 -dc | tar -x -C "$RUNNER_TEMP/export" -f - \
             TIMESTAMP COPYING mbdump/artist mbdump/artist_credit_name mbdump/artist_alias mbdump/recording mbdump/isrc \
             mbdump/release mbdump/release_group mbdump/release_group_secondary_type_join mbdump/medium mbdump/track \
-            mbdump/url mbdump/l_artist_url
+            mbdump/url mbdump/l_artist_url mbdump/l_recording_recording mbdump/link mbdump/link_type
           cp "$RUNNER_TEMP/export/TIMESTAMP" "$RUNNER_TEMP/export/mbdump/"
           ls -la "$RUNNER_TEMP/export/mbdump"; df -h /
-          for t in artist recording release release_group medium track url isrc; do echo "$t: $(head -1 "$RUNNER_TEMP/export/mbdump/$t" | cut -c1-200)"; done
+          for t in artist_alias l_recording_recording link link_type artist recording release release_group medium track url isrc; do echo "$t: $(head -1 "$RUNNER_TEMP/export/mbdump/$t" | cut -c1-200)"; done
       - if: steps.kept.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/export
-          key: export-${{ steps.latest.outputs.name }}
+          key: export2-${{ steps.latest.outputs.name }}
       - run: pip install -q -e . && /usr/bin/time -v python -m drake_number.full_data build "$RUNNER_TEMP/export/mbdump" collaborations.zip
       # Right answers, speed and memory. A build that fails this is never published.
       - run: python -m drake_number.full_data check collaborations.zip
