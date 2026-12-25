@@ -179,7 +179,7 @@ export default function PathViewer({ result, isLoading = false }: PathViewerProp
           Path Found ({result.steps} step{result.steps !== 1 ? 's' : ''})
         </h3>
         {(result as { shorter_route_from_cache?: boolean }).shorter_route_from_cache && (
-          <p className="path-note">Shorter than a fresh search found: game players discovered this route.</p>
+          <p className="path-note">Shorter than Spotify alone gave us: this route uses songs we already had.</p>
         )}
       </div>
 
