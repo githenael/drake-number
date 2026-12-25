@@ -82,7 +82,7 @@ def current() -> mb.Collaborations:
     global _current
     base = mb.shipped()
     with _lock:
-        stamp = (cache._db_path(), id(base), _version)
+        stamp = (cache._db_path(), base, _version)  # base itself: an id() can be reused
         if _current[0] == stamp and _current[1] is not None:
             return _current[1]
     data = mb.Collaborations()
