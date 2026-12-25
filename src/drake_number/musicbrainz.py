@@ -19,6 +19,7 @@ import argparse
 import json
 import re
 import time
+import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from datetime import date, timedelta
@@ -97,17 +98,20 @@ class Collaborations:
             count[b] += 1
         return count
 
-    def neighbor_maps(self, known_ids: Iterable[str] = ()) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    def neighbor_maps(self, known_ids: Iterable[str] = (), same: Optional[Dict[str, str]] = None) -> Dict[str, Dict[str, Dict[str, Any]]]:
         """The same shape the Spotify cache uses, so both can go into one graph.
 
         Artists are keyed by Spotify id when we know it. Some have several; one
         that is already in ``known_ids`` wins, so the two sources line up.
+        ``same`` gives ids for artists MusicBrainz has no Spotify link for.
         """
         known = set(known_ids)
+        same = same or {}
 
         def node(mbid: str) -> str:
             spotify = self.artists[mbid]["spotify"]
-            return next((s for s in spotify if s in known), spotify[0] if spotify else PREFIX + mbid)
+            return next((s for s in spotify if s in known),
+                        spotify[0] if spotify else same.get(mbid, PREFIX + mbid))
 
         key = {mbid: node(mbid) for mbid in self.artists}
         maps: Dict[str, Dict[str, Dict[str, Any]]] = {}
@@ -155,8 +159,9 @@ class Collaborations:
 
 
 def plain(name: str) -> str:
-    """A name without case, spaces or punctuation. MusicBrainz uses typographic hyphens and quotes."""
-    return re.sub(r"[\W_]+", "", name.casefold()) or name
+    """A name without case, accents, spaces or punctuation: MusicBrainz writes JAY-Z as "JAŸ‐Z"."""
+    letters = "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if not unicodedata.combining(c))
+    return re.sub(r"[\W_]+", "", letters) or name
 
 
 def seed_names(path: Path = SEED_FILE) -> List[str]:
@@ -174,35 +179,68 @@ def shipped() -> Collaborations:
     return Collaborations.load(DATA_FILE)
 
 
-def add_to(neighbor_maps: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-    """Add the shipped collaborations to maps from the cache, which keep priority."""
+def add_to(neighbor_maps: Dict[str, Dict[str, Any]], data: Optional[Collaborations] = None) -> Dict[str, Dict[str, Any]]:
+    """Add MusicBrainz collaborations to maps from the cache, which keep priority."""
+    data = shipped() if data is None else data
     known = set(neighbor_maps)
     for neighbors in neighbor_maps.values():
         known.update(neighbors)
-    for artist, neighbors in shipped().neighbor_maps(known).items():
+    for artist, neighbors in data.neighbor_maps(known, _same_artists(neighbor_maps, data, known)).items():
         mine = neighbor_maps.setdefault(artist, {})
         for other, info in neighbors.items():
             mine.setdefault(other, info)
     return neighbor_maps
 
 
+def _same_artists(cached: Dict[str, Dict[str, Any]], data: Collaborations, known: Set[str]) -> Dict[str, str]:
+    """Match artists without a Spotify link to the cached artist they are.
+
+    Otherwise one person is two dots on the map, and routes through them break.
+    A name alone isn't enough (there are many Khalids): they must also share a
+    collaborator, and only one cached artist may fit.
+    """
+    friends: Dict[str, Set[str]] = {}
+    named: Dict[str, Set[str]] = {}
+    for artist, neighbors in cached.items():
+        for other, info in neighbors.items():
+            friends.setdefault(artist, set()).add(other)
+            friends.setdefault(other, set()).add(artist)
+            if not is_musicbrainz_id(other):
+                named.setdefault(plain(info.get("neighbor_name") or other), set()).add(other)
+    unlinked = {m for m, a in data.artists.items() if not a["spotify"] and plain(a["name"]) in named}
+    theirs: Dict[str, Set[str]] = {m: set() for m in unlinked}
+    for pair in data.pairs:
+        for me, other in (pair, pair[::-1]):
+            if me in unlinked:
+                theirs[me].update(s for s in data.artists[other]["spotify"] if s in known)
+    taken = {s for a in data.artists.values() for s in a["spotify"]}
+    same: Dict[str, str] = {}
+    for mbid in unlinked:
+        fits = [s for s in named[plain(data.artists[mbid]["name"])] - taken if friends[s] & theirs[mbid]]
+        if len(fits) == 1:
+            same[mbid] = fits[0]
+    return same
+
+
 # ----- reading MusicBrainz ----------------------------------------------------
 class Client:
     """One request a second, with patience when the server is busy."""
 
-    def __init__(self, get: Optional[Callable[..., Any]] = None, sleep=time.sleep, clock=time.monotonic):
+    def __init__(self, get: Optional[Callable[..., Any]] = None, sleep=time.sleep, clock=time.monotonic,
+                 attempts: int = 8):
         if get is None:
             import requests
 
             get = requests.get
         self._get, self._sleep, self._clock = get, sleep, clock
         self._last = float("-inf")
+        self._attempts = attempts
         self.requests = 0
 
     def fetch(self, path: str, **params: Any) -> Optional[Dict[str, Any]]:
         """The decoded reply, or None if MusicBrainz has no such thing."""
         problem = ""
-        for attempt in range(8):
+        for attempt in range(self._attempts):
             pause = min(60, 2 ** (attempt + 1))
             wait = 1.1 - (self._clock() - self._last)
             if wait > 0:
@@ -219,8 +257,10 @@ class Client:
                     return None
                 if reply.status_code == 200:
                     return reply.json()
-                problem = f"HTTP {reply.status_code}"
-                if reply.status_code not in (429, 500, 502, 503, 504):
+                problem = f"HTTP {reply.status_code} {getattr(reply, 'text', '')[:200]}".strip()
+                # Its search now and then answers 400 to a query that works a moment later.
+                if reply.status_code not in (400, 429, 500, 502, 503, 504) or (
+                        reply.status_code == 400 and (attempt >= 2 or "at most" in problem)):
                     break
                 asked = str(getattr(reply, "headers", {}).get("Retry-After", ""))
                 if asked.isdigit():
@@ -239,13 +279,30 @@ def spotify_ids(artist: Dict[str, Any]) -> List[str]:
     return found
 
 
-def credited_artists(recording: Dict[str, Any]) -> List[Tuple[str, str]]:
+# Kinds of release that mean a song properly came out. Not DJ mixes, live albums or compilations.
+_PROPER = {"Mixtape/Street", "Soundtrack", "Remix"}
+
+
+def officially_released(recording: Dict[str, Any]) -> bool:
+    """Whether a song is on an official album, single or EP. New releases often have no ISRC listed yet."""
+    for release in recording.get("releases") or []:
+        group = release.get("release-group") or {}
+        if (release.get("status") == "Official" and group.get("primary-type") in ("Album", "Single", "EP")
+                and set(group.get("secondary-types") or []) <= _PROPER):
+            return True
+    return False
+
+
+def credited_artists(recording: Dict[str, Any], *, isrc_only: bool = True) -> List[Tuple[str, str]]:
     """(mbid, name) for everyone credited on a released song, or [] if it doesn't count.
 
     An ISRC is the code labels give a commercial recording. Requiring one leaves
-    out most bootlegs, fan mashups and radio rips.
+    out most bootlegs, fan mashups and radio rips. With ``isrc_only`` off, being
+    on an official release counts too.
     """
-    if recording.get("video") or not recording.get("isrcs"):
+    if recording.get("video"):
+        return []
+    if not recording.get("isrcs") and (isrc_only or not officially_released(recording)):
         return []
     if " / " in recording.get("title", ""):
         return []  # nearly always a DJ medley, whose artists never worked together
@@ -271,10 +328,11 @@ def _better(new: Dict[str, Any], old: Optional[Dict[str, Any]]) -> bool:
 
 class Crawler:
     def __init__(self, data: Collaborations, client: Client, *, max_pages: int = 50,
-                 today: Optional[date] = None, refresh_days: int = 120):
+                 today: Optional[date] = None, refresh_days: int = 120, isrc_only: bool = True):
         self.data, self.client, self.max_pages = data, client, max_pages
         self.today = today or date.today()
         self.refresh_days = refresh_days
+        self.isrc_only = isrc_only
         self.failed: Set[str] = set()
 
     def find_seed(self, name: str) -> Optional[str]:
@@ -326,7 +384,7 @@ class Crawler:
         return count
 
     def add_song(self, recording: Dict[str, Any]) -> None:
-        people = credited_artists(recording)
+        people = credited_artists(recording, isrc_only=self.isrc_only)
         song = {
             "song": recording["title"], "recording": recording["id"],
             "artists": len(people), "date": recording.get("first-release-date") or "",

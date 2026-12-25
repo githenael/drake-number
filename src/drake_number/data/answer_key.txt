@@ -1,0 +1,138 @@
+# Songs two artists definitely made together, one per line: artist | artist | song.
+# Written from general knowledge, not from our own data, so it can catch our mistakes.
+# Pairs one song apart come straight from the list; pairs two songs apart are worked
+# out from it (two artists who each have a song with the same third artist).
+# When someone finds a wrong answer, add the songs here so it can't come back.
+
+# reported by users
+Jorjiana | Dominic Fike | CITY OF STEEL
+Remi Wolf | Dominic Fike | Photo ID
+Jorjiana | GloRilla | ILBB2
+
+# recent
+Ravyn Lenae | Dominic Fike | Reputation
+JENNIE | Dominic Fike | Love Hangover
+Kendrick Lamar | SZA | luther
+GloRilla | Megan Thee Stallion | Wanna Be
+Tyler, the Creator | GloRilla | Sticky
+Doechii | JT | Alter Ego
+Billie Eilish | Charli xcx | Guess
+Lady Gaga | Bruno Mars | Die With a Smile
+ROSÉ | Bruno Mars | APT.
+Tems | J. Cole | Free Fall
+Wizkid | Brent Faiyaz | Piece of My Heart
+Asake | Travis Scott | Active
+Tyla | Gunna | Jump
+Ayra Starr | Giveon | Last Heartbreak Song
+ROSALÍA | Björk | Berghain
+Post Malone | Morgan Wallen | I Had Some Help
+Taylor Swift | Post Malone | Fortnight
+Beyoncé | Miley Cyrus | II MOST WANTED
+Kaytranada | Childish Gambino | Witchy
+Kaytranada | PinkPantheress | Snap My Finger
+Justice | Tame Impala | Neverender
+
+# African pop and dance
+Rema | Selena Gomez | Calm Down
+Burna Boy | 21 Savage | Sittin' on Top of the World
+Burna Boy | Ed Sheeran | For My Hand
+Wizkid | Tems | Essence
+Drake | Wizkid | One Dance
+Davido | Musa Keys | UNAVAILABLE
+Asake | Olamide | Omo Ope
+Omah Lay | Justin Bieber | attention
+Black Coffee | David Guetta | Drive
+Black Coffee | Msaki | Wish You Were Here
+
+# rap and R&B
+Drake | 21 Savage | Rich Flex
+Drake | J. Cole | First Person Shooter
+Drake | Rihanna | Too Good
+Lil Baby | Drake | Yes Indeed
+Lil Baby | Gunna | Drip Too Hard
+Gunna | Future | pushin P
+Bad Bunny | Drake | MÍA
+Chris Brown | Drake | No Guidance
+H.E.R. | Chris Brown | Come Through
+Daniel Caesar | H.E.R. | Best Part
+Justin Bieber | Daniel Caesar | Peaches
+SZA | Doja Cat | Kiss Me More
+Doja Cat | The Weeknd | You Right
+SZA | Phoebe Bridgers | Ghost in the Machine
+SZA | Don Toliver | Used
+SZA | Kali Uchis | fue mejor
+Tyler, the Creator | Kali Uchis | See You Again
+Kaytranada | Kali Uchis | 10%
+Snoh Aalegra | Tyler, the Creator | In the Moment
+Thundercat | Tame Impala | No More Lies
+Thundercat | Kendrick Lamar | Walk on By
+Anderson .Paak | Kendrick Lamar | Tints
+Mac Miller | Anderson .Paak | Dang!
+Mac Miller | Ariana Grande | The Way
+Steve Lacy | Fousheé | Sunshine
+Lil Nas X | Jack Harlow | INDUSTRY BABY
+Lil Nas X | Billy Ray Cyrus | Old Town Road
+Post Malone | Swae Lee | Sunflower
+slowthai | Dominic Fike | terms
+slowthai | Denzel Curry | terms
+Skepta | A$AP Rocky | Praise the Lord (Da Shine)
+Central Cee | Dave | Sprinter
+Central Cee | 21 Savage | GBP
+Jay-Z | Alicia Keys | Empire State of Mind
+Beyoncé | Jay-Z | Crazy in Love
+Usher | Alicia Keys | My Boo
+Eminem | Rihanna | Love the Way You Lie
+Eminem | Dido | Stan
+OutKast | Killer Mike | The Whole World
+Kid Cudi | MGMT | Pursuit of Happiness
+Frank Ocean | Earl Sweatshirt | Super Rich Kids
+James Blake | ROSALÍA | Barefoot in the Park
+James Blake | Travis Scott | Mile High
+
+# pop
+Halsey | Dominic Fike | Dominic's Interlude
+The Chainsmokers | Halsey | Closer
+BTS | Halsey | Boy With Luv
+Coldplay | BTS | My Universe
+Coldplay | Selena Gomez | Let Somebody Go
+BLACKPINK | Selena Gomez | Ice Cream
+Kygo | Selena Gomez | It Ain't Me
+Billie Eilish | Khalid | lovely
+Billie Eilish | ROSALÍA | Lo vas a olvidar
+Khalid | Normani | Love Lies
+Ariana Grande | Nicki Minaj | Side to Side
+Ariana Grande | The Weeknd | Love Me Harder
+Taylor Swift | Bon Iver | exile
+Taylor Swift | Phoebe Bridgers | Nothing New
+Elton John | Dua Lipa | Cold Heart
+Dua Lipa | DaBaby | Levitating
+RAYE | 070 Shake | Escapism.
+Ed Sheeran | Stormzy | Take Me Back to London
+Zedd | Maren Morris | The Middle
+Nelly Furtado | Timbaland | Promiscuous
+Santana | Rob Thomas | Smooth
+Queen | David Bowie | Under Pressure
+Tony Bennett | Lady Gaga | Cheek to Cheek
+
+# dance and electronic
+Skrillex | Fred again.. | Rumble
+Fred again.. | Baby Keem | leavemealone
+PinkPantheress | Ice Spice | Boy's a liar Pt. 2
+Disclosure | Sam Smith | Latch
+Daft Punk | Pharrell Williams | Get Lucky
+The Weeknd | Daft Punk | Starboy
+Mark Ronson | Bruno Mars | Uptown Funk
+Mark Ronson | Amy Winehouse | Valerie
+Calvin Harris | Frank Ocean | Slide
+Calvin Harris | Dua Lipa | One Kiss
+Calvin Harris | Rihanna | We Found Love
+Major Lazer | DJ Snake | Lean On
+Gorillaz | De La Soul | Feel Good Inc.
+Gorillaz | Bad Bunny | Tormenta
+
+# Latin
+KAROL G | Shakira | TQG
+KAROL G | Peso Pluma | QLONA
+Eslabon Armado | Peso Pluma | Ella Baila Sola
+Cardi B | Bad Bunny | I Like It
+J Balvin | Willy William | Mi Gente

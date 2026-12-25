@@ -1,0 +1,47 @@
+name: Accuracy check
+
+# Scores the site against songs we know exist (data/answer_key.txt).
+# Uses MusicBrainz and saved songs only, never Spotify.
+# - Pull requests that change how answers are found: this branch's code.
+#   60 pairs in turn, half of them two songs apart. MusicBrainz
+#   is slow to answer, and all 200 took over two hours.
+# - Every night: the live site, the same way.
+on:
+  pull_request:
+    paths:
+      - src/drake_number/answer_key.py
+      - src/drake_number/checked.py
+      - src/drake_number/graph.py
+      - src/drake_number/musicbrainz.py
+      - src/drake_number/data/**
+      - .github/workflows/accuracy.yml
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: accuracy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  score:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PYTHONPATH: src
+      SQLITE_PATH: ${{ github.workspace }}/.accuracy/reads.sqlite
+      LIVE: ${{ github.event_name != 'pull_request' && 'https://drake-number-production.up.railway.app' || '' }}
+      FLOOR: "0.9"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e .
+      - run: mkdir -p .accuracy
+      - run: python -m drake_number.answer_key ${LIVE:+--url "$LIVE"} --sample 60 --floor "$FLOOR" --report .accuracy/report.md
+      - if: always()
+        run: cat .accuracy/report.md >> "$GITHUB_STEP_SUMMARY" || true

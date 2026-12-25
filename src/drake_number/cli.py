@@ -533,7 +533,7 @@ def _compute_widening(
     max_nodes: int,
     market: str = "US",
     json_mode: bool = False,
-) -> tuple[List[Dict[str, str]], List[Dict[str, Any]]]:
+) -> tuple[Optional[List[Dict[str, str]]], List[Dict[str, Any]]]:
     """
     Progressive widening search: 3 phases with increasing coverage.
     
@@ -693,7 +693,8 @@ def _compute_widening(
     if best_path is None:
         if not json_mode:
             print(f"\nNo path found from {source_name} to {target_name} across all phases.")
-        raise SystemExit(1)
+            raise SystemExit(1)
+        return None, phases_info  # a caller, not a terminal: never exit the web server
 
     if not json_mode:
         print(f"\nBest path found ({len(best_path)} steps):")

@@ -23,13 +23,13 @@ describe('ErrorMessage', () => {
       <ErrorMessage
         code="NO_PATH"
         message="No path found between artists"
-        details="Try widening the search or increasing max depth."
+        details="Try again later."
       />
     );
 
-    expect(screen.getByText('No Path Found')).toBeInTheDocument();
+    expect(screen.getByText('No route found yet')).toBeInTheDocument();
     expect(screen.getByText('No path found between artists')).toBeInTheDocument();
-    expect(screen.getByText(/Try widening the search/)).toBeInTheDocument();
+    expect(screen.getByText(/Try again later/)).toBeInTheDocument();
   });
 
   test('renders RATE_LIMITED error with correct message', () => {

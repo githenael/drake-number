@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Literal
 from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request as StarletteRequest
 from pydantic import BaseModel, Field
@@ -33,7 +34,7 @@ from .spotify_client import (
     SpotifyFetchFailed,
     SpotifyRateLimited,
 )
-from . import cache, musicbrainz
+from . import cache, checked, musicbrainz
 from .graph import ArtistGraph, DistanceTable, load_cached_graph
 from . import game as game_mod
 from .storage_factory import (
@@ -82,6 +83,8 @@ async def lifespan(app: FastAPI):
     if _app_config.provider == "spotify":
         from .spotify_client import set_client_credentials
         set_client_credentials(_app_config.spotify_client_id, _app_config.spotify_client_secret)
+        # Reads the artists people search for from MusicBrainz too.
+        checked.start(name_of=lambda artist_id: (get_artist(artist_id) or {}).get("name", ""))
     
     logger.info("Configuration initialized successfully")
     
@@ -810,9 +813,153 @@ async def _with_known_route(result: Any) -> Any:
         return result
 
 
+# Longest a search waits for MusicBrainz, counted from its start. Checking goes on after that.
+CHECK_SECONDS = 20.0
+
+
 @app.post("/api/compute", response_model=None)
 @limiter.limit(COMPUTE_RATE_LIMIT)  # Rate limit from config
 async def compute_path(
+    request: Request,  # FastAPI Request object (required by slowapi)
+    body: ComputeRequest,  # Renamed to avoid conflict
+):
+    """
+    Compute shortest collaboration path between two artists.
+
+    Returns JSON with path, stats, and metadata. ``coverage`` says whether the
+    answer is settled or only the best so far.
+    """
+    started = time.monotonic()
+    reader = checked.reader()
+    if reader and body.source.id and body.target.id:  # start while the search runs
+        await run_in_threadpool(reader.check, body.source.id, body.target.id)
+    answer = await _live_search(request, body)
+    if not reader:
+        return answer
+    try:
+        return await _second_opinion(reader, answer, body, started)
+    except Exception as exc:  # never lose an answer over the extra check
+        logger.warning(f"second opinion failed: {exc!r}")
+        return answer
+
+
+async def _second_opinion(reader: checked.Reader, answer: Any, body: ComputeRequest, started: float) -> Any:
+    """Compare a search's answer with MusicBrainz: use a shorter route if there is one, and say how sure we are.
+
+    Also turns "no path" and Spotify trouble into a route when MusicBrainz knows one.
+    """
+    if isinstance(answer, JSONResponse):
+        failed = json.loads(answer.body)
+        if failed.get("code") not in ("NO_PATH", "SERVER_ERROR") and failed.get("error_type") not in (
+                "rate_limited", "spotify_api_error"):
+            return answer  # busy, or no such artist
+        result: Dict[str, Any] = {"source": failed.get("source"), "target": failed.get("target"), "steps": 0,
+                                  "path": [], "stats": failed.get("stats") or {}}
+    elif isinstance(answer, dict):
+        failed, result = None, answer
+    else:
+        return answer
+    for side, asked in (("source", body.source), ("target", body.target)):
+        if not (result.get(side) or {}).get("id"):
+            if not asked.id:
+                return answer
+            result[side] = {"id": asked.id, "name": asked.name or "", "image_url": None}
+    source, target = result["source"], result["target"]
+    steps = result.get("steps") or 0
+
+    def left(limit: float) -> float:
+        return limit - (time.monotonic() - started)
+
+    if steps != 1:
+        check = await run_in_threadpool(reader.check, source["id"], target["id"])
+        if check:  # for a two-song answer, only a song together could be shorter
+            event = check.direct if steps == 2 else check.done
+            await run_in_threadpool(event.wait, max(0.0, left(CHECK_SECONDS)))
+        _distance_tables.clear()
+        result = await _with_known_route(result)
+        if (result.get("steps") or 0) not in (1, 2):
+            table = await _distance_table(target["id"])
+            # Spotify may know one half of a link and MusicBrainz the other.
+            for mine, theirs in ((source["id"], target["id"]), (target["id"], source["id"])):
+                await run_in_threadpool(reader.songs_with_names, mine, _spotify_friends(table.graph, theirs), left(CHECK_SECONDS))
+            _distance_tables.clear()
+            result = await _with_known_route(result)
+            table = await _distance_table(target["id"])
+            names = await run_in_threadpool(_split_middles, table.graph, source["id"], target["id"])
+            if names and await run_in_threadpool(reader.join_shared_names, names, left(CHECK_SECONDS)):
+                _distance_tables.clear()
+                result = await _with_known_route(result)
+
+    for side, was in (("source", source), ("target", target)):  # a failed lookup leaves these blank
+        if not result[side].get("name"):
+            artist = checked.name_of(was["id"])
+            result[side] = {**result[side], "id": was["id"], "name": was.get("name") or artist or was["id"]}
+    result["coverage"] = await run_in_threadpool(
+        reader.coverage, result["source"], result["target"], result.get("steps") or 0)
+    if failed is not None and not result.get("steps"):
+        return JSONResponse(status_code=answer.status_code, content={**failed, "coverage": result["coverage"]})
+    return result
+
+
+def _spotify_friends(graph: ArtistGraph, artist_id: str) -> List[str]:
+    """Names of an artist's collaborators that came from Spotify."""
+    i = graph.index_of(artist_id)
+    return [] if i is None else sorted(
+        graph.name(v) for v in graph.neighbors(i) if not musicbrainz.is_musicbrainz_id(graph.artist_id(v)))
+
+
+def _split_middles(graph: ArtistGraph, source_id: str, target_id: str) -> List[str]:
+    """MusicBrainz ids of artists who look like the missing middle: one name next to both ends, under two ids."""
+    sides = []
+    for artist_id in (source_id, target_id):
+        i = graph.index_of(artist_id)
+        sides.append({} if i is None else {graph.artist_id(v): musicbrainz.plain(graph.name(v)) for v in graph.neighbors(i)})
+    names = set(sides[0].values()) & set(sides[1].values())
+    return sorted({a for side in sides for a, name in side.items() if name in names and musicbrainz.is_musicbrainz_id(a)})
+
+
+class CheckRequest(BaseModel):
+    source: str = Field(..., min_length=1, max_length=120)
+    target: str = Field(..., min_length=1, max_length=120)
+
+
+@app.post("/api/check", response_model=None)
+@limiter.limit("30/minute")
+async def check_pair(request: Request, body: CheckRequest):
+    """The answer for two artist names from saved songs and MusicBrainz alone.
+
+    Never calls Spotify, so the nightly accuracy check can use it.
+    """
+    reader = checked.reader()
+    if not reader:
+        raise HTTPException(status_code=503, detail="MusicBrainz reading is off.")
+    try:
+        ids = [await run_in_threadpool(reader.find_by_name, name, 60.0) for name in (body.source, body.target)]
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"MusicBrainz is busy: {exc!r}")
+    for artist_id, name in zip(ids, (body.source, body.target)):
+        if not artist_id:
+            raise HTTPException(status_code=404, detail=f"MusicBrainz has no artist called {name!r}")
+    check = await run_in_threadpool(reader.check, *ids)
+    if check:
+        await run_in_threadpool(check.done.wait, 90.0)
+    _distance_tables.clear()
+    # The graph uses a Spotify id once one is known.
+    source, target = (checked.graph_ids(i) for i in ids)
+    best = None
+    for target_id in target:
+        table = await _distance_table(target_id)
+        for source_id in source:
+            path = table.path(source_id)
+            if path and (best is None or len(path) < len(best)):
+                best = path
+    steps = len(best) if best else 0
+    coverage = await run_in_threadpool(
+        reader.coverage, {"id": ids[0], "name": body.source}, {"id": ids[1], "name": body.target}, steps)
+    return {"steps": steps, "path": best or [], "coverage": coverage}
+
+
+async def _live_search(
     request: Request,  # FastAPI Request object (required by slowapi)
     body: ComputeRequest,  # Renamed to avoid conflict
 ):
@@ -1214,6 +1361,21 @@ async def compute_path(
                 api_stats = get_stats()
                 total_nodes = sum(phase.get("nodes_visited", 0) for phase in phases_info) if phases_info else 0
                 bfs_stats = {"nodes_visited": total_nodes}
+                if path is None:  # not saved, so the next search tries again
+                    return JSONResponse(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        content={
+                            "source": {"id": source_id, "name": source_name, "image_url": None},
+                            "target": {"id": target_id, "name": target_name, "image_url": None},
+                            "steps": 0,
+                            "path": [],
+                            "stats": bfs_stats,
+                            "code": "NO_PATH",
+                            "message": "No route found yet",
+                            "error": "No route found yet",
+                            "error_type": "path_not_found",
+                        },
+                    )
             else:
                 # Fast mode - run in thread pool
                 include_groups = _normalize_include_groups(
@@ -1269,8 +1431,7 @@ async def compute_path(
                         content={
                             **result,
                             "code": "NO_PATH",
-                            "message": "No path found between artists",
-                            "details": "Try widening the search or increasing max depth.",
+                            "message": "No route found yet",
                             "error": "No path found between artists",
                             "error_type": "path_not_found",
                         }
