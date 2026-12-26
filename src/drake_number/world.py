@@ -307,6 +307,77 @@ class World:
             levels.append({u: [e for v in after.intersection(self._around(u)) if (e := self.edge(u, v))] for u in here})
         return Routes(s, t, levels)
 
+    # ----- the strongest route -----
+    def strongest(self, s: int, t: int) -> Optional[List[Tuple[int, Edge]]]:
+        """The route whose artists have worked together the most, even if it takes more songs.
+
+        Every step costs 1, plus more the less the two have made together: 1 + 1
+        divided by their songs (a duet counts as one, a song by five as a
+        quarter). So a single duet costs 2, and two steps between regular
+        partners cost about the same. The strongest route is the cheapest.
+
+        Costs differ, so a breadth-first search won't do. This is Dijkstra's
+        algorithm from both ends: always go on from the cheapest artist reached,
+        and stop when the cheapest left on both sides together can't beat the
+        best route found. The shortest route is the first one to beat, which
+        keeps the search from wandering.
+        """
+        if s == t:
+            return []
+        shortest = self.routes(s, t)
+        if shortest is None:
+            return None
+        line = [s] + [self._at(step["next_artist_id"]) for step in self.draw(shortest)["path"]]
+        steps = lambda line: [(u, e) for u, v in zip(line, line[1:]) if (e := self.edge(u, v))]
+        cost: Tuple[Dict[int, float], Dict[int, float]] = ({s: 0.0}, {t: 0.0})
+        came: Tuple[Dict[int, int], Dict[int, int]] = ({}, {})
+        heaps: Tuple[List[Tuple[float, int]], List[Tuple[float, int]]] = ([(0.0, s)], [(0.0, t)])
+        settled: Tuple[set, set] = (set(), set())
+        best, meet = sum(1 + 100 / (e.strength or 1) for _, e in steps(line)), None
+        while heaps[0] and heaps[1] and heaps[0][0][0] + heaps[1][0][0] < best:
+            side = 0 if heaps[0][0][0] <= heaps[1][0][0] else 1
+            mine, theirs = cost[side], cost[1 - side]
+            so_far, u = heapq.heappop(heaps[side])
+            if u in settled[side]:
+                continue
+            settled[side].add(u)
+            across = heaps[1 - side][0][0]  # what anyone the other side hasn't settled still has to pay
+            for v, step in self._costs(u):
+                total = so_far + step
+                if total + (theirs[v] if v in settled[1 - side] else across) < best and total < mine.get(v, math.inf):
+                    mine[v] = total
+                    came[side][v] = u
+                    heapq.heappush(heaps[side], (total, v))
+                    if v in theirs and total + theirs[v] < best:
+                        best, meet = total + theirs[v], v
+        if meet is not None:
+            line = [meet]
+            while line[0] != s:
+                line.insert(0, came[0][line[0]])
+            while line[-1] != t:
+                line.append(came[1][line[-1]])
+        return steps(line)
+
+    def _at(self, artist_id: str) -> int:
+        i = self.index(artist_id)
+        assert i is not None
+        return i
+
+    def _costs(self, u: int) -> Iterable[Tuple[int, float]]:
+        """(collaborator, cost of that step) for everyone ``u`` has a song with."""
+        if u < self._n:
+            lo, hi = self._offsets[u], self._offsets[u + 1]
+            for v, strength in zip(self._targets[lo:hi], self._edge_counts[lo:hi]):
+                yield v, 1 + 100 / (strength or 1)
+        for e in self._extra.get(u, ()):
+            yield e.to, 1 + 100 / (e.strength or 1)
+
+    def draw_strongest(self, line: List[Tuple[int, Edge]]) -> Dict[str, Any]:
+        """The strongest route, with how well each pair knows each other."""
+        return {"steps": len(line), "path": [
+            {"from_artist": self.name(u), "to_artist": self.name(e.to), "track_id": e.song_id, "track_name": e.song,
+             "bond": "strong" if e.strength >= 300 else "some" if e.strength > 100 else "once"} for u, e in line]}
+
     def _likely(self, e: Edge, last: bool) -> float:
         """How good a step is: they work together a lot, and people know who it leads to."""
         return 3 * math.log1p(e.strength / 25) + (0.0 if last else 0.4 * math.log1p(self.known(e.to)))

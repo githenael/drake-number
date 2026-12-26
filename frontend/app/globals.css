@@ -231,3 +231,26 @@ button { cursor: pointer; }
 .examples { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 1.25rem 0 0; color: var(--ink-soft); }
 .examples .plain { color: var(--ink); font-size: 0.95rem; }
 .examples .plain:hover { color: #fff; }
+.bond { text-align: center; color: var(--ink-soft); font-size: 0.85rem; font-weight: 400; }
+
+/* A route on its side: long ones, and any on a narrow screen */
+.path-timeline.tall { flex-direction: column; padding: 1rem 0 0; }
+.path-timeline.tall .card { flex-direction: row; gap: 1rem; width: auto; max-width: 100%; }
+.path-timeline.tall .card-image-container { flex: none; width: 3.6rem; height: 3.6rem; margin: 0; }
+.path-timeline.tall .artist-card .card-image-container { border-width: 5px; font-size: 1.15rem; }
+.path-timeline.tall .track-card .card-image-container { width: 2.4rem; height: 2.4rem; margin: 0 0.6rem; }
+.path-timeline.tall .card-label { width: auto; text-align: left; }
+.path-timeline.tall .artist-card .card-label { font-size: 1.15rem; }
+.path-timeline.tall .bond { text-align: left; }
+.path-timeline.tall .arrow { flex: none; width: var(--track); height: 1.3rem; margin: -2px 0 -2px calc(1.8rem - var(--track) / 2); }
+@media (max-width: 48rem) {
+  .path-timeline { flex-direction: column; padding: 1rem 0 0; }
+  .path-timeline .card { flex-direction: row; gap: 1rem; width: auto; max-width: 100%; }
+  .path-timeline .card-image-container { flex: none; width: 3.6rem; height: 3.6rem; margin: 0; }
+  .path-timeline .artist-card .card-image-container { border-width: 5px; font-size: 1.15rem; }
+  .path-timeline .track-card .card-image-container { width: 2.4rem; height: 2.4rem; margin: 0 0.6rem; }
+  .path-timeline .card-label { width: auto; text-align: left; }
+  .path-timeline .artist-card .card-label { font-size: 1.15rem; }
+  .path-timeline .bond { text-align: left; }
+  .path-timeline .arrow { flex: none; width: var(--track); height: 1.3rem; margin: -2px 0 -2px calc(1.8rem - var(--track) / 2); }
+}

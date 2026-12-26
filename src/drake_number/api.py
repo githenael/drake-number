@@ -224,6 +224,25 @@ async def routes(source: str = Query(..., max_length=64), target: str = Query(..
     return found
 
 
+@app.get("/api/strongest")
+@limiter.limit(COMPUTE_RATE_LIMIT)
+async def strongest(request: Request, source: str = Query(..., max_length=64), target: str = Query(..., max_length=64)):
+    """The route between the artists who have worked together the most, even if it takes more songs.
+
+    Apart from /api/compute, because a long one can take a second to work out.
+    """
+    def find() -> Optional[Dict[str, Any]]:
+        w = _world()
+        a, b = w.index(source), w.index(target)
+        line = w.strongest(a, b) if a is not None and b is not None else None
+        return w.draw_strongest(line) if line else None
+
+    found = await run_in_threadpool(find)
+    if not found:
+        raise HTTPException(status_code=404, detail="No known route between those artists yet.")
+    return found
+
+
 # ----- Six Degrees game -----------------------------------------------------
 _current_game: Optional[game_mod.Game] = None
 _game_lock = asyncio.Lock()

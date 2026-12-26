@@ -58,6 +58,12 @@ Artists and songs are numbered. All edges sit in flat arrays sorted by artist, w
 
 Several routes are often equally short. The one shown first is picked by how closely each pair worked together, and how well known the next artist is. A song by just two people counts for more than one of six. That never makes a route longer.
 
+### The strongest route
+
+The shortest route can hang on one guest spot. **Strongest** looks for the route whose artists have worked together the most, even if it takes more songs. Each step costs `1 + 1 / songs together`, where a duet counts as one song and a song by five as a quarter, and remixes and live versions of a song don't count again. So one duet costs 2, and two steps between regular partners cost about the same.
+
+With different costs, a breadth-first search no longer gives the right answer, so this is Dijkstra's algorithm from both ends. The shortest route's cost is the first one to beat, which rules out most of the graph. It typically takes about 6 ms, and up to a few seconds for the longest, most obscure routes, so the page asks for it after the answer is on screen. Tests compare it with Bellman-Ford on random graphs.
+
 ### Measured on the real data
 
 `python benchmarks/real_data.py collaborations.zip`
