@@ -204,7 +204,6 @@ button { cursor: pointer; }
 .now { margin: 0 0 0.6rem; }
 .guess { display: flex; gap: 0.6rem; }
 .row { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.9rem; }
-.notice, .beat { padding: 0.8rem 1rem 0.65rem; border-left: var(--track) solid var(--line-3); background: var(--ground); }
 .points { max-width: 26rem; margin: 0; padding: 0; list-style: none; }
 .points li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.35rem 0; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
 .share { margin: 1.5rem 0 0.75rem; padding: 0.9rem 1rem 0.7rem; border-radius: 4px; background: var(--ground); font: inherit; white-space: pre-wrap; }
@@ -228,3 +227,7 @@ button { cursor: pointer; }
 }
 
 .answer a { color: inherit; }
+
+.examples { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 1.25rem 0 0; color: var(--ink-soft); }
+.examples .plain { color: var(--ink); font-size: 0.95rem; }
+.examples .plain:hover { color: #fff; }

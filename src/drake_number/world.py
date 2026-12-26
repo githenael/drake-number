@@ -212,6 +212,17 @@ class World:
         """How well known someone is (see ``full_data.FAME``)."""
         return self._known[i] if i < self._n else self.degree(i)
 
+    def fame(self, i: int) -> int:
+        """How well known someone is, from 0 to 100."""
+        if i < self._n:  # runs from about 40 (one page about them) to 100,000 (a household name)
+            return max(0, min(100, round(12.5 * (math.log(1 + self._known[i]) - 3.5))))
+        return min(100, round(20 * math.log(1 + self.degree(i))))
+
+    def distance(self, s: int, t: int) -> Optional[int]:
+        """Songs on the shortest route, or None if nothing connects them."""
+        found = self.routes(s, t)
+        return None if found is None else len(found.levels)
+
     # ----- edges -----
     def degree(self, i: int) -> int:
         base = self._offsets[i + 1] - self._offsets[i] if i < self._n else 0
@@ -366,7 +377,7 @@ class World:
     def find_exact(self, text: str) -> List[int]:
         """Artists who go by exactly this name, or are also known by it, likeliest first."""
         want = mb.plain(text)
-        found = self._score(want, whole=True)
+        found = self._score(want, whole=True) or self._score("the" + want, whole=True)  # "weeknd"
         return sorted(found, key=lambda i: (-found[i], i))
 
     def _score(self, want: str, whole: bool = False) -> Dict[int, float]:

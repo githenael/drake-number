@@ -32,7 +32,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from . import cache
+from . import db
 from . import musicbrainz as mb
 from .world import World
 
@@ -65,19 +65,15 @@ _world: Tuple[Any, Optional[World]] = (None, None)  # (what it was built from, t
 
 
 # ----- what we know -------------------------------------------------------------
-def _db():
-    return cache._connect()
-
-
 def world() -> World:
     """Everything we know."""
     global _world
     with _lock:
-        built_from = (cache._db_path(), _full or mb.shipped())
+        built_from = (db.path(), _full or mb.shipped())
         if _world[0] == built_from and _world[1] is not None:
             return _world[1]
         w = _full or World.from_collaborations(mb.shipped())
-        with _db() as conn:
+        with db.connect() as conn:
             for line in _SCHEMA:
                 conn.execute(line)
             artists = conn.execute("SELECT mbid, name, spotify, guessed FROM mb_artists").fetchall()
@@ -98,7 +94,7 @@ def world() -> World:
 def _save(data: mb.Collaborations, full: Optional[str] = None) -> None:
     """Add artists and songs to what we know. ``full``: an artist whose whole catalog this is."""
     w = world()
-    with _db() as conn:
+    with db.connect() as conn:
         for line in _SCHEMA:
             conn.execute(line)
         for mbid, a in data.artists.items():
@@ -121,7 +117,7 @@ def _fresh(at: Optional[float]) -> bool:
 
 
 def _is_full(mbid: str) -> bool:
-    with _db() as conn:
+    with db.connect() as conn:
         conn.execute(_SCHEMA[0])
         row = conn.execute("SELECT full_at FROM mb_artists WHERE mbid = ?", (mbid,)).fetchone()
     return bool(row) and _fresh(row[0])
@@ -129,14 +125,14 @@ def _is_full(mbid: str) -> bool:
 
 def _answered(a: str, b: str) -> Tuple[bool, bool]:
     """(whether they share a song, whether they share a collaborator): each True if that's been settled lately."""
-    with _db() as conn:
+    with db.connect() as conn:
         conn.execute(_SCHEMA[2])
         row = conn.execute("SELECT direct_at, shared_at FROM mb_checks WHERE a = ? AND b = ?", mb._pair(a, b)).fetchone()
     return (_fresh(row[0]), _fresh(row[1])) if row else (False, False)
 
 
 def _mark(a: str, b: str, column: str) -> None:
-    with _db() as conn:
+    with db.connect() as conn:
         conn.execute(_SCHEMA[2])
         conn.execute(f"INSERT INTO mb_checks (a, b, {column}) VALUES (?, ?, ?) "
                      f"ON CONFLICT(a, b) DO UPDATE SET {column} = excluded.{column}", (*mb._pair(a, b), time.time()))
@@ -144,7 +140,7 @@ def _mark(a: str, b: str, column: str) -> None:
 
 def saved_artists() -> int:
     """How many artists searches have found, apart from the data we start with."""
-    with _db() as conn:
+    with db.connect() as conn:
         conn.execute(_SCHEMA[0])
         return conn.execute("SELECT COUNT(*) FROM mb_artists").fetchone()[0]
 
@@ -196,7 +192,7 @@ def memory_limit_mb() -> float:
 
 
 def full_data_path() -> Path:
-    return Path(os.getenv("FULL_DATA_PATH") or Path(cache._db_path()).parent / "collaborations.zip")
+    return Path(os.getenv("FULL_DATA_PATH") or Path(db.path()).parent / "collaborations.zip")
 
 
 def use_full_data(loaded: World) -> None:

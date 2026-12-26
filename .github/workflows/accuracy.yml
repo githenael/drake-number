@@ -11,7 +11,7 @@ on:
     paths:
       - src/drake_number/answer_key.py
       - src/drake_number/checked.py
-      - src/drake_number/graph.py
+      - src/drake_number/world.py
       - src/drake_number/musicbrainz.py
       - src/drake_number/data/**
       - .github/workflows/accuracy.yml

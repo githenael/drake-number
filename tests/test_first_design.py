@@ -1,11 +1,76 @@
-"""Tests for the CSR collaboration graph and precomputed distance tables."""
+"""The first design, kept in benchmarks/ so its numbers can be reproduced."""
+import sys
+from pathlib import Path
 import random
 from collections import deque
 
 import pytest
 
-from drake_number.graph import ArtistGraph
-from drake_number.storage_memory import MemoryNeighborStore
+sys.path.insert(0, str(Path(__file__).parent.parent / "benchmarks"))
+from first_design import ArtistGraph, shortest_path
+
+
+def _random_graph(rng, n, p):
+    nodes = [f"a{i}" for i in range(n)]
+    g = {v: {} for v in nodes}
+    for i in range(n):
+        for j in range(i + 1, n):
+            if rng.random() < p:
+                t = {"track_id": f"t{i}_{j}", "track_name": f"song {i}-{j}"}
+                g[nodes[i]][nodes[j]] = t
+                g[nodes[j]][nodes[i]] = t
+    return g
+
+
+def _bfs_distance(g, s, t):
+    seen = {s: 0}
+    q = deque([s])
+    while q:
+        u = q.popleft()
+        if u == t:
+            return seen[u]
+        for v in g[u]:
+            if v not in seen:
+                seen[v] = seen[u] + 1
+                q.append(v)
+    return None
+
+
+def _is_valid_path(g, path, s, t):
+    names = [path[0]["artist_name"]] + [step["next_artist_name"] for step in path]
+    if names[0] != s or names[-1] != t:
+        return False
+    return all(b in g[a] for a, b in zip(names, names[1:]))
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_matches_plain_bfs(seed):
+    rng = random.Random(seed)
+    g = _random_graph(rng, rng.randint(6, 40), rng.choice([0.05, 0.08, 0.12, 0.2]))
+    s, t = rng.sample(sorted(g), 2)
+    expected = _bfs_distance(g, s, t)
+
+    path, _ = shortest_path(
+        s, t, max_depth=50, max_nodes=10_000, get_neighbors=lambda a: g.get(a, {})
+    )
+
+    if expected is None:
+        assert path is None
+    else:
+        assert path is not None and len(path) == expected
+        assert _is_valid_path(g, path, s, t)
+
+
+def test_max_depth_is_total_path_length():
+    # A-B-C-D: length 3. The old per-side cap let max_depth=2 return paths of up to 2+2.
+    g = {
+        "A": {"B": {}},
+        "B": {"A": {}, "C": {}},
+        "C": {"B": {}, "D": {}},
+        "D": {"C": {}},
+    }
+    assert shortest_path("A", "D", max_depth=2, max_nodes=100, get_neighbors=g.get)[0] is None
+    assert len(shortest_path("A", "D", max_depth=3, max_nodes=100, get_neighbors=g.get)[0]) == 3
 
 
 def _edge(name, track):
@@ -86,56 +151,3 @@ def test_unknown_source_gives_empty_table():
     g = ArtistGraph.from_neighbor_maps({"a": {"b": _edge("B", "t")}})
     t = g.bfs_from("zzz")
     assert t.distance("a") is None
-
-
-def _diamond():
-    """A - B - D and A - C - D (two 2-step routes), plus D - E, and a long detour A - F - G - D."""
-    from drake_number.graph import ArtistGraph
-
-    def e(name, track, tid):
-        return {"neighbor_name": name, "track_name": track, "track_id": tid}
-
-    maps = {
-        "A": {"B": e("B", "ab", "1"), "C": e("C", "ac", "2"), "F": e("F", "af", "7")},
-        "B": {"A": e("A", "ab", "1"), "D": e("D", "bd", "3")},
-        "C": {"A": e("A", "ac", "2"), "D": e("D", "cd", "4")},
-        "D": {"B": e("B", "bd", "3"), "C": e("C", "cd", "4"), "E": e("E", "de", "5"), "G": e("G", "gd", "9")},
-        "E": {"D": e("D", "de", "5")},
-        "F": {"A": e("A", "af", "7"), "G": e("G", "fg", "8")},
-        "G": {"F": e("F", "fg", "8"), "D": e("D", "gd", "9")},
-    }
-    for a, ns in maps.items():
-        for b in ns:
-            ns[b]["neighbor_name"] = b
-    return ArtistGraph.from_neighbor_maps(maps)
-
-
-def test_routes_finds_every_shortest_route_as_a_dag():
-    g = _diamond()
-    r = g.bfs_from("E").routes("A")
-    assert r["steps"] == 3 and r["route_count"] == 2
-    assert {s["track_name"] for s in r["songs"]} == {"ab", "ac", "bd", "cd", "de"}  # no detour songs
-    by_step = {}
-    for s in r["songs"]:
-        by_step.setdefault(s["step"], set()).add(s["track_name"])
-    assert by_step == {0: {"ab", "ac"}, 1: {"bd", "cd"}, 2: {"de"}}
-    names = {s["id"]: s["track_name"] for s in r["songs"]}
-    pairs = {(names[l["from"]], names[l["to"]], l["via"]) for l in r["links"]}
-    assert pairs == {("ab", "bd", "B"), ("ac", "cd", "C"), ("bd", "de", "D"), ("cd", "de", "D")}
-    assert r["source"]["name"] == "A" and r["target"]["name"] == "E" and not r["truncated"]
-
-
-def test_routes_cap_keeps_every_branch_alive():
-    g = _diamond()
-    r = g.bfs_from("E").routes("A", max_songs_per_step=1)
-    assert r["truncated"] and r["route_count"] == 2
-    # One song per step, and each kept song still leads to the next step.
-    steps = sorted(s["step"] for s in r["songs"])
-    assert steps == [0, 1, 2]
-    assert len(r["links"]) == 2
-
-
-def test_routes_unknown_or_same_artist():
-    g = _diamond()
-    assert g.bfs_from("E").routes("nobody") is None
-    assert g.bfs_from("E").routes("E")["steps"] == 0

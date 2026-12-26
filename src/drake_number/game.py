@@ -1,73 +1,52 @@
 """Six Degrees game: connect two artists through songs, against the clock.
 
-Pure game logic over an ``ArtistGraph`` (no web framework, no Spotify calls),
-so every rule is unit-testable:
+Pure game rules over a ``World`` (no web framework, no network), so every rule
+can be tested:
 
-* **Puzzles.** The daily puzzle is chosen deterministically from the date
-  (a SHA-256 of the date seeds the RNG), so everyone gets the same pair without
-  storing anything. Pairs come from a pool of well-connected artists and are
-  picked 2-4 hops apart, so they're neither trivial nor impossible. ``par`` is
-  the true shortest path, from one BFS.
+* **Puzzles.** The daily puzzle comes from the date (a SHA-256 of it seeds the
+  random numbers), so everyone gets the same pair and nothing has to be stored.
+  Both ends come from a list of well-known artists, 2 to 4 songs apart. ``par``
+  is the true shortest route.
 
-* **Validating a hop.** The player types an artist name. We only look among
-  the current artist's collaborators (one CSR slice), match on a normalized
-  name, and confirm the edge with a binary search. No search of the whole
-  graph, no API call.
+* **Guesses.** Only the current artist's collaborators count: find who the
+  player means, then look the pair up (a binary search in one artist's list).
 
-* **Autocomplete.** All artist names, normalized and sorted once; a prefix
-  query is two binary searches into that list.
+* **Runs live on the server.** ``start`` returns a run id. The server keeps the
+  start time and the chain, so the time limit and the score can't be faked.
+  Runs are in a bounded LRU (an ``OrderedDict``), oldest dropped first.
 
-* **Runs live on the server.** ``start`` returns a run id; the server records
-  the start time and the chain, so the time limit and the score can't be
-  faked by the client. Runs are kept in a bounded LRU (an ``OrderedDict``):
-  O(1) get/put, oldest evicted first.
-
-* **Score.** Reaching the target is worth 1000. Each hop over par costs 200.
-  Unused time is worth up to 300. Each song adds up to 100 for rarity
-  (100 - how well known it is), so a deep cut beats the radio hit.
+* **Score.** Reaching the target is worth 1000. Each song over par costs 200.
+  Unused time is worth up to 300. Each step adds up to 100 for lesser-known
+  artists, so a deep cut beats the radio hit.
 """
 from __future__ import annotations
 
 import hashlib
-import heapq
+import itertools
 import os
 import random
-import re
 import secrets
 import time
-import unicodedata
-from bisect import bisect_left
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from .graph import ArtistGraph
+from .musicbrainz import plain
+from .world import World
 
 TIME_LIMIT_SECONDS = int(os.getenv("GAME_TIME_LIMIT_SECONDS", "90"))
 BASE_POINTS = 1000
-NEW_ROUTE_BONUS = 250  # beat the shortest route we knew about
 EXTRA_HOP_PENALTY = 200
 MAX_TIME_BONUS = 300
 MAX_RARITY_PER_HOP = 100
 UNKNOWN_POPULARITY = 50
 MAX_RUNS = 5000
 
-
-def normalize(name: str) -> str:
-    """Case-, accent- and punctuation-insensitive key: 'The Weeknd' -> 'weeknd'."""
-    name = name.translate({ord("$"): "s", ord("!"): "i"}) if re.search(r"\w[$!]\w", name) else name  # A$AP, P!nk
-    s = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().casefold()
-    s = re.sub(r"[^a-z0-9 ]+", "", s).strip()
-    if s.startswith("the "):
-        s = s[4:]
-    return s.replace(" ", "")
-
-
-# Other names people type, normalized -> how the artist is listed now.
+# Names people type that MusicBrainz may not list -> how the artist is listed.
 OTHER_NAMES = {
     "kanye": "ye", "kanyewest": "ye",
     "pdiddy": "diddy", "puffdaddy": "diddy",
-    "hova": "jayz", "champagnepapi": "drake", "badgalriri": "rihanna", "abel": "weeknd",
+    "hova": "jayz", "champagnepapi": "drake", "badgalriri": "rihanna", "abel": "theweeknd",
 }
 
 
@@ -78,7 +57,7 @@ class Puzzle:
     source_name: str
     target_id: str
     target_name: str
-    par: Optional[int]  # None: not connected in the graph we have
+    par: int
     time_limit: int = TIME_LIMIT_SECONDS
 
 
@@ -98,7 +77,6 @@ class Run:
     started_at: float
     hops: List[Hop] = field(default_factory=list)
     finished: bool = False
-    verifications: int = 0  # live Spotify checks used on guesses we didn't know
 
     @property
     def current_id(self) -> str:
@@ -109,161 +87,129 @@ class GameError(ValueError):
     pass
 
 
-class UnknownLink(GameError):
-    """The guess isn't linked in our graph; the API may check it live."""
-
-    def __init__(self, message: str, *, current_id: str, guess: str):
-        super().__init__(message)
-        self.current_id = current_id
-        self.guess = guess
-
-
 class Game:
     def __init__(
         self,
-        graph: ArtistGraph,
+        world: World,
         *,
-        track_popularity: Callable[[str], Optional[int]] = lambda _tid: None,
-        artist_popularity: Optional[Dict[str, int]] = None,
-        min_degree: int = 2,
-        min_popularity: Optional[int] = None,
+        pool: Optional[Iterable[str]] = None,
+        song_popularity: Optional[Callable[[str], Optional[int]]] = None,
         clock: Callable[[], float] = time.monotonic,
+        previous: Optional["Game"] = None,
     ):
-        self.graph = graph
-        self._track_popularity = track_popularity
+        """``pool``: ids of artists puzzles may start and end on. ``previous``: carry its games over."""
+        self.world = world
+        self._song_popularity = song_popularity
         self._clock = clock
-        self._runs: "OrderedDict[str, Run]" = OrderedDict()
+        self._runs: "OrderedDict[str, Run]" = previous._runs if previous else OrderedDict()
+        # Kept for the day, so new songs can't change today's puzzle.
+        self._daily: Dict[str, Puzzle] = previous._daily if previous else {}
+        ids = pool if pool is not None else (world.id(i) for i in range(len(world)))
+        found = {world.index(i) for i in ids} - {None}
+        self.pool: List[int] = sorted((i for i in found if world.degree(i)), key=world.id)
 
-        artist_popularity = artist_popularity or {}
-        self.pool: List[int] = sorted(
-            v
-            for v in range(len(graph))
-            if graph.degree(v) >= min_degree
-            and (
-                min_popularity is None
-                or artist_popularity.get(graph.artist_id(v), 0) >= min_popularity
-            )
-        )
-        # Sorted (normalized name, index) pairs for prefix autocomplete.
-        self._names = sorted((normalize(graph.name(v)), v) for v in range(len(graph)))
-        self._name_keys = [k for k, _ in self._names]
-
-    # ----- puzzles ---------------------------------------------------------------
+    # ----- puzzles -----
     def daily(self, date: str) -> Puzzle:
-        """Same pair for everyone on ``date`` (YYYY-MM-DD), 2-4 hops apart."""
-        seed = int.from_bytes(hashlib.sha256(f"drake-number:{date}".encode()).digest()[:8], "big")
-        return self._random_pair(random.Random(seed), puzzle_id=date)
+        """Same pair for everyone on ``date`` (YYYY-MM-DD)."""
+        if date not in self._daily:
+            seed = int.from_bytes(hashlib.sha256(f"drake-number:{date}".encode()).digest()[:8], "big")
+            puzzle = self._random_pair(random.Random(seed), puzzle_id=date)
+            self._daily.clear()
+            self._daily[date] = puzzle
+        return self._daily[date]
 
     def random_puzzle(self) -> Puzzle:
         return self._random_pair(random.Random(secrets.randbits(64)), puzzle_id="random")
 
     def custom(self, source_id: str, target_id: str) -> Puzzle:
-        g = self.graph
-        s, t = g.index_of(source_id), g.index_of(target_id)
+        w = self.world
+        s, t = w.index(source_id), w.index(target_id)
         if s is None or t is None:
-            raise GameError("One of those artists isn't in the game yet. Try someone else.")
+            raise GameError("One of those artists isn't in the game. Try someone else.")
         if s == t:
             raise GameError("Pick two different artists.")
-        pos = g.edge(s, t)
-        if pos is not None:
-            _, track_name = g.edge_track(pos)
+        together = w.edge(s, t)
+        if together:
             raise GameError(
-                f"{g.name(s)} and {g.name(t)} already have a song together: \u201c{track_name}\u201d. "
+                f"{w.name(s)} and {w.name(t)} already have a song together: \u201c{together.song}\u201d. "
                 "Pick two artists who don't."
             )
-        par = g.bfs_from(source_id).distance(target_id)
-        return Puzzle("custom", source_id, g.name(s), target_id, g.name(t), par)
+        par = w.distance(s, t)
+        if par is None:
+            raise GameError(f"No chain of songs connects {w.name(s)} and {w.name(t)}. Pick two others.")
+        return self._puzzle("custom", s, t, par)
+
+    def _puzzle(self, puzzle_id: str, s: int, t: int, par: int) -> Puzzle:
+        w = self.world
+        return Puzzle(puzzle_id, w.id(s), w.name(s), w.id(t), w.name(t), par)
 
     def _random_pair(self, rng: random.Random, puzzle_id: str) -> Puzzle:
-        g = self.graph
+        """Two artists from the pool, 2 to 4 songs apart.
+
+        Most famous pairs are two apart, so half the time only 3 or 4 will do.
+        """
         if len(self.pool) < 2:
             raise GameError("There aren't enough artists in the game yet.")
-        for _ in range(40):
-            s = rng.choice(self.pool)
-            table = g.bfs_from(g.artist_id(s))
-            options = [v for v in self.pool if 2 <= table.dist[v] <= 4]
-            if options:
-                # Most famous pairs are two songs apart. Pick a longer route half the time,
-                # as long as there are enough of them not to repeat.
-                longer = [v for v in options if table.dist[v] > 2]
-                t = rng.choice(longer if len(longer) >= 5 and rng.random() < 0.5 else options)
-                return Puzzle(
-                    puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), table.dist[t]
-                )
-        # Small graphs: fall back to any pair at least 2 steps apart.
-        for s in self.pool:
-            table = g.bfs_from(g.artist_id(s))
-            for t in self.pool:
-                d = table.dist[t]
-                if d is not None and d >= 2:
-                    return Puzzle(puzzle_id, g.artist_id(s), g.name(s), g.artist_id(t), g.name(t), d)
-        raise GameError(
-            "There aren't enough artists in the game yet."
-        )
+        longer = rng.random() < 0.5
+        spare = None
+        for _ in range(200):
+            s, t = rng.sample(self.pool, 2)
+            apart = self.world.distance(s, t)
+            if apart in (3, 4) or (apart == 2 and not longer):
+                return self._puzzle(puzzle_id, s, t, apart)
+            if apart == 2 and spare is None:
+                spare = (s, t)
+        if spare:
+            return self._puzzle(puzzle_id, *spare, 2)
+        for s, t in itertools.combinations(self.pool, 2):  # small worlds: anyone without a song together
+            apart = self.world.distance(s, t)
+            if apart and apart > 1:
+                return self._puzzle(puzzle_id, s, t, apart)
+        raise GameError("There aren't enough artists in the game yet.")
 
-    # ----- autocomplete ------------------------------------------------------------
+    # ----- who do they mean? -----
     def suggest(self, prefix: str, limit: int = 8) -> List[Dict[str, str]]:
-        """Artists whose name starts with ``prefix``, best-connected first."""
-        key = normalize(prefix)
-        keys = [key] if key else []
-        # Names are indexed without a leading "the", so "the w" should also try "w".
-        raw = normalize("x " + prefix)[1:]  # same cleanup, but keeps a leading "the"
-        if raw.startswith("the") and raw[3:] and raw[3:] != key:
-            keys.append(raw[3:])
-        found: set = set()
-        exact: set = set()
-        for k in keys:
-            i = bisect_left(self._name_keys, k)  # first name >= prefix
-            while i < len(self._names) and self._names[i][0].startswith(k):
-                found.add(self._names[i][1])
-                if self._names[i][0] == k:
-                    exact.add(self._names[i][1])
-                i += 1
-            if len(k) >= 3:
-                for other, listed in OTHER_NAMES.items():
-                    if other.startswith(k):
-                        found.update(self._named(listed))
-        g = self.graph
-        best = heapq.nsmallest(limit, found, key=lambda v: (v not in exact, -g.degree(v), g.name(v), v))
-        return [{"id": g.artist_id(v), "name": g.name(v)} for v in best]
+        """Artists for what a player has typed so far, likeliest first."""
+        w, key = self.world, plain(prefix)
+        found = w.find(prefix, limit)
+        if len(key) >= 3:
+            found += [i for other, listed in OTHER_NAMES.items() if other.startswith(key) for i in w.find_exact(listed)[:1]]
+        return [{"id": w.id(i), "name": w.name(i), "note": w.note(i)} for i in list(dict.fromkeys(found))[:limit]]
 
-    def _named(self, key: str) -> List[int]:
-        """Artists whose normalized name is exactly ``key``."""
-        i = bisect_left(self._name_keys, key)
-        out = []
-        while i < len(self._names) and self._names[i][0] == key:
-            out.append(self._names[i][1])
-            i += 1
-        return out
+    def _named(self, text: str) -> List[int]:
+        """Everyone who goes by exactly this name."""
+        return self.world.find_exact(OTHER_NAMES.get(plain(text), text)) or self.world.find_exact(text)
 
     def resolve_artist(self, text: str) -> str:
-        """Turn an artist id or a typed name ("kanye") into an artist id.
-
-        Exact id first, then an exact name match, then the first autocomplete
-        match, so a typed prefix works the same as picking from the dropdown.
-        """
+        """An artist's id, from an id or whatever a player typed."""
         text = (text or "").strip()
         if not text:
             raise GameError("Type a start artist and an end artist.")
-        if self.graph.index_of(text) is not None:
-            return text
-        key = normalize(text)
-        matches = self.suggest(text, limit=8)
-        for m in matches:
-            if normalize(m["name"]) in (key, OTHER_NAMES.get(key)):
-                return m["id"]
-        if matches:
-            return matches[0]["id"]
-        raise GameError(
-            f"{text} isn't in the game yet. Try someone else."
-        )
+        w = self.world
+        i = w.index(text)
+        if i is None:
+            i = next(iter(self._named(text) or w.find(text, 1)), None)
+        if i is None:
+            raise GameError(f"{text} isn't in the game. Try someone else.")
+        return w.id(i)
 
-    # ----- runs --------------------------------------------------------------------
+    def _partner(self, u: int, guess: str) -> Optional[int]:
+        """The artist a player means, if they have a song with ``u``."""
+        w = self.world
+        direct = w.index(guess)  # picked from the list
+        if direct is not None:
+            return direct if w.edge(u, direct) else None
+        likely = self._named(guess)
+        if len(plain(guess)) > 4:  # part of a longer name, or one letter off
+            likely = likely + w.find(guess, 5)
+        return next((i for i in likely if w.edge(u, i)), None)
+
+    # ----- runs -----
     def start(self, puzzle: Puzzle) -> Run:
         run = Run(secrets.token_urlsafe(9), puzzle, self._clock())
         self._runs[run.run_id] = run
         while len(self._runs) > MAX_RUNS:
-            self._runs.popitem(last=False)  # evict the oldest run
+            self._runs.popitem(last=False)
         return run
 
     def get_run(self, run_id: str) -> Run:
@@ -276,145 +222,98 @@ class Game:
     def seconds_left(self, run: Run) -> float:
         return max(0.0, run.puzzle.time_limit - (self._clock() - run.started_at))
 
-    def guess(self, run_id: str, guess: str) -> Hop:
-        """Add the next artist if they share a song with the current one."""
+    def guess(self, run_id: str, guess: str) -> List[Hop]:
+        """Add the next artist, if they share a song with the current one. Returns the steps added."""
         run = self.get_run(run_id)
         if run.finished:
             raise GameError("This game is over. Tap Play again.")
         if self.seconds_left(run) <= 0:
             run.finished = True
             raise GameError("Time's up!")
-        g = self.graph
-        u = g.index_of(run.current_id)
-        assert u is not None
-        v = self._resolve_neighbor(u, guess)
+        w = self.world
+        u, target = w.index(run.current_id), w.index(run.puzzle.target_id)
+        if u is None or target is None:  # an artist was taken out of newer data mid-game
+            raise GameError("That game expired. Tap Play again.")
+        v = self._partner(u, guess)
         if v is None:
-            raise UnknownLink(
-                f"No song found with {g.name(u)} and {guess.strip()}. Try someone else.",
-                current_id=run.current_id,
-                guess=guess,
-            )
-        pos = g.edge(u, v)
-        assert pos is not None
-        track_id, track_name = g.edge_track(pos)
-        hop = Hop(g.artist_id(v), g.name(v), track_id, track_name, self._popularity(track_id))
-        run.hops.append(hop)
-        if hop.artist_id == run.puzzle.target_id:
-            run.finished = True
-            return hop
+            who = w.index(guess)
+            raise GameError(f"No song found with {w.name(u)} and {w.name(who) if who is not None else guess.strip()}. "
+                            "Try someone else.")
+        added = [self._hop(u, v)]
         # One step away: the last song is a given, so fill it in instead of making
         # the player type the end artist's name.
-        t = g.index_of(run.puzzle.target_id)
-        last = g.edge(v, t) if t is not None else None
-        if last is not None:
-            tid, tname = g.edge_track(last)
-            run.hops.append(Hop(run.puzzle.target_id, run.puzzle.target_name, tid, tname, self._popularity(tid)))
-            run.finished = True
-        return hop
+        if v != target and w.edge(v, target):
+            added.append(self._hop(v, target))
+        run.hops += added
+        run.finished = run.hops[-1].artist_id == w.id(target)
+        return added
 
-    def credit_time(self, run_id: str, seconds: float) -> None:
-        """Give back time the player spent waiting on a live check."""
-        run = self.get_run(run_id)
-        run.started_at += max(0.0, seconds)
+    def _hop(self, u: int, v: int) -> Hop:
+        w = self.world
+        song = w.edge(u, v)
+        assert song is not None
+        if self._song_popularity:
+            known = self._song_popularity(song.song_id)
+        else:
+            known = min(w.fame(u), w.fame(v))
+        return Hop(w.id(v), w.name(v), song.song_id, song.song, known)
 
     def undo(self, run_id: str) -> None:
         run = self.get_run(run_id)
         if run.hops and not run.finished:
             run.hops.pop()
 
-    def finish(self, run_id: str) -> Dict:
+    def finish(self, run_id: str) -> Dict[str, Any]:
         run = self.get_run(run_id)
         run.finished = True
         return self.score(run)
 
-    def _resolve_neighbor(self, u: int, guess: str) -> Optional[int]:
-        g = self.graph
-        direct = g.index_of(guess)  # an exact artist id (from autocomplete)
-        if direct is not None and g.edge(u, direct) is not None:
-            return direct
-        key = normalize(guess)
-        if not key:  # only symbols, or a script we don't index
-            return None
-        keys = (key, OTHER_NAMES.get(key))
-        matches = [v for v in g.neighbors(u) if normalize(g.name(v)) in keys]  # O(degree)
-        return max(matches, key=g.degree) if matches else None
-
-    def _popularity(self, track_id: str) -> Optional[int]:
-        try:
-            return self._track_popularity(track_id) if track_id else None
-        except Exception:
-            return None
-
-    # ----- scoring -----------------------------------------------------------------
-    def score(self, run: Run) -> Dict:
-        p = run.puzzle
+    # ----- scoring -----
+    def score(self, run: Run) -> Dict[str, Any]:
+        p, w = run.puzzle, self.world
         reached = bool(run.hops) and run.hops[-1].artist_id == p.target_id
         hops = len(run.hops)
         left = self.seconds_left(run)
-
         rarity = [rarity_points(h.popularity) for h in run.hops]
-        # The player found a route shorter than the one we knew when the puzzle
-        # was made (or one where we knew none). Their songs were checked, so it's real.
-        beat = reached and (p.par is None or hops < p.par)
-        best = hops if beat else p.par
+        points = {"base": 0, "extra_hops": 0, "time_bonus": 0, "rarity": 0}
         if reached:
-            extra = max(0, hops - (best or hops))
             points = {
                 "base": BASE_POINTS,
-                "extra_hops": -EXTRA_HOP_PENALTY * extra,
+                "extra_hops": -EXTRA_HOP_PENALTY * max(0, hops - p.par),
                 "time_bonus": round(MAX_TIME_BONUS * left / p.time_limit),
                 "rarity": sum(rarity),
-                "new_route": NEW_ROUTE_BONUS if beat else 0,
             }
-        else:
-            points = {"base": 0, "extra_hops": 0, "time_bonus": 0, "rarity": 0, "new_route": 0}
-        total = max(0, sum(points.values()))
-
-        optimal = self.graph.bfs_from(p.target_id).path(p.source_id) or []
+        s, t = w.index(p.source_id), w.index(p.target_id)
+        found = w.routes(s, t) if s is not None and t is not None else None
+        best = w.draw(found) if found else None
         result = {
             "reached": reached,
             "hops": hops,
-            "par": best,
-            "old_par": p.par,
-            "beat_par": beat,
+            "par": p.par,
             "seconds_left": round(left),
             "points": points,
-            "score": total,
+            "score": max(0, sum(points.values())),
             "chain": [
-                {
-                    "artist_name": h.artist_name,
-                    "track_name": h.track_name,
-                    "popularity": h.popularity,
-                    "rarity": r,
-                }
+                {"artist_name": h.artist_name, "track_name": h.track_name, "popularity": h.popularity, "rarity": r}
                 for h, r in zip(run.hops, rarity)
             ],
-            "optimal": optimal,
-            # Every equally short route, as a tree of songs (see DistanceTable.routes).
-            "routes": self.graph.bfs_from(p.target_id).routes(p.source_id),
+            "optimal": best["path"] if best else [],
+            "routes": best,  # every equally short route, as a map of songs
         }
         result["share"] = share_text(p, result)
         return result
 
 
 def rarity_points(popularity: Optional[int]) -> int:
-    """Up to 100 points for a song nobody streams, 0 for a smash hit."""
-    pop = UNKNOWN_POPULARITY if popularity is None else min(100, max(0, popularity))
-    return round(MAX_RARITY_PER_HOP * (100 - pop) / 100)
+    """Up to 100 points for a step nobody knows, 0 for two household names."""
+    known = UNKNOWN_POPULARITY if popularity is None else min(100, max(0, popularity))
+    return round(MAX_RARITY_PER_HOP * (100 - known) / 100)
 
 
-def share_text(p: Puzzle, result: Dict) -> str:
+def share_text(p: Puzzle, result: Dict[str, Any]) -> str:
     label = "today's puzzle" if p.puzzle_id not in ("custom", "random") else p.puzzle_id
     head = f"Drake Number game ({label}) {p.source_name} \u2192 {p.target_name}"
     if not result["reached"]:
         return f"{head}\nDidn't make it this time. Best route: {p.par} steps."
-    dots = "\U0001f7e2" * min(result["hops"], p.par or result["hops"]) + "\U0001f7e1" * max(
-        0, result["hops"] - (p.par or result["hops"])
-    )
-    if result.get("beat_par"):
-        was = f"was {p.par}" if p.par is not None else "we had none"
-        return (
-            f"{head}\n\U0001f3c6 {result['hops']} steps, a shorter route than we knew ({was})"
-            f" \u00b7 {result['seconds_left']}s left \u00b7 {result['score']} pts"
-        )
+    dots = "\U0001f7e2" * min(result["hops"], p.par) + "\U0001f7e1" * max(0, result["hops"] - p.par)
     return f"{head}\n{dots} {result['hops']} steps (best {p.par}) \u00b7 {result['seconds_left']}s left \u00b7 {result['score']} pts"

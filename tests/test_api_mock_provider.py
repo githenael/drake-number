@@ -1,33 +1,15 @@
 """E2E tests for API endpoints using mock provider."""
-import os
 import pytest
 from fastapi.testclient import TestClient
 
-# Set PROVIDER=mock before importing api (before config is initialized)
-os.environ["PROVIDER"] = "mock"
-os.environ["SPOTIFY_CLIENT_ID"] = "mock_client_id"
-os.environ["SPOTIFY_CLIENT_SECRET"] = "mock_client_secret"
-
 from drake_number.api import app
+from drake_number.config import init_config
 
 
 @pytest.fixture
-def client():
-    """Create test client with mock provider."""
-    # Reset provider initialization by clearing the module-level state
-    # This ensures fresh initialization for each test
-    from drake_number import provider
-    provider._search_artist_fn = None
-    provider._get_artist_fn = None
-    provider._get_artist_neighbors_fn = None
-    provider._get_tracks_batch_fn = None
-    
-    # Re-initialize config and provider
-    from drake_number.config import init_config
-    from drake_number.provider import init_provider
-    config = init_config()
-    init_provider(config)
-    
+def client(monkeypatch):
+    monkeypatch.setenv("PROVIDER", "mock")
+    init_config()
     return TestClient(app)
 
 
@@ -224,8 +206,7 @@ def test_compute_results_are_stable(client):
         assert track1 == track2, f"Step {i} track mismatch: {track1} != {track2}"
 
 
-def test_mock_provider_results_include_artist_images(client):
-    """Images must come from the mock provider, not a real Spotify call."""
+def test_results_include_artist_images(client):
     response = client.post(
         "/api/compute",
         json={

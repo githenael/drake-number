@@ -74,8 +74,6 @@ export default defineConfig({
           timeout: 120_000,
           env: {
             PROVIDER: 'mock',
-            MOCK_HIDDEN_LINKS: '1', // one song the graph is missing
-            GAME_MIN_DEGREE: '1',
             GAME_TIME_LIMIT_SECONDS: '30',
             SQLITE_PATH: '/tmp/drake-e2e.sqlite',
           },

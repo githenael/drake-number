@@ -19,23 +19,21 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return data as T;
 }
 
-interface ArtistRef { id: string; name: string }
+interface ArtistRef { id: string; name: string; note?: string }
 interface Puzzle {
   puzzle_id: string;
   source: ArtistRef;
   target: ArtistRef;
-  par: number | null;
+  par: number;
   time_limit: number;
 }
 interface ChainStep { artist_name: string; track_name: string; rarity: number }
 interface RunPayload { run_id: string; puzzle: Puzzle; seconds_left: number; chain: ChainStep[]; finished: boolean }
-interface GuessPayload { hop: ChainStep & { artist_id: string }; hops?: (ChainStep & { artist_id: string })[]; verified?: { artist_name: string; track_name: string } | null; reached: boolean; seconds_left: number }
+interface GuessPayload { hops: (ChainStep & { artist_id: string })[]; reached: boolean; seconds_left: number }
 interface Result {
   reached: boolean;
   hops: number;
-  par: number | null;
-  old_par?: number | null;
-  beat_par?: boolean;
+  par: number;
   seconds_left: number;
   points: Record<string, number>;
   score: number;
@@ -45,7 +43,7 @@ interface Result {
   share: string;
 }
 
-/** Text box with autocomplete over every artist in the game's graph. */
+/** Text box with autocomplete over every artist in the game. */
 function ArtistInput({
   value, onChange, onPick, placeholder, disabled, autoFocus,
 }: {
@@ -84,7 +82,7 @@ function ArtistInput({
         <ul role="listbox">
           {options.map((o) => (
             <li key={o.id}>
-              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setTyping(false); setOptions([]); onPick(o); }}>{o.name}</button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setTyping(false); setOptions([]); onPick(o); }}>{o.name}{o.note && <span className="artist-note"> {o.note}</span>}</button>
             </li>
           ))}
         </ul>
@@ -113,8 +111,6 @@ export default function GamePage() {
   const [chain, setChain] = useState<ChainStep[]>([]);
   const [guess, setGuess] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [copied, setCopied] = useState(false);
@@ -140,7 +136,7 @@ export default function GamePage() {
   }, [run, result, finish]);
 
   const start = async () => {
-    setError(null); setNotice(null); setResult(null); setChain([]); setGuess(''); setCopied(false);
+    setError(null); setResult(null); setChain([]); setGuess(''); setCopied(false);
     try {
       const body = mode === 'custom'
         ? { mode, source_id: customA?.id, target_id: customB?.id, source_name: textA, target_name: textB }
@@ -156,20 +152,15 @@ export default function GamePage() {
 
   const submitGuess = async (value: string) => {
     if (!run || !value.trim()) return;
-    setError(null); setNotice(null);
-    // A guess can take a few seconds to check.
-    const slow = setTimeout(() => setChecking(true), 600);
+    setError(null);
     try {
       const g = await post<GuessPayload>('/api/game/guess', { run_id: run.run_id, guess: value });
-      deadline.current = Date.now() + g.seconds_left * 1000; // the server gives back time spent checking
-      if (g.verified) setNotice(`New song unlocked: "${g.verified.track_name}". We didn't know about this one, so it's now in the game.`);
-      setChain((c) => [...c, ...(g.hops ?? [g.hop])]);
+      deadline.current = Date.now() + g.seconds_left * 1000;
+      setChain((c) => [...c, ...g.hops]);
       setGuess('');
       if (g.reached) finish(run.run_id);
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      clearTimeout(slow); setChecking(false);
     }
   };
 
@@ -194,16 +185,12 @@ export default function GamePage() {
       {result && (
         <section className="panel">
           <h2>{result.reached ? `You made it! ${result.score} points` : result.seconds_left > 0 ? "Here's the best route" : 'Out of time'}</h2>
-          {result.beat_par && (
-            <p className="beat">You found a shorter route than we knew{result.old_par != null ? ` (ours was ${result.old_par} steps)` : ''}. It&apos;s now the best route for everyone.</p>
-          )}
           {result.reached && (
             <ul className="points">
               <li>Reached {run?.puzzle.target.name} <b>+{result.points.base}</b></li>
-              {result.points.extra_hops < 0 && <li>{plural(result.hops - (result.par ?? result.hops), 'step')} longer than the best route <b>{result.points.extra_hops}</b></li>}
+              {result.points.extra_hops < 0 && <li>{plural(result.hops - result.par, 'step')} longer than the best route <b>{result.points.extra_hops}</b></li>}
               <li>Time left ({result.seconds_left}s) <b>+{result.points.time_bonus}</b></li>
               <li>Lesser-known artists <b>+{result.points.rarity}</b></li>
-              {result.points.new_route > 0 && <li>Shorter route than ours <b>+{result.points.new_route}</b></li>}
             </ul>
           )}
           {result.chain.length > 0 && (
@@ -220,7 +207,7 @@ export default function GamePage() {
           {result.routes && result.routes.songs.length > 0 ? (
             <RouteTree routes={result.routes} title={`Best possible ${result.routes.route_count === 1 ? 'route' : 'routes'} (${result.routes.steps} ${result.routes.steps === 1 ? 'step' : 'steps'})`} />
           ) : (<>
-          <h3>Best possible route ({result.par ?? '—'} {result.par === 1 ? 'step' : 'steps'})</h3>
+          <h3>Best possible route ({result.par} {result.par === 1 ? 'step' : 'steps'})</h3>
           <ol className="chain">
             {result.optimal.length > 0 && <li><span className="artist">{result.optimal[0].artist_name}</span></li>}
             {result.optimal.map((s, i) => (
@@ -258,7 +245,7 @@ export default function GamePage() {
         <section className="panel">
           <div className="goal">
             {run.puzzle.source.name} <span>to</span> {run.puzzle.target.name}
-            {run.puzzle.par !== null && <span className="par">best route: {run.puzzle.par} {run.puzzle.par === 1 ? 'step' : 'steps'}</span>}
+            <span className="par">best route: {run.puzzle.par} {run.puzzle.par === 1 ? 'step' : 'steps'}</span>
           </div>
           <div className={secondsLeft <= 15 ? 'timer low' : 'timer'} role="timer" aria-label={`${Math.ceil(secondsLeft)} seconds left`}>
             <div className="rail"><div className="bar" style={{ width: `${pct}%` }} /></div>
@@ -286,8 +273,6 @@ export default function GamePage() {
         </section>
       )}
 
-      {checking && <p className="search-indicator">Checking for that song…</p>}
-      {notice && <p className="notice">{notice}</p>}
       {error && <p className="error" role="alert">{error}</p>}
     </main>
   );

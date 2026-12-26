@@ -1,13 +1,11 @@
 """FastAPI backend for drake-number."""
 import asyncio
-from collections import OrderedDict
-import os
 import logging
 import time
 import uuid
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from typing import Any, Callable, Dict, Literal, Optional
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -20,12 +18,9 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
-from . import checked, musicbrainz
+from . import checked, musicbrainz, sample
 from .config import Config, ConfigError, init_config, get_config
-from .graph import ArtistGraph
 from . import game as game_mod
-from .mock_provider import get_artist_neighbors, search_artist  # sample data
-from .storage_factory import get_neighbor_store, init_storage
 from .world import World
 
 
@@ -41,9 +36,6 @@ async def lifespan(app: FastAPI):
     except ConfigError as e:
         logger.error(f"Configuration failed on startup: {e}")
         raise
-    
-    # Initialize storage (SQLite by default, memory for testing)
-    init_storage(use_memory=False)
     
     if _app_config.provider != "mock":
         checked.start()
@@ -195,13 +187,7 @@ def _world() -> World:
     """Every collaboration Path finder knows."""
     if not _is_mock():
         return checked.world()
-    data = musicbrainz.Collaborations()  # the sample data, in the same shape
-    for a, neighbors in _game_neighbor_maps().items():
-        data.artists.setdefault(a, {"name": a, "spotify": [a], "read": None})
-        for b, info in neighbors.items():
-            data.artists.setdefault(b, {"name": b, "spotify": [b], "read": None})["name"] = info["neighbor_name"]
-            data.pairs[musicbrainz._pair(a, b)] = {"song": info["track_name"], "recording": info["track_id"], "artists": 2}
-    return World.from_collaborations(data)
+    return sample.world()
 
 
 def _routes(source_id: str, target_id: str) -> Optional[Dict[str, Any]]:
@@ -239,75 +225,29 @@ async def routes(source: str = Query(..., max_length=64), target: str = Query(..
 
 
 # ----- Six Degrees game -----------------------------------------------------
-_GAME_TTL_SECONDS = 600
-_game_state: Dict[str, Any] = {"built_at": 0.0, "game": None}
+_current_game: Optional[game_mod.Game] = None
 _game_lock = asyncio.Lock()
 
 
-def _game_neighbor_maps() -> Dict[str, Dict[str, Any]]:
-    """The game's artists and songs: MusicBrainz only, or sample data in mock mode.
-
-    Only the data that ships with the app, so the daily puzzle is the same for
-    everyone all day, whatever people search for.
-    """
-    if not _is_mock():
-        return musicbrainz.shipped().neighbor_maps()
-    maps: Dict[str, Dict[str, Any]] = {}
-    for artist_id, neighbors in get_neighbor_store().iter_neighbor_maps():
-        maps.setdefault(artist_id, {}).update(neighbors)
-    from . import mock_provider
-
-    for artist_id, neighbors in mock_provider._load_fixture().get("neighbors", {}).items():
-        maps.setdefault(artist_id, {}).update(neighbors)
-    return maps
-
-
-def _track_popularity() -> Callable[[str], Optional[int]]:
-    """A lookup of how well known each song is, 0-100."""
-    if get_config().provider == "mock":
-        from . import mock_provider
-
-        return lambda track_id: mock_provider._load_fixture().get("tracks", {}).get(track_id, {}).get("popularity")
-    return musicbrainz.shipped().song_popularity().get
-
-
-def _artist_popularity() -> Dict[str, int]:
-    if get_config().provider == "mock":
-        from . import mock_provider
-
-        return {a["id"]: a.get("popularity", 0) for a in mock_provider._load_fixture().get("artists", [])}
-    return dict.fromkeys(musicbrainz.shipped().well_known(), 100)
-
-
 async def _game() -> game_mod.Game:
-    """The game over the cached collaboration graph; rebuilt every 10 minutes.
+    """The game, on the same songs as Path finder. When newer data arrives, games in progress carry on."""
+    global _current_game
 
-    Runs in progress keep working across a rebuild because they're carried over.
-    """
-    import time as _time
+    def build(w: World) -> game_mod.Game:
+        if _is_mock():
+            return game_mod.Game(w, song_popularity=sample.song_popularity, previous=_current_game)
+        # Puzzles start and end on names people know. Any artist can be a step between.
+        if w.complete:
+            pool = {w.id(i) for name in musicbrainz.seed_names() for i in w.find_exact(name)[:1] if w.fame(i) >= 50}
+        else:
+            pool = musicbrainz.shipped().well_known()
+        return game_mod.Game(w, pool=pool, previous=_current_game)
 
     async with _game_lock:
-        current = _game_state["game"]
-        if current is not None and _time.time() - _game_state["built_at"] < _GAME_TTL_SECONDS:
-            return current
-
-        def build() -> game_mod.Game:
-            graph = ArtistGraph.from_neighbor_maps(_game_neighbor_maps())
-            g = game_mod.Game(
-                graph,
-                track_popularity=_track_popularity(),
-                artist_popularity=_artist_popularity(),
-                min_degree=int(os.getenv("GAME_MIN_DEGREE", "2")),
-                # Puzzles start and end on names people know. Any artist can be a step between.
-                min_popularity=None if get_config().provider == "mock" else 1,
-            )
-            if current is not None:
-                g._runs = current._runs  # keep in-flight games
-            return g
-
-        _game_state["game"] = await run_in_threadpool(build)
-        _game_state["built_at"] = _time.time()
-        return _game_state["game"]
+        w = await run_in_threadpool(_world)
+        if _current_game is None or _current_game.world is not w:
+            _current_game = await run_in_threadpool(build, w)
+        return _current_game
 
 
 def _new_york_date() -> str:
@@ -362,136 +302,33 @@ def _run_payload(g: game_mod.Game, run: game_mod.Run) -> Dict[str, Any]:
 @app.post("/api/game/start")
 async def game_start(body: GameStartRequest):
     g = await _game()
-    try:
+
+    def puzzle() -> game_mod.Puzzle:
         if body.mode == "custom":
-            source = g.resolve_artist(body.source_id or body.source_name or "")
-            target = g.resolve_artist(body.target_id or body.target_name or "")
-            puzzle = g.custom(source, target)
-        elif body.mode == "random":
-            puzzle = g.random_puzzle()
-        else:
-            puzzle = g.daily(_new_york_date())
+            return g.custom(g.resolve_artist(body.source_id or body.source_name or ""),
+                            g.resolve_artist(body.target_id or body.target_name or ""))
+        return g.random_puzzle() if body.mode == "random" else g.daily(_new_york_date())
+
+    try:
+        chosen = await run_in_threadpool(puzzle)
     except game_mod.GameError as exc:
         raise _game_error(exc)
-    return _run_payload(g, g.start(puzzle))
-
-
-_VERIFY_GROUPS = "album,single,appears_on,compilation"
-_VERIFY_STORE_GROUPS = "game-verified"  # its own cache key; merged into the graph like the rest
-MAX_VERIFICATIONS_PER_RUN = 6
-_verify_misses: "OrderedDict[tuple, bool]" = OrderedDict()  # (artist, guess) we already checked: no song
-_verify_lock = asyncio.Lock()
-
-
-async def _verify_link(current_id: str, current_name: str, guess: str) -> Optional[Dict[str, str]]:
-    """Sample data only: check for a song between ``current_id`` and the guessed artist.
-
-    Returns the new link (artist id/name and track) and saves it to the neighbor
-    store in both directions, or returns None if there's no such song.
-    """
-
-    key = (current_id, game_mod.normalize(guess))
-    if key in _verify_misses:
-        return None
-
-    def work() -> Optional[Dict[str, str]]:
-        found = search_artist(guess.strip(), limit=3) or []
-        exact = [a for a in found if game_mod.normalize(a.get("name", "")) == key[1]]
-        candidates = [a for a in (exact or found[:1]) if a.get("id") and a["id"] != current_id]
-        if not candidates:
-            return None
-        mine = get_artist_neighbors(current_id, include_groups=_VERIFY_GROUPS)
-        for a in candidates:
-            if a["id"] in mine:
-                return {"artist_id": a["id"], "artist_name": a.get("name", guess), **_link(mine[a["id"]])}
-        for a in candidates:  # their discography may list a song ours missed
-            theirs = get_artist_neighbors(a["id"], include_groups=_VERIFY_GROUPS)
-            if current_id in theirs:
-                return {"artist_id": a["id"], "artist_name": a.get("name", guess), **_link(theirs[current_id])}
-        return None
-
-    def _link(info: Dict[str, Any]) -> Dict[str, str]:
-        return {"track_id": info.get("track_id", ""), "track_name": info.get("track_name", ""),
-                "cover_url": info.get("cover_url", "")}
-
-    async with _verify_lock:  # one check at a time
-        try:
-            link = await run_in_threadpool(work)
-        except Exception as exc:  # rate limited, auth, network: treat as "couldn't confirm"
-            logger.warning(f"game verify failed for {current_id} / {guess!r}: {exc}")
-            return None
-    if link is None:
-        _verify_misses[key] = True
-        while len(_verify_misses) > 5000:
-            _verify_misses.popitem(last=False)
-        return None
-
-    store = get_neighbor_store()
-    track = {"track_id": link["track_id"], "track_name": link["track_name"], "cover_url": link["cover_url"]}
-    for a, b, b_name in ((current_id, link["artist_id"], link["artist_name"]),
-                         (link["artist_id"], current_id, current_name)):
-        existing = store.get_artist_neighbors(
-            artist_id=a, include_groups=_VERIFY_STORE_GROUPS, max_tracks=0, market="US"
-        ) or {}
-        existing[b] = {**track, "neighbor_name": b_name}
-        store.set_artist_neighbors(
-            artist_id=a, include_groups=_VERIFY_STORE_GROUPS, max_tracks=0, market="US", neighbors=existing
-        )
-    _forget_cached_graphs()
-    logger.info(f"game verified new link {current_name} <-> {link['artist_name']} via {link['track_name']!r}")
-    return link
-
-
-def _forget_cached_graphs() -> None:
-    """A new collaboration was saved: rebuild the game."""
-    _game_state["built_at"] = 0.0
+    return _run_payload(g, g.start(chosen))
 
 
 @app.post("/api/game/guess")
 async def game_guess(body: GameGuessRequest):
     g = await _game()
-    verified = None
     try:
-        before = len(g.get_run(body.run_id).hops)
-        g.guess(body.run_id, body.guess)
-    except game_mod.UnknownLink as exc:
-        # Not in our graph. In sample-data mode, try the pretend live check.
-        run = g.get_run(body.run_id)
-        if get_config().provider != "mock":  # only sample data has more songs to find
-            raise _game_error(exc)
-        if run.verifications >= MAX_VERIFICATIONS_PER_RUN:
-            raise _game_error(exc)
-        run.verifications += 1
-        import time as _time
-
-        t0 = _time.time()
-        verified = await _verify_link(exc.current_id, g.graph.name(g.graph.index_of(exc.current_id)), exc.guess)
-        g.credit_time(body.run_id, _time.time() - t0)  # waiting doesn't cost the player
-        if verified is None:
-            raise _game_error(exc)
-        g = await _game()  # rebuilt with the new song
-        try:
-            g.guess(body.run_id, verified["artist_id"])
-        except game_mod.GameError as exc2:
-            raise _game_error(exc2)
+        hops = await run_in_threadpool(g.guess, body.run_id, body.guess)
     except game_mod.GameError as exc:
         raise _game_error(exc)
     run = g.get_run(body.run_id)
-    added = [
-        {
-            "artist_id": h.artist_id,
-            "artist_name": h.artist_name,
-            "track_name": h.track_name,
-            "rarity": game_mod.rarity_points(h.popularity),
-        }
-        for h in run.hops[before:]
-    ]
     return {
-        "hop": added[0],
-        "hops": added,  # 2 when the last step to the end artist was filled in for you
-        "verified": (
-            {"artist_name": verified["artist_name"], "track_name": verified["track_name"]} if verified else None
-        ),  # a real song we didn't know about until this guess
+        "hops": [  # two when the last step to the end artist was filled in
+            {"artist_id": h.artist_id, "artist_name": h.artist_name, "track_name": h.track_name,
+             "rarity": game_mod.rarity_points(h.popularity)} for h in hops
+        ],
         "reached": run.finished,
         "seconds_left": round(g.seconds_left(run), 1),
     }
@@ -511,14 +348,14 @@ async def game_undo(body: GameRunRequest):
 async def game_finish(body: GameRunRequest):
     g = await _game()
     try:
-        return g.finish(body.run_id)
+        return await run_in_threadpool(g.finish, body.run_id)
     except game_mod.GameError as exc:
         raise _game_error(exc)
 
 
 @app.get("/api/game/suggest")
 async def game_suggest(q: str = Query("", max_length=100)):
-    return (await _game()).suggest(q)
+    return await run_in_threadpool((await _game()).suggest, q)
 
 
 def _problem(status_code: int, code: str, message: str, **more: Any) -> JSONResponse:
@@ -542,11 +379,8 @@ async def get_artist_by_id(artist_id: str):
 async def _artist(asked: ArtistInput) -> Optional[Dict[str, Any]]:
     """{"id", "name", "image_url"} for an id or a name, or None if there's no such artist. Raises if we can't tell."""
     if _is_mock():
-        maps = await run_in_threadpool(search_artist, asked.name, 1) if asked.name and not asked.id else None
-        from . import mock_provider
-
-        artist = maps[0] if maps else mock_provider.get_artist(asked.id) if asked.id else None
-        return {"id": artist["id"], "name": artist["name"], "image_url": artist.get("image_url")} if artist else None
+        found = sample.artist(asked.id) if asked.id else next(iter(sample.search(asked.name or "", 1)), None)
+        return {k: found[k] for k in ("id", "name", "image_url")} if found else None
     reader = checked.reader()
     artist_id = asked.id
     if not artist_id:
@@ -570,10 +404,7 @@ async def search_artists(
     if not q.strip():
         raise HTTPException(status_code=400, detail="Query parameter 'q' is required and cannot be empty")
     if _is_mock():
-        from . import mock_provider
-
-        return [{**a, "image_url": mock_provider.get_artist(a["id"])["image_url"], "note": ""}
-                for a in search_artist(q, limit=limit)]
+        return [{**a, "note": ""} for a in sample.search(q, limit)]
     reader = checked.reader()
     if reader:
         found = await run_in_threadpool(reader.search, q, limit, SEARCH_SECONDS)
@@ -690,49 +521,3 @@ async def check_pair(request: Request, body: CheckRequest):
     path = await _best(source, target)
     coverage = await run_in_threadpool(reader.coverage, source, target, len(path))
     return {"steps": len(path), "path": path, "coverage": coverage}
-
-
-def run_api_server(host="127.0.0.1", port=8000, reload=False, env_file=None):
-    """
-    Run the FastAPI server using uvicorn.
-    
-    Args:
-        host: Host to bind to
-        port: Port to bind to
-        reload: Enable auto-reload on code changes
-        env_file: Optional path to .env file to load (passed to lifespan handler)
-    
-    Raises:
-        ConfigError: If required configuration is missing (will be caught by lifespan handler).
-    
-    Note: Configuration initialization is handled by the lifespan context manager.
-    """
-    global _lifespan_env_file
-    import uvicorn
-    
-    # Store env_file for lifespan handler to use
-    _lifespan_env_file = env_file
-    
-    # Validate that required config exists (will be properly initialized by lifespan handler)
-    try:
-        test_config = init_config(env_file=env_file)
-        # If successful, we know config is valid, but lifespan handler will do the real initialization
-    except ConfigError as e:
-        import sys
-        print(f"ERROR: Configuration failed: {e}", file=sys.stderr)
-        sys.exit(1)
-    
-    if reload:
-        # For reload to work, we need to pass the module path as a string
-        # This allows uvicorn to reload the module when files change
-        uvicorn.run(
-            "drake_number.api:app",
-            host=host,
-            port=port,
-            reload=reload,
-            reload_dirs=["src"],
-        )
-    else:
-        # Without reload, we can pass the app instance directly
-        uvicorn.run(app, host=host, port=port, reload=False)
-
