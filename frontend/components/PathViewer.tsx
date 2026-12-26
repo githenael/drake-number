@@ -40,7 +40,7 @@ interface Node {
 
 /** The stretch of line between two stops. */
 function Arrow({ color }: { color: string }) {
-  return <div className="arrow arrow-right" style={{ '--c': color } as React.CSSProperties} aria-hidden="true" />;
+  return <div className="arrow" style={{ '--c': color } as React.CSSProperties} aria-hidden="true" />;
 }
 
 /** "Dominic Fike" -> "DF" */
@@ -67,10 +67,12 @@ function TrackCard({ trackName, trackId, bond, color }: { trackName: string; tra
       <div className="card-image-container" aria-hidden="true">
         <svg viewBox="0 0 24 24"><path d="M9 18V5.5l10-2V16" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="16.5" cy="16" r="2.5" /></svg>
       </div>
+      <div className="card-text">
       <div className="card-label">
         {credits ? <a href={credits} target="_blank" rel="noreferrer" title="See the credits on MusicBrainz">{trackName}</a> : trackName}
       </div>
       {bond && <div className="bond">{BONDS[bond]}</div>}
+      </div>
     </div>
   );
 }
@@ -140,7 +142,7 @@ export default function PathViewer({ result, isLoading = false }: PathViewerProp
         </h3>
       </div>
 
-      <div className="path-timeline layout-horizontal">
+      <div className={`path-timeline ${result.steps > 3 ? 'tall' : 'wide'}`}>
         {nodes.map((node, index) => (
           <React.Fragment key={index}>
             {node.type === 'artist' ? (

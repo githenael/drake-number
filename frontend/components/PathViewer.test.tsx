@@ -91,23 +91,23 @@ describe('PathViewer', () => {
     expect(arrows.length).toBe(4);
   });
 
-  it('uses horizontal layout (right arrows) for paths ≤ 4 steps', () => {
+  it('shows short routes across', () => {
     render(<PathViewer result={mockResult2Steps} isLoading={false} />);
     
     const timeline = document.querySelector('.path-timeline');
-    expect(timeline).toHaveClass('layout-horizontal');
+    expect(timeline).toHaveClass('wide');
     
-    const arrows = document.querySelectorAll('.arrow-right');
+    const arrows = document.querySelectorAll('.arrow');
     expect(arrows.length).toBe(4);
   });
 
-  it('keeps the horizontal layout, which scrolls, for paths > 4 steps', () => {
+  it('shows routes over 3 songs from top to bottom, so nothing is cut off', () => {
     render(<PathViewer result={mockResult6Steps} isLoading={false} />);
     
     const timeline = document.querySelector('.path-timeline');
-    expect(timeline).toHaveClass('layout-horizontal');
+    expect(timeline).toHaveClass('tall');
     
-    const arrows = document.querySelectorAll('.arrow-right');
+    const arrows = document.querySelectorAll('.arrow');
     // 6 steps = source + (track + artist) * 6 = 1 + 12 = 13 nodes, so 12 arrows
     expect(arrows.length).toBe(12);
   });
@@ -148,9 +148,9 @@ describe('PathViewer', () => {
     expect(screen.getByText('Path Found (1 step)')).toBeInTheDocument();
     expect(screen.getByText('One Dance')).toBeInTheDocument();
     
-    // 1 step = source + track + artist = 3 nodes, so 2 arrows (horizontal layout)
+    // 1 step = source + track + artist = 3 nodes, so 2 arrows 
     const timeline = document.querySelector('.path-timeline');
-    expect(timeline).toHaveClass('layout-horizontal');
+    expect(timeline).toHaveClass('wide');
     const arrows = document.querySelectorAll('.arrow');
     expect(arrows.length).toBe(2);
   });
