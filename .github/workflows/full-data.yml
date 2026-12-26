@@ -33,29 +33,28 @@ jobs:
         with:
           python-version: "3.11"
       - run: sudo apt-get install -y -q lbzip2 && df -h / && nproc && free -g
-      # MusicBrainz names a new export before its files are all up, so take the newest one that can be downloaded.
+      # The newest export that can be downloaded. One can be listed while its files still answer 404.
+      # With none, build from the last one we kept, so corrections of ours still go out.
       - id: latest
         run: |
-          set -o pipefail
+          pick=none
           for name in $(curl -fsSL --retry 5 "$EXPORT/" | grep -oE '20[0-9]{6}-[0-9]{6}' | sort -ru); do
-            if curl -fsIL --retry 3 -o /dev/null "$EXPORT/$name/mbdump.tar.bz2"; then
-              echo "using $name"
-              echo "name=$name" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "$name isn't ready yet"
+            answer=$(curl -sSL -r 0-0 --max-filesize 1000 -o /dev/null -w '%{http_code} from %{url_effective}' "$EXPORT/$name/mbdump.tar.bz2" || true)
+            echo "$name: $answer"
+            case "$answer" in 206*) pick=$name; break;; esac
           done
-          echo "no export can be downloaded" >&2
-          exit 1
+          echo "using $pick"
+          echo "name=$pick" >> "$GITHUB_OUTPUT"
       # The download takes 20 minutes, so a second run on the same export skips it.
       - id: kept
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/export
           key: export3-${{ steps.latest.outputs.name }}
+          restore-keys: ${{ steps.latest.outputs.name == 'none' && 'export3-' || '' }}
       # Straight from the download into only the tables we need: the whole export wouldn't fit.
       - name: Download and unpack
-        if: steps.kept.outputs.cache-hit != 'true'
+        if: steps.kept.outputs.cache-hit != 'true' && steps.latest.outputs.name != 'none'
         env:
           LATEST: ${{ steps.latest.outputs.name }}
         run: |
@@ -69,7 +68,7 @@ jobs:
           cp "$RUNNER_TEMP/export/TIMESTAMP" "$RUNNER_TEMP/export/mbdump/"
           ls -la "$RUNNER_TEMP/export/mbdump"; df -h /
           for t in artist_alias l_artist_recording l_recording_recording link link_type artist recording release release_group medium track url isrc; do echo "$t: $(head -1 "$RUNNER_TEMP/export/mbdump/$t" | cut -c1-200)"; done
-      - if: steps.kept.outputs.cache-hit != 'true'
+      - if: steps.kept.outputs.cache-hit != 'true' && steps.latest.outputs.name != 'none'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/export
