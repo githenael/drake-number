@@ -5,7 +5,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from drake_number import answer_key, api, checked, musicbrainz as mb
-from drake_number.cli import _compute_widening
 
 JOR, REMI, FIKE = "j" * 22, "r" * 22, "f" * 22
 NAMES = {"m-jor": "Jorjiana", "m-remi": "Remi Wolf", "m-fike": "Dominic Fike"}
@@ -258,17 +257,16 @@ def test_an_old_guess_at_who_someone_is_is_forgotten(turn_on):
     """Rows saved when artists could be matched to Spotify by name alone."""
     reader = turn_on()
     run(reader)
-    with checked._db() as conn:
+    with checked.db.connect() as conn:
         conn.execute("UPDATE mb_artists SET guessed = 1 WHERE mbid = 'm-remi'")
     checked._world = (None, None)  # as after a restart
     assert checked.known(REMI) is None and checked.known(JOR)["name"] == "Jorjiana"
 
 
-def test_searches_reach_path_finder_but_not_the_game(turn_on):
+def test_searches_reach_path_finder(turn_on):
     run(turn_on())
     w = checked.world()
     assert len(w.routes(w.index(JOR), w.index(REMI)).levels) == 2
-    assert api._game_neighbor_maps() == {}
 
 
 def test_check_endpoint_answers_by_name(turn_on):
@@ -278,13 +276,6 @@ def test_check_endpoint_answers_by_name(turn_on):
     assert body["steps"] == 2 and body["coverage"]["checked"]
     assert client.post("/api/check", json={"source": "jorjiána", "target": "remi-wolf"}).json()["steps"] == 2
     assert client.post("/api/check", json={"source": "Nobody", "target": "Remi Wolf"}).status_code == 404
-
-
-def test_no_route_does_not_exit_the_server(monkeypatch):
-    monkeypatch.setattr("drake_number.cli.shortest_path", lambda **_: (None, {"nodes_visited": 1}))
-    assert _compute_widening("a", "b", "A", "B", 6, 10, json_mode=True)[0] is None
-    with pytest.raises(SystemExit):
-        _compute_widening("a", "b", "A", "B", 6, 10)
 
 
 # ----- the answer key -----

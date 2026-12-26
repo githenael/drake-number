@@ -2,141 +2,131 @@
 
 **Live demo:** https://drake-number.vercel.app
 
-![Taylor Swift is 2 songs from Drake: End Game with Future, then Tony Montana](docs/demo.png)
-<sub>Recorded in the app's offline sample-data mode.</sub>
+![Every shortest route from The Beatles to Drake, drawn as lines on a transit map](docs/demo.png)
 
-Six Degrees of Drake finds the shortest collaboration chain between any two artists, like a Bacon number for music. Every shared song is an edge in a graph, and the shortest chain is a breadth-first search over it. The data comes from [MusicBrainz](https://musicbrainz.org). The backend is Python and FastAPI with SQLite. The frontend is Next.js 14, React and TypeScript, tested with pytest, Jest and Playwright.
+Six Degrees of Drake finds the shortest chain of songs between any two artists, like a Bacon number for music. If Taylor Swift made a song with Future, and Future made one with Drake, then Taylor Swift is **2 songs** from Drake.
 
-If Taylor Swift made a song with Kendrick Lamar, and Kendrick Lamar made one with Drake, then Taylor Swift is **2 songs** from Drake.
+It searches every collaboration in [MusicBrainz](https://musicbrainz.org), about 734,000 artists and 1.9 million pairs, in about a millisecond. There's also a game: connect two artists yourself in 90 seconds.
+
+Python and FastAPI on Railway. Next.js, React and TypeScript on Vercel. No database server and no graph library.
 
 ## Run it
 
 ```bash
 pip install -e .
-uvicorn drake_number.api:app          # the API, on port 8000. No keys needed.
+uvicorn drake_number.api:app                # the API, on port 8000. No keys needed.
 cd frontend && npm install && npm run dev   # the site, on port 3000
 ```
 
-`PROVIDER=mock` runs the API on built-in sample data. `SQLITE_PATH` says where to keep what searches find.
+`PROVIDER=mock` runs the API on a few sample artists, offline. `SQLITE_PATH` says where to keep what searches find.
 
 ## Why it's hard
 
-- **A missing song looks the same as no song.** Reading only the artists someone picks can't prove a route is the shortest, or that there isn't one. So the app holds every collaboration MusicBrainz knows: about 745,000 artists and 1.9 million pairs.
-- **That has to fit in a small server and answer at once.** It takes about 200 MB, and a typical search takes about a millisecond.
+- **A missing song looks the same as no song.** Reading only the artists someone picks can't prove a route is the shortest, or that there isn't one. So the app holds every collaboration MusicBrainz knows.
+- **That has to fit in a small server and answer at once.** All of it takes about 180 MB.
+- **A credit isn't always a collaboration.** Samples, mashups and DJ remixes credit people who never met.
 - **Names are messy.** Miley Cyrus is filed under "MILEY", many artists share a name, and people misspell them.
 
-## Where the collaborations come from
+## How it works
 
-`.github/workflows/full-data.yml` turns MusicBrainz's full database export (7 GB, CC0) into one file of about 100 MB twice a week. It checks the file against the answer key, and publishes it as a release only if it passes. The site downloads new versions by itself.
-
-Two artists count as connected if they're credited together on a song that came out properly: it has an ISRC (the code labels give commercial releases), or it's on an official album, single or EP. DJ mixes, bootlegs and mashups don't count.
-
-A credit isn't always a collaboration, so some credited artists are left out of a song:
-
-- artists who are only **sampled** on it, going by MusicBrainz's notes on how songs were made
-- DJs who only **remixed** the finished song (a singer's or rapper's remix counts, since it's usually a new verse)
-- people who were **never alive at the same time**, or a group formed after the other artist died
-
-A few that no rule can tell are listed in `src/drake_number/data/not_together.txt`. Visitors can report more from any song on the map.
-
-Songs newer than the export are read from MusicBrainz's API when someone searches for the artists on them. It allows one request a second and is often busy, so nobody waits for it if there's a route to show, and a failed request never ends a search (`src/drake_number/checked.py`).
-
-A small file that ships with the app (`src/drake_number/data/musicbrainz.json`) supplies the game, and stands in for Path finder until the full one is downloaded. `.github/workflows/musicbrainz.yml` updates it every Monday.
-
-### How a route is found
-
-`src/drake_number/world.py` grows a circle of collaborators around each artist, always the smaller one next, until they touch. That looks at a tiny part of the graph and still finds every shortest route.
-
-Several routes are often equally short. The best one is picked by how likely each collaboration is: how many songs the two made together, and how well known the next artist is. A song by just two people counts for more than one of six, where some may only be credited because the whole album is. That never makes a route longer. Genres aren't used, because MusicBrainz publishes them under a non-commercial licence, and with every collaboration in memory there's no need to guess which way to look.
-
-### How sure is an answer?
-
-An answer is **checked** when it's the shortest route through all of MusicBrainz as of the date shown. Two artists that nothing connects get a checked answer too. "Checked" covers what MusicBrainz lists, not songs it has never heard of. An artist newer than the export may get **best so far** while their songs are read, and the page updates itself.
-
-### Accuracy check
-
-`src/drake_number/data/answer_key.txt` lists songs that definitely exist. From it come 200 pairs known to be one or two songs apart.
-
-```bash
-python -m drake_number.answer_key                 # this code, reading MusicBrainz
-python -m drake_number.answer_key --url <API URL> # a running site
+```
+MusicBrainz export (7 GB, twice a week)
+        |   full_data.py, in GitHub Actions
+        v
+one 95 MB file  --->  checked against known answers  --->  published as a release
+                                                                  |
+                                                                  v
+browser  --->  Next.js (Vercel)  --->  FastAPI (Railway), with the whole graph in memory
 ```
 
-`.github/workflows/accuracy.yml` runs 60 of the pairs, in turn, on pull requests that change how answers are found and nightly against the live site. It fails under 90% and lists every miss. `frontend/tests/answers.smoke.spec.ts` also runs a short list of demo searches on the live site after every deploy and once a day: each has to be right, checked, and back within two seconds. Every new data file is scored on all 200 pairs. When someone finds a wrong answer, add its songs to the file.
+| | |
+| --- | --- |
+| `full_data.py` | Turns the export into one file, and decides what counts as a collaboration |
+| `world.py` | Holds the graph in memory, finds routes, and finds artists by name |
+| `checked.py` | Keeps the data current, and reads songs newer than the export |
+| `game.py` | The game's rules |
+| `api.py` | The web API |
+| `answer_key.py` | Scores the site against songs known to exist |
 
-## The game
+### The graph in memory
 
-Set `NEXT_PUBLIC_SHOW_GAME=0` when building the frontend to hide it.
+Artists and songs are numbered. All edges sit in flat arrays sorted by artist, with an array saying where each artist's part starts (compressed sparse rows). Names are one long string with an array of positions. Finding whether two artists share a song is a binary search in one artist's part.
 
-The daily puzzle draws from the well-known artists whose full catalogs the importer has read, so the names are recognizable and the links are real.
+### Finding a route
 
-![Playing the game: one step into a route from Taylor Swift to Stevie Wonder](docs/game.png)
-<sub>Recorded in sample-data mode.</sub>
+`world.py` grows a circle of collaborators around each artist, always the smaller one next, until they touch. It finishes a whole level before comparing, so the result is the shortest route, and every other route of that length comes out of the same search. The number of routes can grow exponentially, so they're counted while walking back over the levels, never listed one by one. Tests compare it with a plain search over every route on random graphs.
 
-The **Game** tab turns the graph into a race. You get two artists, a daily puzzle everyone shares or two you pick, and 90 seconds to connect them. Each turn you name an artist who made a song with the last one in your chain.
+Several routes are often equally short. The one shown first is picked by how closely each pair worked together, and how well known the next artist is. A song by just two people counts for more than one of six. That never makes a route longer.
 
-- **Scoring:** reaching the target is worth 1,000. Each hop over par (the true shortest path) costs 200. Unused time is worth up to 300. Each song adds up to 100 for rarity (based on how connected its artists are), so a deeper cut scores more.
-- **Results:** at the end you see your chain next to the shortest one, plus a share card (🟢🟢🟢 3 steps (best 3) · 47s left · 1,392 pts).
-- **Daily puzzle:** picked deterministically from the date (a SHA-256 seeds the RNG), from well-connected artists 2–4 hops apart. No storage needed, and everyone gets the same pair.
-- **Server-side rules:** each guess is checked against the current artist's collaborators (one CSR slice, then a binary search to confirm the edge). The server keeps the clock and the chain, so neither the time limit nor the score can be faked. Runs live in a bounded LRU (`OrderedDict`), and autocomplete is a binary search into a sorted list of normalized names.
+### Measured on the real data
 
-Logic: `src/drake_number/game.py` (pure, tested with a fake clock in `tests/test_game.py`). API: `POST /api/game/start | guess | undo | finish`, `GET /api/game/suggest?q=`.
+`python benchmarks/real_data.py collaborations.zip`
 
-## Data structures and design decisions
+| | Simple version | This site |
+| --- | --- | --- |
+| Memory for the graph | 530 MB (Python dictionaries) | 39 MB (flat arrays), **13x less** |
+| Typical search between two well-known artists | 32 ms (from one end) | 0.8 ms (from both ends), **about 40x faster** |
+| Slowest of 200 searches | 881 ms | 9 ms |
 
-**Shortest paths that are actually shortest.** The original search, still used by the command-line tool, is a *level-synchronous* bidirectional BFS: each round expands one whole level of the smaller frontier, then picks the meeting point with the smallest total distance. The earlier version expanded node by node and stopped at the first meeting, which returned a longer-than-necessary path on 2.6% of 1,209 random test graphs. Now it matches plain BFS on all of them (`tests/test_bfs_shortest.py`). `max_depth` is now enforced as the total path length.
+Both searches gave the same distance for all 200 pairs.
 
-**A compact in-memory graph** (`src/drake_number/graph.py`). Every collaboration we know is held in memory:
+<details>
+<summary>The first version's benchmark</summary>
 
-- **Interning:** each artist's id string is mapped to a dense integer once.
-- **CSR adjacency:** all edges in one flat array sorted by artist, with an offsets array marking each artist's slice (no hash table per artist).
-- **Symmetric edges:** if either artist's data shows the collaboration, both directions exist.
-
-**Precomputed Drake numbers.** One single-source BFS from the target fills `dist[]` and `parent[]` arrays for every artist. A distance is then an O(1) read, and the path an O(d) walk up the parents. The tables are rebuilt only when a search finds something new.
-
-Benchmark on a 50,000-artist synthetic network (preferential attachment, ~150K collaborations; `python scripts/bench_graph.py`):
+The first version searched an artist at a time and was measured on a synthetic network of 50,000 artists. `benchmarks/first_design.py` keeps that code so its numbers can be reproduced. They depend on the Python version. The live site no longer uses a precomputed table: with every artist as a possible target, there's nothing single to precompute, and a search is fast enough.
 
 | | Before | After |
 | --- | --- | --- |
-| Graph memory | 90.9 MB (dict of dicts) | 10.0 MB (CSR) |
-| Nodes expanded per query | 336 (one-way BFS) | 12 (bidirectional) |
-| Query time | 0.29 ms (live search) | 2.9 µs (precomputed lookup; table built once in 58 ms) |
+| Graph memory | 90.9 MB (dict of dicts) | 10.0 MB (flat arrays) |
+| Query time | 0.29 ms (live search) | 2.9 µs (precomputed distances to one artist) |
 
-When each expansion is a network request, nodes expanded is the cost that matters.
+</details>
 
-## Technical Details
+## What counts as a collaboration
 
-- **Language**: Python 3.9+
-- **Storage**: SQLite
-- **Data**: MusicBrainz
+Two artists are connected if they're credited together on a song that came out properly: it has an ISRC (the code labels give commercial releases), or it's on an official album, single or EP. Some credited artists are left out:
 
-`drake-number compute "Taylor Swift"` is the original command-line tool. It searches Spotify live with your own API keys, and the site doesn't use it.
+- **mashups, bootlegs and DJ mixes**
+- artists who are only **sampled**, going by MusicBrainz's notes on how songs were made
+- DJs who only **remixed** the finished song (a singer's or rapper's remix counts, since it's usually a new verse)
+- people who were **never alive at the same time**
+
+A few that no rule can tell are listed by hand in `data/not_together.txt`. Visitors can report more from any song on the map. Samples that MusicBrainz hasn't noted can still slip through.
+
+Genres would be a natural hint for picking routes, but MusicBrainz publishes them under a non-commercial licence, so they aren't used. The rest is CC0.
+
+## How sure is an answer?
+
+An answer is **checked** when it's the shortest route through all of MusicBrainz as of the date shown. Two artists that nothing connects get a checked answer too. "Checked" covers what MusicBrainz lists, not songs it has never heard of.
+
+Songs newer than the export are read from MusicBrainz's API when someone searches for the artists on them. It allows one request a second and is often busy, so nobody waits for it if there's a route to show, and a failed request never ends a search.
+
+**Accuracy checks:**
+
+- `data/answer_key.txt` lists songs that definitely exist. From it come 200 pairs known to be one or two songs apart. Every new data file must get at least 95% of them right, connect 17 demo pairs, leave out 10 known false links and keep 7 real ones a rule could wrongly drop, or it isn't published.
+- `accuracy.yml` scores 60 of the pairs against the live site every night.
+- `smoke.yml` runs a few demo searches on the live site after each deploy and every day. Each has to be right, checked, and back within two seconds.
+
+## The game
+
+![A finished game: a route from Jordan Ward to Jorjiana, next to the best ones](docs/game.png)
+
+You get two artists, a daily puzzle everyone shares or two you pick, and 90 seconds to connect them. Each turn you name an artist who made a song with the last one in your chain. It uses the same data as the rest of the site, so any real collaboration MusicBrainz lists counts.
+
+- **Scoring:** reaching the target is worth 1,000. Each song over the shortest route costs 200. Unused time is worth up to 300. Each step adds up to 100 for lesser-known artists.
+- **Daily puzzle:** the date seeds the random numbers (SHA-256), so everyone gets the same pair of well-known artists, 2 to 4 songs apart, and nothing has to be stored.
+- **Fair play:** the server keeps the clock and the chain and checks every guess, so neither the time nor the score can be faked.
+
+## Tests
+
+```bash
+pip install -e ".[dev]" && pytest          # the API and the search
+cd frontend && npm run test:component       # components
+npx playwright install chromium && npx playwright test   # the site and the game in a real browser, at desktop and phone sizes
+```
+
+All of them run on every pull request.
 
 ## License
 
 MIT
-
-## All shortest routes, as a tree
-
-![Both shortest routes from Taylor Swift to Drake, drawn as two lines on a transit map](docs/route-tree.png)
-
-*Recorded on a small demo graph of real collaborations, with Path finder's search responses stubbed.*
-
-Path finder and the game's results draw **every equally short route** the cache knows as a branching tree of songs. Each song is a node showing the artists on it, and two songs connect when they share an artist. Tap a song to highlight only the routes through it.
-
-`GET /api/routes?source=&target=` answers from the precomputed BFS: a song u→v is on a shortest route exactly when `dist[v] == dist[u] − 1`. It walks forward from the source one level at a time, counts the routes with a DP (the count can grow exponentially, so they're never listed out), and keeps up to 8 songs per step without letting any branch dead-end.
-
-## Browser tests
-
-Playwright plays the game in a real browser, at desktop and phone sizes, against the real API running on mock artist data (`tests/fixtures/mock_data.json`).
-
-```bash
-pip install -e .
-cd frontend && npm ci && npx playwright install chromium
-npx playwright test --project=game-desktop --project=game-mobile   # starts the API and site for you
-npx playwright show-report                                         # screenshots, videos and traces of failures
-```
-
-- **On every PR and push to main**, `.github/workflows/e2e.yml` runs these tests and uploads the report.
-- **After each production deploy, and daily**, `.github/workflows/smoke.yml` runs read-only checks on the live site (`tests/smoke.spec.ts`), including known answers such as SZA being one step from Drake (`tests/answers.smoke.spec.ts`).
-- To run the smoke checks yourself: `SMOKE_BASE_URL=https://drake-number.vercel.app npx playwright test --project=smoke`.

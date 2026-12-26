@@ -6,13 +6,9 @@ import { test, expect, Page } from '@playwright/test';
  * Mock graph (tests/fixtures/mock_data.json):
  *   Taylor Swift — Kendrick Lamar — Drake — The Weeknd — Rihanna
  *   ("Bad Blood (Remix)", "Poetic Justice", "Crew Love", "Love Me")
- * plus one hidden song, Taylor Swift — Rihanna ("Hidden Song"), that only the
- * live check can find (MOCK_HIDDEN_LINKS=1).
  *
  * The server's time limit is 30s here (GAME_TIME_LIMIT_SECONDS in playwright.config.ts).
  */
-
-const API = process.env.NEXT_PUBLIC_API_URL || `http://localhost:${process.env.E2E_API_PORT || 8000}`;
 
 async function startCustom(page: Page, from: string, to: string) {
   await page.goto('/game');
@@ -83,14 +79,14 @@ test.describe('game', () => {
     await expect(page.locator('p.error')).toContainText('Poetic Justice');
   });
 
-  test('an artist the game does not have yet gets a clear message', async ({ page }) => {
+  test('an artist the game does not have gets a clear message', async ({ page }) => {
     await startCustom(page, 'Drake', 'Kanye West');
-    await expect(page.locator('p.error')).toContainText("isn't in the game yet");
+    await expect(page.locator('p.error')).toContainText("isn't in the game");
   });
 
   test('a wrong guess is rejected and the chain does not change', async ({ page }) => {
     await startCustom(page, 'Taylor Swift', 'The Weeknd');
-    await guess(page, 'The Weeknd'); // no song together, live check finds none either
+    await guess(page, 'The Weeknd'); // no song together
     await expect(page.locator('p.error')).toContainText('No song found with Taylor Swift and The Weeknd');
     await expect(page.locator('.chain li')).toHaveCount(1); // just the start artist
   });
@@ -134,33 +130,5 @@ test.describe('game', () => {
     await startCustom(page, 'Taylor Swift', 'The Weeknd');
     await expect(page.getByRole('heading', { name: 'Out of time' })).toBeVisible({ timeout: 45_000 });
     await expect(page.getByPlaceholder(/Who has a song with/)).toHaveCount(0);
-  });
-});
-
-test.describe('live check for songs the game does not know', () => {
-  // This test teaches the shared server a new song, so it runs once (desktop only).
-  test.describe.configure({ mode: 'serial' });
-
-  test('a real song unlocks, beats the best route, and updates everything', async ({ page, request }, info) => {
-    test.skip(info.project.name !== 'game-desktop', 'changes shared server state; run once');
-
-    await startCustom(page, 'Taylor Swift', 'Rihanna');
-    await expect(page.getByText('best route: 4 steps')).toBeVisible();
-
-    // Taylor and Rihanna's "Hidden Song" isn't in the cache: the game checks "Spotify".
-    await guess(page, 'Rihanna');
-    await expect(page.getByRole('heading', { name: /You made it!/ })).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(/You found a shorter route than we knew \(ours was 4 steps\)/)).toBeVisible();
-    await expect(page.getByText('Shorter route than ours')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Best possible route (1 step)' })).toBeVisible();
-    await expect(page.locator('pre.share')).toContainText('shorter route than we knew (was 4)');
-
-    // The song is saved: a new game knows they already have a song together...
-    await startCustom(page, 'Taylor Swift', 'Rihanna');
-    await expect(page.locator('p.error')).toContainText('already have a song together: “Hidden Song”');
-
-    // ...and so does the rest of the app.
-    const dn = await (await request.get(`${API}/api/drake-number/artist-taylor?target=artist-rihanna`)).json();
-    expect(dn.drake_number).toBe(1);
   });
 });

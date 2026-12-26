@@ -41,6 +41,9 @@ interface ComputeResult {
   routes?: Routes;
 }
 
+/** One tap from an empty page to an answer. Names, so they never go stale. */
+const EXAMPLES = [['The Beatles', 'Drake'], ['Jordan Ward', 'Jorjiana'], ['Adele', 'Kendrick Lamar'], ['Black Coffee', 'Taylor Swift']];
+
 const RECHECK_MS = 4000;
 const MAX_RECHECKS = 12;
 
@@ -163,12 +166,12 @@ function HomeContent() {
 
   // Handle compute (separated from form submission for reuse)
   const handleCompute = async (
-    srcId?: string,
-    tgtId?: string,
+    from?: Asked,
+    to?: Asked,
     skipUrlUpdate = false
   ) => {
-    const source = srcId ? { id: srcId } : asking(sourceArtist, sourceText);
-    const target = tgtId ? { id: tgtId } : asking(targetArtist, targetText);
+    const source = from ?? asking(sourceArtist, sourceText);
+    const target = to ?? asking(targetArtist, targetText);
 
     if (!source || !target) {
       setError({ message: 'Please select both source and target artists' });
@@ -299,7 +302,7 @@ function HomeContent() {
     // The answer brings both names with it. Only look them up if there isn't one.
     setSourceArtist(undefined);
     setTargetArtist(undefined);
-    handleCompute(srcId, tgtId, true).then((answered) => {
+    handleCompute({ id: srcId }, { id: tgtId }, true).then((answered) => {
       if (answered) return;
       loadArtistById(srcId).then((artist) => artist && setSourceArtist(artist));
       loadArtistById(tgtId).then((artist) => artist && setTargetArtist(artist));
@@ -360,6 +363,15 @@ function HomeContent() {
           )}
         </div>
       </form>
+
+      {!result && !error && !isLoading && (
+        <p className="examples">
+          Or try{' '}
+          {EXAMPLES.map(([from, to]) => (
+            <button type="button" className="plain" key={from} onClick={() => handleCompute({ name: from }, { name: to })}>{from} to {to}</button>
+          ))}
+        </p>
+      )}
 
       {isLoading && <ComputeProgress />}
 

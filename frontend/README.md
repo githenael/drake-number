@@ -22,7 +22,6 @@ Open [http://localhost:3000](http://localhost:3000).
 ## Testing
 
 ```bash
-npm test          # Run Playwright tests
-npm run test:ui   # Interactive UI mode
+npm run test:component   # components (Jest)
+npm test                 # the site and the game in a real browser (Playwright). Starts the API on sample data.
 ```
-

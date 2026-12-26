@@ -101,6 +101,19 @@ test('songs link to their credits', async ({ page }) => {
   if (process.env.SHOT) await page.screenshot({ path: '/tmp/credits.png' });
 });
 
+test('an example runs with one tap', async ({ page }) => {
+  let asked: unknown;
+  await page.route('**/api/compute', (route) => {
+    asked = route.request().postDataJSON();
+    return route.fulfill({ json: RESULT });
+  });
+  if (process.env.SHOT) await page.screenshot({ path: '/tmp/home.png' });
+  await page.getByRole('button', { name: 'The Beatles to Drake' }).click();
+  await expect(page.getByRole('heading', { name: 'Taylor Swift is 2 songs from Drake' })).toBeVisible();
+  expect(asked).toEqual({ source: { name: 'The Beatles' }, target: { name: 'Drake' } });
+  await expect(page.locator('.examples')).toHaveCount(0);
+});
+
 test('a shared link runs by itself', async ({ page }) => {
   await mockCompute(page, RESULT);
   await page.goto('/?src=taylor-id&tgt=drake-id&mode=widen');

@@ -2,8 +2,7 @@
 
 Two halves:
 
-* ``Collaborations`` reads the data file that ships with the app and hands it to
-  the graph. No network.
+* ``Collaborations`` reads the data file that ships with the app. No network.
 * ``Crawler`` builds that file. It starts from a list of well-known artists,
   reads each one's recordings, and moves outward through whoever they share
   songs with, best-connected artists first. Run it with
@@ -21,7 +20,6 @@ import re
 import threading
 import time
 import unicodedata
-from bisect import bisect_left, bisect_right
 from collections import Counter
 from datetime import date, timedelta
 from functools import lru_cache
@@ -33,7 +31,7 @@ SEED_FILE = Path(__file__).parent / "data" / "musicbrainz_seeds.txt"
 API = "https://musicbrainz.org/ws/2"
 USER_AGENT = "SixDegreesOfDrake/0.1 (https://github.com/githenael/drake-number)"
 
-PREFIX = "mb:"  # marks MusicBrainz ids, so they are never sent to Spotify
+PREFIX = "mb:"  # marks MusicBrainz ids, as opposed to the Spotify ids in old links
 MAX_ARTISTS_ON_SONG = 10  # more than this is usually a compilation or charity single
 PAGE = 100
 VARIOUS_ARTISTS = "89ad4ac3-39f7-470e-963a-56509c546377"
@@ -99,27 +97,6 @@ class Collaborations:
             count[b] += 1
         return count
 
-    def neighbor_maps(self) -> Dict[str, Dict[str, Dict[str, Any]]]:
-        """Everyone's collaborators, in the shape ArtistGraph takes.
-
-        Artists are keyed by the Spotify id MusicBrainz lists for them, when
-        there is one, so links people have shared keep working.
-        """
-        def node(mbid: str) -> str:
-            spotify = self.artists[mbid]["spotify"]
-            return spotify[0] if spotify else PREFIX + mbid
-
-        key = {mbid: node(mbid) for mbid in self.artists}
-        maps: Dict[str, Dict[str, Dict[str, Any]]] = {}
-        for (a, b), p in self.pairs.items():
-            for x, y in ((a, b), (b, a)):
-                maps.setdefault(key[x], {})[key[y]] = {
-                    "track_id": PREFIX + p["recording"],
-                    "track_name": p["song"],
-                    "neighbor_name": self.artists[y]["name"],
-                }
-        return maps
-
     def well_known(self, names: Optional[Iterable[str]] = None) -> Set[str]:
         """Graph ids of the artists on the seed list whose own catalog has been read.
 
@@ -135,27 +112,10 @@ class Collaborations:
                 best[name] = mbid
         return {(self.artists[m]["spotify"] or [PREFIX + m])[0] for m in best.values()}
 
-    def song_popularity(self) -> Dict[str, int]:
-        """0-100 for each song, from how connected its less-connected artist is.
-
-        MusicBrainz has no play counts. This keeps the game's idea that a deeper
-        cut scores more, without using any Spotify data.
-        """
-        degree = self.degrees()
-        least: Dict[str, int] = {}
-        for (a, b), p in self.pairs.items():
-            track = PREFIX + p["recording"]
-            least[track] = max(least.get(track, 0), min(degree[a], degree[b]))
-        # Rank songs against each other, so scores spread evenly from 0 to 100.
-        ranked = sorted(least.values())
-        return {
-            track: round(50 * (bisect_left(ranked, n) + bisect_right(ranked, n)) / len(ranked))
-            for track, n in least.items()
-        }
-
 
 def plain(name: str) -> str:
     """A name without case, accents, spaces or punctuation: MusicBrainz writes JAY-Z as "JAŸ‐Z"."""
+    name = re.sub(r"\$(?=\w)|(?<=\w)\$", "s", re.sub(r"(?<=\w)!(?=\w)", "i", name))  # A$AP, P!nk
     letters = "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if not unicodedata.combining(c))
     return re.sub(r"[\W_]+", "", letters) or name
 
@@ -238,7 +198,7 @@ def spotify_ids(artist: Dict[str, Any]) -> List[str]:
 # compilations, nor remix releases, which without a label code are mostly fan edits.
 _PROPER = {"Mixtape/Street", "Soundtrack"}
 # "Skyfall X Mask Off", "... mashup", "AIDA Album Sampler": several songs in one
-TWO_SONGS = re.compile(r"\w\W*\s[xX×]\s\W*\w|\bmash-?\s?up\b|\bsampler\b|\bbootleg\b", re.I)
+TWO_SONGS = re.compile(r"\w\W*\s[xX×]\s\W*\w|\bmash-?\s?up\b|\bmegamix\b|\bsampler\b|\bbootleg\b", re.I)
 
 
 def officially_released(recording: Dict[str, Any]) -> bool:

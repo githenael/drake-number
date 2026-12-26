@@ -4,7 +4,6 @@ from datetime import date
 import pytest
 
 from drake_number import musicbrainz as mb
-from drake_number.storage_memory import MemoryNeighborStore
 
 DRAKE, SZA, WIZKID = "m-drake", "m-sza", "m-wizkid"
 DRAKE_SPOTIFY, SZA_SPOTIFY = "3TVXtAsR1Inumwj472S9r4", "7tYKF4w9nC0nq9CsPZTHyP"
@@ -153,42 +152,6 @@ def test_client_waits_between_requests_and_retries_when_busy():
     assert client.fetch("artist/y") == {"ok": True}
     assert now[0] - before >= 1
     assert client.fetch("artist/z") is None
-
-
-def ship(songs, links):
-    data, _ = crawl(songs, links=links)
-    data.save(mb.DATA_FILE)
-    mb.shipped.cache_clear()
-
-
-def test_game_uses_only_musicbrainz_outside_sample_mode(monkeypatch):
-    from drake_number import api
-
-    store = MemoryNeighborStore()
-    store.set_artist_neighbors("spotify-only", "album", 50, "US",
-                               {"x": {"neighbor_name": "X", "track_name": "T", "track_id": "t"}})
-    monkeypatch.setattr(api, "get_neighbor_store", lambda: store)
-    monkeypatch.setattr(api, "get_config", lambda: type("C", (), {"provider": "musicbrainz"})())
-    ship([song("Slime You Out", DRAKE, SZA)], {})
-    assert set(api._game_neighbor_maps()) == {"mb:" + DRAKE, "mb:" + SZA}
-    assert 0 <= api._track_popularity()("mb:r-Slime You Out") <= 100
-
-
-def test_musicbrainz_ids_are_never_sent_to_spotify(monkeypatch):
-    from drake_number import cli, provider
-
-    asked = []
-    monkeypatch.setattr(provider, "_get_artist_fn", lambda a: asked.append(a) or {"id": a, "image_url": "img-" + a})
-    monkeypatch.setattr(provider, "_get_tracks_batch_fn", lambda ids: asked.extend(ids) or [])
-    path = [
-        {"artist_name": "A", "artist_id": "a", "next_artist_name": "B", "next_artist_id": "mb:b",
-         "track_id": "mb:r1", "via_track_name": "One"},
-        {"artist_name": "B", "artist_id": "mb:b", "next_artist_name": "C", "next_artist_id": "c",
-         "track_id": "t2", "via_track_name": "Two"},
-    ]
-    _, _, steps = cli._enrich_path_with_images(path, "a", "c")
-    assert "t2" in asked and not [x for x in asked if x.startswith("mb:")]
-    assert steps[0]["from_artist_image_url"] == "img-a" and steps[1]["to_artist_image_url"] == "img-c"
 
 
 def run_main(monkeypatch, tmp_path, client, names):

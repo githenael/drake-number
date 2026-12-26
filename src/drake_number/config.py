@@ -9,6 +9,8 @@ from typing import Optional
 
 from dotenv import load_dotenv
 
+from . import db
+
 
 logger = logging.getLogger(__name__)
 
@@ -52,26 +54,8 @@ class Config:
             raise ConfigError(f"Invalid PROVIDER value: {provider}. Must be 'musicbrainz' or 'mock'.")
         self.provider = provider
 
-        # Cache DB path: CACHE_DB_URL takes precedence, then SQLITE_PATH, then DRAKE_CACHE_PATH, then default
-        cache_db_url = os.getenv("CACHE_DB_URL")
-        sqlite_path = os.getenv("SQLITE_PATH")
-        drake_cache_path = os.getenv("DRAKE_CACHE_PATH")
-        
-        if cache_db_url:
-            # For now, treat CACHE_DB_URL as a SQLite path (could be extended to support other DB URLs)
-            self.cache_db_path = cache_db_url
-        elif sqlite_path:
-            self.cache_db_path = sqlite_path
-        elif drake_cache_path:
-            self.cache_db_path = drake_cache_path
-        else:
-            # Default fallback
-            self.cache_db_path = "drake_cache.sqlite"
-            logger.warning(
-                "No cache DB path specified. Using default: drake_cache.sqlite. "
-                "Set CACHE_DB_URL, SQLITE_PATH, or DRAKE_CACHE_PATH to customize."
-            )
-        
+        self.cache_db_path = db.path()
+
         # Load optional configuration
         # Use APP_ENV to avoid conflict with system ENV variable (which can be /etc/profile)
         env_str = os.getenv("APP_ENV") or os.getenv("ENV", "dev")
