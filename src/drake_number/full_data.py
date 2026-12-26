@@ -353,7 +353,8 @@ MUST_CONNECT = [("Jordan Ward", "Jorjiana", 4), ("Kendrick Lamar", "Drake", 1), 
                 ("Uncle Waffles", "Drake", 4), ("Mulatu Astatke", "Drake", 6), ("Clairo", "Drake", 4)]
 MUST_NOT_SHARE_A_SONG = [  # mashups, samples, album-wide credits, and people who never met
     ("Radiohead", "JAY-Z"), ("Adele", "Future"), ("Aphex Twin", "Ye"), ("2Pac", "Pink Floyd"), ("Adele", "Tyga"),
-    ("Young Thug", "Jorjiana"), ("Otis Redding", "JAY-Z"), ("2Pac", "Kendrick Lamar"), ("Adele", "Erroll Garner")]
+    ("Young Thug", "Jorjiana"), ("Otis Redding", "JAY-Z"), ("2Pac", "Kendrick Lamar"), ("Adele", "Erroll Garner"),
+    ("Paul McCartney", "Kendrick Lamar")]
 MUST_SHARE_A_SONG = [  # real ones that a rule could wrongly drop
     ("Kendrick Lamar", "Jay Electronica"), ("Sean Paul", "DJ Snake"), ("Missy Elliott", "JAY-Z"), ("Queen", "David Bowie"),
     ("Lil Jon & The East Side Boyz", "Gangsta Boo"), ("Eminem", "50 Cent"), ("Fred again..", "Future")]

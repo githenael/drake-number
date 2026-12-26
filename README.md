@@ -109,7 +109,7 @@ Songs newer than the export are read from MusicBrainz's API when someone searche
 
 **Accuracy checks:**
 
-- `data/answer_key.txt` lists songs that definitely exist. From it come 200 pairs known to be one or two songs apart. Every new data file must get at least 95% of them right, connect 17 demo pairs, leave out 9 known false links and keep 7 real ones a rule could wrongly drop, or it isn't published.
+- `data/answer_key.txt` lists songs that definitely exist. From it come 200 pairs known to be one or two songs apart. Every new data file must get at least 95% of them right, connect 17 demo pairs, leave out 10 known false links and keep 7 real ones a rule could wrongly drop, or it isn't published.
 - `accuracy.yml` scores 60 of the pairs against the live site every night.
 - `smoke.yml` runs a few demo searches on the live site after each deploy and every day. Each has to be right, checked, and back within two seconds.
 
