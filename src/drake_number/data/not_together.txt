@@ -2,6 +2,7 @@
 # One per line, with names as MusicBrainz has them:
 #   artist | artist | song   a fan mashup: the whole song is left out
 #   artist | * | song        credited, but only sampled or named for the album: the artist is taken off the song
+#   artist | + | song        really on it, though the song also samples them
 # When someone finds a wrong link, add it here so it can't come back.
 
 # mashups
@@ -18,6 +19,8 @@ Tame Impala | Migos | Still Letting It Happen
 # credited but not there
 Young Thug | * | Biggest Since Michael Jack
 Adele | * | Reminded
+Adele | * | HomeTown
+Adele | * | Hometown Glory
 Pink Floyd | * | Proper Education
 Aphex Twin | * | Mcks ws, Mcks wr
 Radiohead | * | Avatar
@@ -25,3 +28,8 @@ Judas Priest | * | Change
 Judas Priest | * | Masked Avengers
 C418 | * | i love you
 Röyksopp | * | EVERYWHERE I GO (REMIND ME)
+
+# really on it
+Jay Electronica | + | Control
+Gangsta Boo | + | Da Blow
+Lil Jon & The East Side Boyz | + | Da Blow

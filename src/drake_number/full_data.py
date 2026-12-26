@@ -50,18 +50,22 @@ def _rows(folder: Path, table: str, columns: int) -> Iterator[List[str]]:
             yield line.rstrip("\n").split("\t", columns)
 
 
-def _not_together() -> Tuple[Dict[str, List[Set[str]]], Dict[str, Set[str]]]:
-    """Known wrong links: {song: [the artists of a mashup]} and {song: artists credited but not on it}."""
+def _not_together() -> Tuple[Dict[str, List[Set[str]]], Dict[str, Set[str]], Dict[str, Set[str]]]:
+    """What people checked: {song: [the artists of a mashup]}, {song: artists credited but not on it},
+    and {song: artists really on it, whatever the rules say}."""
     mashups: Dict[str, List[Set[str]]] = {}
     credits: Dict[str, Set[str]] = {}
+    really: Dict[str, Set[str]] = {}
     for line in NOT_TOGETHER.read_text(encoding="utf-8").splitlines():
         if line.strip() and not line.startswith("#"):
             a, b, title = line.split(" | ")
             if b.strip() == "*":
                 credits.setdefault(plain(title), set()).add(plain(a))
+            elif b.strip() == "+":
+                really.setdefault(plain(title), set()).add(plain(a))
             else:
                 mashups.setdefault(plain(title), []).append({plain(a), plain(b)})
-    return mashups, credits
+    return mashups, credits, really
 
 
 class Roles(NamedTuple):
@@ -160,7 +164,7 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
             credit_of_sample[rid] = credit
     _log(t0, f"{recordings:,} recordings, {len(songs):,} shared songs")
 
-    wrong, wrong_credits = _not_together()
+    wrong, wrong_credits, right_credits = _not_together()
     for rid, (_, title, credit) in list(songs.items()):
         if plain(title) in wrong:
             who = {plain(names[a][1]) for a in shared[credit]}
@@ -206,7 +210,8 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
         used |= {a for a in who if a not in roles.singers and (
             a in roles.remixers.get(rid, ())
             or (remix and len(plain(names[a][1])) > 2 and plain(names[a][1]) in plain(remix[1])))}
-        out = {a for a in who if a in used and a not in roles.performers.get(rid, ())}
+        out = {a for a in who if a in used and a not in roles.performers.get(rid, ())
+               and plain(names[a][1]) not in right_credits.get(plain(title), ())}
         for name in wrong_credits.get(plain(title), ()):
             out |= {a for a in who if plain(names[a][1]) == name}
         return out

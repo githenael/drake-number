@@ -98,16 +98,17 @@ def test_mashups_are_not_songs_together(tmp_path):
 
 
 def test_people_who_were_not_there_do_not_count(tmp_path):
-    who = dict.fromkeys(["Rapper", "Soul Singer", "DJ", "Singer", "Vocalist", "Old Pianist", "Star", "Young Thug", "Jorjiana", "Sk8star"])
+    who = dict.fromkeys(["Rapper", "Soul Singer", "Tiësto", "Singer", "Vocalist", "Old Pianist", "Star", "Young Thug", "Jorjiana", "Sk8star"])
     folder = write_export(tmp_path / "e", [
         ("Flip", ["Rapper", "Soul Singer"], {}),  # samples song 2
         ("Old Song", ["Soul Singer"], {}),
-        ("Hit (DJ remix)", ["Singer", "DJ"], {}),
+        ("Hit (Tiësto remix)", ["Singer", "Tiësto"], {}),
         ("Hit (Vocalist remix)", ["Singer", "Vocalist"], {}),  # a new verse
         ("Interlude", ["Star", "Old Pianist"], {}),
         ("Biggest Since Michael Jack", ["Young Thug", "Jorjiana", "Sk8star"], {})], who)
     names = list(who)
     rows = [line.split("\t") for line in (folder / "artist").read_text().splitlines()]
+    rows[names.index("Old Pianist")][10] = "1"  # a person
     rows[names.index("Old Pianist")][7], rows[names.index("Star")][4], rows[names.index("Star")][10] = "1977", "1988", "1"
     (folder / "artist").write_text("".join("\t".join(r) + "\n" for r in rows))
     (folder / "link_type").write_text("1\t\\N\t0\tg\trecording\trecording\tsamples material\t\t\n"
