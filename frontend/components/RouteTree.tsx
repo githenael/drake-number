@@ -2,7 +2,7 @@
 
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { lineColor } from '@/lib/lines';
-import { creditsUrl } from '@/lib/proof';
+import { creditsUrl, reportUrl } from '@/lib/proof';
 
 /** Shape returned by GET /api/routes and the game's result.routes. */
 export interface RouteSong {
@@ -161,7 +161,8 @@ export default function RouteTree({ routes, title }: { routes: Routes; title?: s
         </p>
         {song && credits && (
           <p className="rt-sub">
-            <b>{song.track_name}</b>, {song.artists.join(' & ')}. <a href={credits} target="_blank" rel="noreferrer">See the credits on MusicBrainz</a>
+            <b>{song.track_name}</b>, {song.artists.join(' & ')}. <a href={credits} target="_blank" rel="noreferrer">See the credits on MusicBrainz</a>{' or '}
+            <a href={reportUrl(song.track_name, song.artists)} target="_blank" rel="noreferrer">report a wrong link</a>.
           </p>
         )}
       </div>

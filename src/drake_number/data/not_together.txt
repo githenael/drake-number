@@ -1,7 +1,27 @@
-# Songs that credit artists who never worked together: fan mashups and samples that no rule catches.
-# One per line: artist | artist | song. Names as MusicBrainz has them. The whole song is left out.
+# Songs that credit artists who weren't there, where no rule in full_data.py can tell.
+# One per line, with names as MusicBrainz has them:
+#   artist | artist | song   a fan mashup: the whole song is left out
+#   artist | * | song        credited, but only sampled or named for the album: the artist is taken off the song
 # When someone finds a wrong link, add it here so it can't come back.
+
+# mashups
 Aphex Twin | Ye | Chapter 4 (Blame Game)
 2Pac | Pink Floyd | Hold On
 The Beatles | Bob Marley | Let No Woman Cry
 Daft Punk | Survivor | RoboTiger
+Sigur Rós | Mobb Deep | Shook
+Foo Fighters | Alesso | Best of Clash
+Muse | NF | HOPE Blockades
+Muse | The Score | Stronger Uprising
+Tame Impala | Migos | Still Letting It Happen
+
+# credited but not there
+Young Thug | * | Biggest Since Michael Jack
+Adele | * | Reminded
+Pink Floyd | * | Proper Education
+Aphex Twin | * | Mcks ws, Mcks wr
+Radiohead | * | Avatar
+Judas Priest | * | Change
+Judas Priest | * | Masked Avengers
+C418 | * | i love you
+Röyksopp | * | EVERYWHERE I GO (REMIND ME)

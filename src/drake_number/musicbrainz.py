@@ -237,7 +237,8 @@ def spotify_ids(artist: Dict[str, Any]) -> List[str]:
 # Kinds of release that mean a song properly came out. Not DJ mixes, live albums or
 # compilations, nor remix releases, which without a label code are mostly fan edits.
 _PROPER = {"Mixtape/Street", "Soundtrack"}
-TWO_SONGS = re.compile(r"\w\W*\s[xX×]\s\W*\w")  # "Skyfall X Mask Off": a mashup
+# "Skyfall X Mask Off", "... mashup", "AIDA Album Sampler": several songs in one
+TWO_SONGS = re.compile(r"\w\W*\s[xX×]\s\W*\w|\bmash-?\s?up\b|\bsampler\b|\bbootleg\b", re.I)
 
 
 def officially_released(recording: Dict[str, Any]) -> bool:
