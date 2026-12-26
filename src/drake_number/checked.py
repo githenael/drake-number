@@ -177,7 +177,7 @@ def _read_in_full(artist_id: str) -> bool:
 
 # ----- the full export ---------------------------------------------------------
 FULL_DATA_URL = "https://github.com/githenael/drake-number/releases/download/collaborations/collaborations.zip"
-LOOK_AGAIN_SECONDS = 6 * 60 * 60
+LOOK_AGAIN_SECONDS = 10 * 60  # asks only whether the file changed, so it costs next to nothing
 RETRY_DOWNLOAD_SECONDS = 5 * 60
 
 

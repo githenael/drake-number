@@ -96,6 +96,8 @@ test('songs link to their credits', async ({ page }) => {
   await page.locator('.rt-song').click();
   await expect(page.getByRole('link', { name: 'See the credits on MusicBrainz' }))
     .toHaveAttribute('href', 'https://musicbrainz.org/recording/0f42ab32-22cd-4dcf-927b-a8d9a183d68b');
+  await expect(page.getByRole('link', { name: 'report a wrong link' }))
+    .toHaveAttribute('href', /issues\/new\?title=Not\+a\+real\+collaboration%3A\+Taylor\+Swift\+and\+Drake/);
   if (process.env.SHOT) await page.screenshot({ path: '/tmp/credits.png' });
 });
 

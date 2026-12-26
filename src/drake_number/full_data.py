@@ -9,8 +9,9 @@ non-commercial licence.
 
 What counts as a collaboration is the same as everywhere else in the app: 2 to
 10 people credited on a song that came out properly (it has an ISRC, or is on an
-official album, single or EP). See ``musicbrainz.credited_artists``. Mashups are
-left out: they credit artists who never met.
+official album, single or EP). See ``musicbrainz.credited_artists``. People who
+weren't there don't count: mashups, samples, DJs who remixed a finished song, and
+people who were never alive at the same time.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ import unicodedata
 import zipfile
 from array import array
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Set, Tuple
+from typing import Any, Dict, Iterator, List, NamedTuple, Set, Tuple
 
 from .musicbrainz import MAX_ARTISTS_ON_SONG, TWO_SONGS, VARIOUS_ARTISTS, plain
 
@@ -30,6 +31,7 @@ FORMAT = 1
 FAME = lambda links, people: 10 * (1 + links) ** 2 * (1 + people) ** 0.25
 STRENGTH_UNIT = 100  # a song by just the two of them
 NOT_TOGETHER = Path(__file__).parent / "data" / "not_together.txt"
+REMIX = re.compile(r"\(([^()]*?)\s(?:re-?mix|rmx|edit|bootleg|mix|dub|rework|flip|version)\b[^()]*\)", re.I)
 OFFICIAL = "1"
 PRIMARY = {"1", "2", "3"}  # album, single, EP
 PROPER_SECONDARY = {"2", "9"}  # soundtrack, mixtape/street. Remix releases without label codes are mostly fan edits.
@@ -48,23 +50,60 @@ def _rows(folder: Path, table: str, columns: int) -> Iterator[List[str]]:
             yield line.rstrip("\n").split("\t", columns)
 
 
-def _not_together() -> Dict[str, List[Set[str]]]:
-    """Known wrong links: {song title: [the two artists]}."""
-    out: Dict[str, List[Set[str]]] = {}
+def _not_together() -> Tuple[Dict[str, List[Set[str]]], Dict[str, Set[str]], Dict[str, Set[str]]]:
+    """What people checked: {song: [the artists of a mashup]}, {song: artists credited but not on it},
+    and {song: artists really on it, whatever the rules say}."""
+    mashups: Dict[str, List[Set[str]]] = {}
+    credits: Dict[str, Set[str]] = {}
+    really: Dict[str, Set[str]] = {}
     for line in NOT_TOGETHER.read_text(encoding="utf-8").splitlines():
         if line.strip() and not line.startswith("#"):
-            a, b, title = (plain(part) for part in line.split(" | "))
-            out.setdefault(title, []).append({a, b})
-    return out
+            a, b, title = line.split(" | ")
+            if b.strip() == "*":
+                credits.setdefault(plain(title), set()).add(plain(a))
+            elif b.strip() == "+":
+                really.setdefault(plain(title), set()).add(plain(a))
+            else:
+                mashups.setdefault(plain(title), []).append({plain(a), plain(b)})
+    return mashups, credits, really
 
 
-def _mashups(folder: Path) -> Set[int]:
-    """Recordings made by mixing other recordings together. Their artists never met."""
-    if not (folder / "l_recording_recording").exists():
-        return set()
-    kinds = {r[0] for r in _rows(folder, "link_type", 8) if "mash" in r[6].lower()}
-    links = {r[0] for r in _rows(folder, "link", 2) if r[1] in kinds}
-    return {int(r[2]) for r in _rows(folder, "l_recording_recording", 4) if r[1] in links}  # r[3] is what it's made of
+class Roles(NamedTuple):
+    """What MusicBrainz says about how songs were made, beyond who is credited."""
+
+    mashups: Set[int]  # recordings mixed together from others
+    samples: Dict[int, Set[int]]  # recording -> recordings it samples
+    performers: Dict[int, Set[int]]  # recording -> artists who sing or play on it
+    sampled: Dict[int, Set[int]]  # recording -> artists it samples
+    remixers: Dict[int, Set[int]]  # recording -> who remixed it
+    singers: Set[int]  # artists who sing or rap more often than they remix
+
+
+def _roles(folder: Path) -> Roles:
+    kinds = {r[0]: (r[4], r[5], r[6].lower()) for r in _rows(folder, "link_type", 8)}
+    links = {r[0]: kinds[r[1]] for r in _rows(folder, "link", 2) if r[1] in kinds
+             and kinds[r[1]][:2] in (("recording", "recording"), ("artist", "recording"))}
+    roles = Roles(set(), {}, {}, {}, {}, set())
+    sings: Dict[int, int] = {}
+    for r in _rows(folder, "l_recording_recording", 4):  # r[2] is made from r[3]
+        name = links.get(r[1], ("", "", ""))[2]
+        if "mash" in name:
+            roles.mashups.add(int(r[2]))
+        elif "sample" in name:
+            roles.samples.setdefault(int(r[2]), set()).add(int(r[3]))
+    for r in _rows(folder, "l_artist_recording", 4):  # artist r[2] on recording r[3]
+        name = links.get(r[1], ("", "", ""))[2]
+        if name in ("vocal", "instrument", "performer"):
+            roles.performers.setdefault(int(r[3]), set()).add(int(r[2]))
+            if name == "vocal":
+                sings[int(r[2])] = sings.get(int(r[2]), 0) + 1
+        elif "sample" in name:
+            roles.sampled.setdefault(int(r[3]), set()).add(int(r[2]))
+        elif name == "remixer":
+            roles.remixers.setdefault(int(r[3]), set()).add(int(r[2]))
+            sings[int(r[2])] = sings.get(int(r[2]), 0) - 1
+    roles.singers.update(a for a, n in sings.items() if n > 0)
+    return roles
 
 
 def _latin(name: str) -> bool:
@@ -81,6 +120,7 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
 
     # Who is on each credit
     names: Dict[int, Tuple[str, str, str]] = {}  # artist -> (gid, name, note)
+    years: Dict[int, Tuple[int, int, bool]] = {}  # artist -> (born or formed, died, is a person)
     skip: Set[int] = set()
     for r in _rows(folder, "artist", 14):
         aid = int(r[0])
@@ -88,6 +128,8 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
         if r[1] == VARIOUS_ARTISTS or name.startswith("["):  # [unknown], [traditional]...
             skip.add(aid)
         names[aid] = (r[1], name, _text(r[13]))
+        if r[4] != "\\N" or r[7] != "\\N":
+            years[aid] = (int(r[4]) if r[4] != "\\N" else -9999, int(r[7]) if r[7] != "\\N" else 9999, r[10] == "1")
     _log(t0, f"{len(names):,} artists")
 
     people: Dict[int, List[int]] = {}
@@ -102,8 +144,11 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
               if 2 <= len(p) <= MAX_ARTISTS_ON_SONG and not skip.intersection(p)}
     _log(t0, f"{len(people):,} credits, {len(shared):,} shared")
 
-    mashups = _mashups(folder)
-    _log(t0, f"{len(mashups):,} recordings listed as mashups")
+    roles = _roles(folder)
+    sampled = {source for sources in roles.samples.values() for source in sources}
+    _log(t0, f"{len(roles.mashups):,} recordings listed as mashups, {len(roles.samples):,} with samples, "
+             f"{len(roles.performers):,} with performers")
+    credit_of_sample: Dict[int, int] = {}
 
     # Songs with a shared credit
     recordings = 0
@@ -113,11 +158,13 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
         recordings += 1
         # Not a video, a DJ medley, or "Skyfall X Mask Off"
         if credit in shared and r[8] != "t" and " / " not in r[2] and not TWO_SONGS.search(r[2]) \
-                and rid not in mashups:
+                and rid not in roles.mashups:
             songs[rid] = (r[1], _text(r[2]), credit)
+        if rid in sampled:
+            credit_of_sample[rid] = credit
     _log(t0, f"{recordings:,} recordings, {len(songs):,} shared songs")
 
-    wrong = _not_together()
+    wrong, wrong_credits, right_credits = _not_together()
     for rid, (_, title, credit) in list(songs.items()):
         if plain(title) in wrong:
             who = {plain(names[a][1]) for a in shared[credit]}
@@ -148,6 +195,35 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
                 official.add(rid)
     _log(t0, f"{len(official):,} shared songs on proper releases")
 
+    def absent(rid: int) -> Set[int]:
+        """Credited artists who weren't there when a song was made."""
+        _, title, credit = songs[rid]
+        who = shared[credit]
+        used = set(roles.sampled.get(rid, ()))
+        for source in roles.samples.get(rid, ()):
+            theirs = set(people.get(credit_of_sample.get(source, -1), ()))
+            if len(theirs.intersection(who)) == 1:  # two of them on the old song means they did work together
+                used |= theirs
+        used.discard(who[0])  # the first artist can sample themselves
+        # A DJ who remixed a finished song never met the singer. A singer's "remix" is a new verse.
+        remix = REMIX.search(title)
+        used |= {a for a in who if a not in roles.singers and (
+            a in roles.remixers.get(rid, ())
+            or (remix and len(plain(names[a][1])) > 2 and plain(names[a][1]) in plain(remix[1])))}
+        out = {a for a in who if a in used and a not in roles.performers.get(rid, ())
+               and plain(names[a][1]) not in right_credits.get(plain(title), ())}
+        for name in wrong_credits.get(plain(title), ()):
+            out |= {a for a in who if plain(names[a][1]) == name}
+        return out
+
+    def never_met(a: int, b: int) -> bool:
+        """One had died before the other was twelve, or before the group formed."""
+        for x, y in ((a, b), (b, a)):
+            died, (born, _, person) = years.get(x, (0, 9999, True)), years.get(y, (-9999, 0, True))
+            if died[2] and died[1] < born + (12 if person else 0):
+                return True
+        return False
+
     # The plainest, best known song for each pair, and how closely they've worked together
     best: Dict[Tuple[int, int], Tuple[tuple, int]] = {}
     # A song by two people says more about them than one of six, where some may only be credited
@@ -156,10 +232,13 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
     for rid, (gid, title, credit) in songs.items():
         if rid not in coded and rid not in official:
             continue
+        gone = absent(rid)
         who = sorted(shared[credit])
         rank = (len(who), -tracks.get(rid, 0), rid not in coded, len(title), gid)
         for i, a in enumerate(who):
             for b in who[i + 1:]:
+                if a in gone or b in gone or never_met(a, b):
+                    continue
                 strength[(a, b)] = strength.get((a, b), 0) + 1 / (len(who) - 1)
                 old = best.get((a, b))
                 if old is None or rank < old[0]:
@@ -265,7 +344,12 @@ MUST_CONNECT = [("Jordan Ward", "Jorjiana", 4), ("Kendrick Lamar", "Drake", 1), 
                 ("Taylor Swift", "Drake", 2), ("Radiohead", "Drake", 6), ("Adele", "Drake", 4), ("Aphex Twin", "Drake", 6),
                 ("The Beatles", "Drake", 5), ("Pink Floyd", "Drake", 6), ("Fred again..", "Drake", 3),
                 ("Uncle Waffles", "Drake", 4), ("Mulatu Astatke", "Drake", 6), ("Clairo", "Drake", 4)]
-MUST_NOT_SHARE_A_SONG = [("Radiohead", "JAY-Z"), ("Adele", "Future"), ("Aphex Twin", "Ye"), ("2Pac", "Pink Floyd")]  # mashups
+MUST_NOT_SHARE_A_SONG = [  # mashups, samples, album-wide credits, and people who never met
+    ("Radiohead", "JAY-Z"), ("Adele", "Future"), ("Aphex Twin", "Ye"), ("2Pac", "Pink Floyd"), ("Adele", "Tyga"),
+    ("Young Thug", "Jorjiana"), ("Otis Redding", "JAY-Z"), ("2Pac", "Kendrick Lamar"), ("Adele", "Erroll Garner")]
+MUST_SHARE_A_SONG = [  # real ones that a rule could wrongly drop
+    ("Kendrick Lamar", "Jay Electronica"), ("Sean Paul", "DJ Snake"), ("Missy Elliott", "JAY-Z"), ("Queen", "David Bowie"),
+    ("Lil Jon & The East Side Boyz", "Gangsta Boo"), ("Eminem", "50 Cent"), ("Fred again..", "Future")]
 MOST_MEMORY_MB = 350  # what the site can spare
 
 
@@ -312,6 +396,11 @@ def check(path: Path, floor: float = 0.95) -> bool:
         if song:
             ok = False
             print(f"{a} and {b} never made a song together, but there's {song.song}")
+
+    for a, b in MUST_SHARE_A_SONG:
+        if not w.edge(who(a), who(b)):
+            ok = False
+            print(f"{a} and {b} made a song together, but it's missing")
 
     famous = sorted(range(len(w)), key=w.known, reverse=True)[:5000]
     for group, people in (("well-known", famous), ("any", range(len(w)))):

@@ -29,7 +29,15 @@ cd frontend && npm install && npm run dev   # the site, on port 3000
 
 `.github/workflows/full-data.yml` turns MusicBrainz's full database export (7 GB, CC0) into one file of about 100 MB twice a week. It checks the file against the answer key, and publishes it as a release only if it passes. The site downloads new versions by itself.
 
-Two artists count as connected if they're credited together on a song that came out properly: it has an ISRC (the code labels give commercial releases), or it's on an official album, single or EP. DJ mixes, bootlegs and mashups don't count, because they credit artists who never worked together. A few that no rule catches are listed in `src/drake_number/data/not_together.txt`.
+Two artists count as connected if they're credited together on a song that came out properly: it has an ISRC (the code labels give commercial releases), or it's on an official album, single or EP. DJ mixes, bootlegs and mashups don't count.
+
+A credit isn't always a collaboration, so some credited artists are left out of a song:
+
+- artists who are only **sampled** on it, going by MusicBrainz's notes on how songs were made
+- DJs who only **remixed** the finished song (a singer's or rapper's remix counts, since it's usually a new verse)
+- people who were **never alive at the same time**, or a group formed after the other artist died
+
+A few that no rule can tell are listed in `src/drake_number/data/not_together.txt`. Visitors can report more from any song on the map.
 
 Songs newer than the export are read from MusicBrainz's API when someone searches for the artists on them. It allows one request a second and is often busy, so nobody waits for it if there's a route to show, and a failed request never ends a search (`src/drake_number/checked.py`).
 

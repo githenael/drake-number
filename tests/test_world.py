@@ -39,6 +39,7 @@ def write_export(folder, songs, artists, aliases=(), exported="2026-12-16 00:28:
             t["track"].append([k * 100 + n, uid(k * 100 + n), k, k, 1, "1", title, k, "\\N", 0, "\\N", "f"])
     for a, other in aliases:
         t["artist_alias"].append([1, number[a], other] + ["\\N"] * 13)
+    t.update(link_type=[], link=[], l_recording_recording=[], l_artist_recording=[])
     folder.mkdir()
     for name, rows in t.items():
         (folder / name).write_text("".join("\t".join(map(str, r)) + "\n" for r in rows))
@@ -94,6 +95,31 @@ def test_mashups_are_not_songs_together(tmp_path):
     full_data.build(folder, tmp_path / "m.zip")
     w = World.from_file(tmp_path / "m.zip")
     assert sorted(w.name(i) for i in range(len(w))) == ["Duo", "Real"]
+
+
+def test_people_who_were_not_there_do_not_count(tmp_path):
+    who = dict.fromkeys(["Rapper", "Soul Singer", "Tiësto", "Singer", "Vocalist", "Old Pianist", "Star", "Young Thug", "Jorjiana", "Sk8star"])
+    folder = write_export(tmp_path / "e", [
+        ("Flip", ["Rapper", "Soul Singer"], {}),  # samples song 2
+        ("Old Song", ["Soul Singer"], {}),
+        ("Hit (Tiësto remix)", ["Singer", "Tiësto"], {}),
+        ("Hit (Vocalist remix)", ["Singer", "Vocalist"], {}),  # a new verse
+        ("Interlude", ["Star", "Old Pianist"], {}),
+        ("Biggest Since Michael Jack", ["Young Thug", "Jorjiana", "Sk8star"], {})], who)
+    names = list(who)
+    rows = [line.split("\t") for line in (folder / "artist").read_text().splitlines()]
+    rows[names.index("Old Pianist")][10] = "1"  # a person
+    rows[names.index("Old Pianist")][7], rows[names.index("Star")][4], rows[names.index("Star")][10] = "1977", "1988", "1"
+    (folder / "artist").write_text("".join("\t".join(r) + "\n" for r in rows))
+    (folder / "link_type").write_text("1\t\\N\t0\tg\trecording\trecording\tsamples material\t\t\n"
+                                      "2\t\\N\t0\tg\tartist\trecording\tvocal\t\t\n")
+    (folder / "link").write_text("1\t1\t\\N\n2\t2\t\\N\n")
+    (folder / "l_recording_recording").write_text("1\t1\t1\t2\t0\n")
+    (folder / "l_artist_recording").write_text(f"1\t2\t{10 + names.index('Vocalist')}\t4\t0\n")
+    full_data.build(folder, tmp_path / "m.zip")
+    w = World.from_file(tmp_path / "m.zip")
+    pairs = {frozenset((w.name(i), w.name(j))) for i in range(len(w)) for j in w._around(i)}
+    assert pairs == {frozenset(p) for p in [("Singer", "Vocalist"), ("Jorjiana", "Sk8star")]}
 
 
 def test_artists_show_the_name_people_look_for(tmp_path):
@@ -315,6 +341,7 @@ def test_a_build_is_checked_before_it_is_published(built, capsys, monkeypatch):
     monkeypatch.setattr(full_data, "MUST_CONNECT", [("Jordan Ward", "Jorjiana", 4)])
     monkeypatch.setattr(full_data, "MOST_MEMORY_MB", 10_000)
     monkeypatch.setattr(full_data, "MUST_NOT_SHARE_A_SONG", [("Drake", "Jorjiana")])
+    monkeypatch.setattr(full_data, "MUST_SHARE_A_SONG", [("Drake", "Lil Yachty")])
     assert full_data.main(["check", str(built)]) == 0
     assert "Think Twice > Smino" in capsys.readouterr().out
     monkeypatch.setattr(full_data, "MUST_CONNECT", [("Drake", "Jorjiana", 4)])
