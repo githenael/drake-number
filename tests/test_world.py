@@ -171,6 +171,58 @@ def test_routes_are_the_shortest_and_none_is_missed():
                 assert x["step"] == drawn["steps"] - 1 or any(l["from"] == x["id"] for l in drawn["links"])
 
 
+def test_the_strongest_route_is_the_cheapest():
+    """Against Bellman-Ford, on random graphs where pairs have made different numbers of songs."""
+    rng = random.Random(11)
+    longer = 0
+    for _ in range(80):
+        n = rng.randint(4, 16)
+        data = mb.Collaborations()
+        data.artists = {str(i): {"name": f"A{i}", "spotify": [], "read": None} for i in range(n)}
+        for a, b in itertools.combinations(map(str, range(n)), 2):
+            if rng.random() < 0.3:
+                data.pairs[mb._pair(a, b)] = {"song": f"{a}-{b}", "recording": "r", "artists": 2, "date": ""}
+        w = World.from_collaborations(data)
+        songs = {frozenset((i, j)): rng.choice([10, 25, 100, 300, 900]) for i in range(n) for j in w._around(i)}
+        w._extra = {i: [e._replace(strength=songs[frozenset((i, e.to))]) for e in edges] for i, edges in w._extra.items()}
+        cost = lambda i, j: 1 + 100 / songs[frozenset((i, j))]
+        s, t = rng.sample(range(n), 2)
+        far = {s: 0.0}
+        for _ in range(n):
+            for i in list(far):
+                for j in w._around(i):
+                    far[j] = min(far.get(j, 1e9), far[i] + cost(i, j))
+        line = w.strongest(s, t)
+        if t not in far:
+            assert line is None
+            continue
+        chain = [u for u, _ in line] + [t]
+        assert chain[0] == s and all(e.to == v for (_, e), v in zip(line, chain[1:]))
+        assert sum(cost(u, e.to) for u, e in line) == pytest.approx(far[t])
+        longer += len(line) > w.distance(s, t)
+    assert longer > 5  # and it isn't just the shortest route again
+
+
+def test_the_strongest_route_through_the_api(turn_on, tmp_path, monkeypatch):
+    who = dict.fromkeys(["Me", "You", "Stranger", "Pal", "Buddy"])
+    songs = [("Posse", ["Me", "Stranger", "x", "y"], {}), ("Posse 2", ["Stranger", "You", "x", "y"], {})]
+    for a, b in (("Me", "Pal"), ("Pal", "Buddy"), ("Buddy", "You")):
+        songs += [(f"{a} {b} {title}", [a, b], {}) for title in ("one", "two", "three", "four")]
+    songs += [("Me Pal one (remix)", ["Me", "Pal"], {}), ("Me Pal one (live)", ["Me", "Pal"], {})]
+    who.update(x=None, y=None)
+    full_data.build(write_export(tmp_path / "e", songs, who), tmp_path / "s.zip")
+    turn_on(FakeMusicBrainz([]))
+    use(tmp_path / "s.zip", monkeypatch, tmp_path)
+    w = checked.world()
+    assert w.edge(at(w, "Me"), at(w, "Pal")).strength == 400  # a remix or live version isn't another song
+    ids = {"source": w.id(at(w, "Me")), "target": w.id(at(w, "You"))}
+    body = TestClient(api.app).get("/api/strongest", params=ids).json()
+    assert [s["to_artist"] for s in body["path"]] == ["Pal", "Buddy", "You"]
+    assert {s["bond"] for s in body["path"]} == {"strong"}
+    assert w.distance(at(w, "Me"), at(w, "You")) == 2  # through a stranger
+    assert TestClient(api.app).get("/api/strongest", params={**ids, "target": "mb:junk"}).status_code == 404
+
+
 def test_the_likelier_collaborator_is_chosen():
     """Between equally short routes, take people who work together often and whom people know."""
     data = mb.Collaborations()

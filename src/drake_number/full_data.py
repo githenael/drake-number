@@ -228,21 +228,28 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
     best: Dict[Tuple[int, int], Tuple[tuple, int]] = {}
     # A song by two people says more about them than one of six, where some may only be credited
     # because the whole album is (Young Thug on every track of "Slime Language 3").
-    strength: Dict[Tuple[int, int], float] = {}
+    # Remixes and live versions of one song count once.
+    each: Dict[Tuple[int, int, str], float] = {}
     for rid, (gid, title, credit) in songs.items():
         if rid not in coded and rid not in official:
             continue
         gone = absent(rid)
+        base = plain(re.split(r"\s*[(\[]|\s-\s", title)[0]) or plain(title)
         who = sorted(shared[credit])
         rank = (len(who), -tracks.get(rid, 0), rid not in coded, len(title), gid)
         for i, a in enumerate(who):
             for b in who[i + 1:]:
                 if a in gone or b in gone or never_met(a, b):
                     continue
-                strength[(a, b)] = strength.get((a, b), 0) + 1 / (len(who) - 1)
+                key = (a, b, base)
+                each[key] = max(each.get(key, 0), 1 / (len(who) - 1))
                 old = best.get((a, b))
                 if old is None or rank < old[0]:
                     best[(a, b)] = (rank, rid)
+    strength: Dict[Tuple[int, int], float] = {}
+    for (a, b, _), worth in each.items():
+        strength[(a, b)] = strength.get((a, b), 0) + worth
+    del each
     _log(t0, f"{len(best):,} pairs")
 
     used = sorted({a for pair in best for a in pair}, key=lambda a: names[a][0])  # by gid, so ids can be bisected

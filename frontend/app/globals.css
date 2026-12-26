@@ -231,3 +231,4 @@ button { cursor: pointer; }
 .examples { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 1.25rem 0 0; color: var(--ink-soft); }
 .examples .plain { color: var(--ink); font-size: 0.95rem; }
 .examples .plain:hover { color: #fff; }
+.bond { text-align: center; color: var(--ink-soft); font-size: 0.85rem; font-weight: 400; }

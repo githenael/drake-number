@@ -33,6 +33,7 @@ async function pick(page: Page, label: string, name: string) {
 const find = (page: Page) => page.getByRole('button', { name: 'Find the route' });
 
 test.beforeEach(async ({ page }) => {
+  await page.route('**/api/strongest**', (route) => route.fulfill({ status: 404, json: {} }));
   await page.route('**/api/search**', (route) => {
     const q = (new URL(route.request().url()).searchParams.get('q') ?? '').toLowerCase();
     return route.fulfill({ json: ARTISTS.filter((a) => a.name.toLowerCase().includes(q)) });
@@ -112,6 +113,28 @@ test('an example runs with one tap', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Taylor Swift is 2 songs from Drake' })).toBeVisible();
   expect(asked).toEqual({ source: { name: 'The Beatles' }, target: { name: 'Drake' } });
   await expect(page.locator('.examples')).toHaveCount(0);
+});
+
+test('the strongest route can take more songs', async ({ page }) => {
+  await mockCompute(page, { ...RESULT, routes: { steps: 2, route_count: 1, source: TAYLOR, target: DRAKE, songs: [
+    { id: 's', step: 0, track_id: 't1', track_name: 'Bad Blood', from_id: 'a', to_id: 'b', artists: ['Taylor Swift', 'Kendrick Lamar'] },
+    { id: 'u', step: 1, track_id: 't2', track_name: 'Poetic Justice', from_id: 'b', to_id: 'c', artists: ['Kendrick Lamar', 'Drake'] },
+  ], links: [{ from: 's', to: 'u', via: 'Kendrick Lamar' }], truncated: false } }, { delay: 0 });
+  const step = (from_artist: string, to_artist: string, track_name: string, bond: string) => ({ from_artist, to_artist, track_name, track_id: '', bond });
+  await page.route('**/api/strongest**', (route) => route.fulfill({ json: { steps: 3, path: [
+    step('Taylor Swift', 'Ed Sheeran', 'Run', 'strong'), step('Ed Sheeran', 'Future', 'Bibia Be Ye Ye', 'once'), step('Future', 'Drake', 'Jumpman', 'strong')] } }));
+  await pick(page, 'From', 'Taylor Swift');
+  await find(page).click();
+  await page.getByRole('button', { name: 'Strongest' }).click();
+  await expect(page.locator('.coverage')).toContainText('It takes 1 more song than the shortest.');
+  await expect(page.locator('.path-viewer')).toContainText('Ed Sheeran');
+  await expect(page.getByText('Regular partners')).toHaveCount(2);
+  if (process.env.SHOT) await page.screenshot({ path: '/tmp/strongest.png', fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  if (process.env.SHOT) await page.screenshot({ path: '/tmp/strongest-phone.png', fullPage: true });
+  await page.getByRole('button', { name: 'All routes' }).click();
+  await expect(page.locator('.route-tree')).toBeVisible();
 });
 
 test('a shared link runs by itself', async ({ page }) => {
