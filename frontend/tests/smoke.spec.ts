@@ -39,7 +39,7 @@ test('Path finder page loads', async ({ page }) => {
 test("today's puzzle starts (or explains why not) and Show answer works", async ({ page }) => {
   const response = await page.goto('/game');
   test.skip(response?.status() === 404, 'the game is switched off');
-  await page.getByRole('button', { name: 'Start' }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
   const goal = page.locator('.goal');
   const alert = page.locator('p.error');
   await expect(goal.or(alert)).toBeVisible({ timeout: 20_000 });
@@ -54,14 +54,18 @@ test("today's puzzle starts (or explains why not) and Show answer works", async 
   await expect(page.getByRole('heading', { name: /Best possible route/ })).toBeVisible();
 });
 
-test('the game accepts real songs, not only famous ones', async ({ request }) => {
+test('a past puzzle can be played to the end on real songs', async ({ request }) => {
   test.setTimeout(330_000);
-  const post = async (path: string, data: object) => (await request.post(`${API}/api/game/${path}`, { data })).json();
+  const post = async (path: string, data: object) => (await request.post(`${API}/api/${path}`, { data })).json();
   await expect(async () => { // Railway can finish after Vercel
-    const { run_id, puzzle } = await post('start', { mode: 'custom', source_name: 'Jordan Ward', target_name: 'Jorjiana' });
-    expect(puzzle.par).toBeLessThanOrEqual(4);
-    const { hops } = await post('guess', { run_id, guess: 'Ravyn Lenae' });
-    expect(hops[0].artist_name).toBe('Ravyn Lenae');
+    const { past } = await (await request.get(`${API}/api/game/puzzles`)).json();
+    expect(past).toHaveLength(30);
+    const { run_id, puzzle } = await post('game/start', { date: past[0].date });
+    const { path } = await post('compute', { source: { id: puzzle.source.id }, target: { id: puzzle.target.id } });
+    expect(path).toHaveLength(puzzle.par);
+    let reached = false;
+    for (const step of path.slice(0, -1)) ({ reached } = await post('game/guess', { run_id, guess: step.to_artist }));
+    expect(reached).toBe(true); // the last song fills in by itself
   }).toPass({ timeout: 300_000, intervals: [10_000] });
 });
 

@@ -3,10 +3,10 @@
 Pure game rules over a ``World`` (no web framework, no network), so every rule
 can be tested:
 
-* **Puzzles.** The daily puzzle comes from the date (a SHA-256 of it seeds the
-  random numbers), so everyone gets the same pair and nothing has to be stored.
-  Both ends come from a list of well-known artists, 2 to 4 songs apart. ``par``
-  is the true shortest route.
+* **Puzzles.** One a day, the same for everyone, from a list written ahead of
+  time (``puzzles.py``). The last ``PAST_DAYS`` stay open to play. A day that
+  isn't on the list gets a pair of well-known artists picked by its date (a
+  SHA-256 of it seeds the random numbers). ``par`` is the true shortest route.
 
 * **Guesses.** Only the current artist's collaborators count: find who the
   player means, then look the pair up (a binary search in one artist's list).
@@ -23,16 +23,21 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import logging
 import os
 import random
 import secrets
 import time
 from collections import OrderedDict
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from dataclasses import dataclass, field, replace
+from datetime import date as Date, timedelta
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
 
 from .musicbrainz import plain
+from .puzzles import Pair
 from .world import World
+
+logger = logging.getLogger(__name__)
 
 TIME_LIMIT_SECONDS = int(os.getenv("GAME_TIME_LIMIT_SECONDS", "90"))
 BASE_POINTS = 1000
@@ -41,6 +46,7 @@ MAX_TIME_BONUS = 300
 MAX_RARITY_PER_HOP = 100
 UNKNOWN_POPULARITY = 50
 MAX_RUNS = 5000
+PAST_DAYS = 30
 
 # Names people type that MusicBrainz may not list -> how the artist is listed.
 OTHER_NAMES = {
@@ -92,18 +98,21 @@ class Game:
         self,
         world: World,
         *,
+        puzzles: Optional[Mapping[str, Pair]] = None,
         pool: Optional[Iterable[str]] = None,
         song_popularity: Optional[Callable[[str], Optional[int]]] = None,
         clock: Callable[[], float] = time.monotonic,
         previous: Optional["Game"] = None,
     ):
-        """``pool``: ids of artists puzzles may start and end on. ``previous``: carry its games over."""
+        """``puzzles``: the pair for each date. ``pool``: ids of artists to pick from on other days.
+        ``previous``: carry its games over."""
         self.world = world
+        self._written = puzzles or {}
         self._song_popularity = song_popularity
         self._clock = clock
         self._runs: "OrderedDict[str, Run]" = previous._runs if previous else OrderedDict()
-        # Kept for the day, so new songs can't change today's puzzle.
-        self._daily: Dict[str, Puzzle] = previous._daily if previous else {}
+        # The newest is carried over, so new songs can't change a puzzle on its day.
+        self._daily: Dict[str, Puzzle] = dict(sorted(previous._daily.items())[-1:]) if previous else {}
         ids = pool if pool is not None else (world.id(i) for i in range(len(world)))
         found = {world.index(i) for i in ids} - {None}
         self.pool: List[int] = sorted((i for i in found if world.degree(i)), key=world.id)
@@ -112,32 +121,51 @@ class Game:
     def daily(self, date: str) -> Puzzle:
         """Same pair for everyone on ``date`` (YYYY-MM-DD)."""
         if date not in self._daily:
-            seed = int.from_bytes(hashlib.sha256(f"drake-number:{date}".encode()).digest()[:8], "big")
-            puzzle = self._random_pair(random.Random(seed), puzzle_id=date)
-            self._daily.clear()
-            self._daily[date] = puzzle
+            self._daily[date] = self._from_list(date) or self._by_date(date)
         return self._daily[date]
 
-    def random_puzzle(self) -> Puzzle:
-        return self._random_pair(random.Random(secrets.randbits(64)), puzzle_id="random")
+    def open_on(self, today: str) -> List[Puzzle]:
+        """Today's puzzle and the past ones people can still play, newest first."""
+        first = Date.fromisoformat(today)
+        return [self.daily((first - timedelta(days)).isoformat()) for days in range(PAST_DAYS + 1)]
 
-    def custom(self, source_id: str, target_id: str) -> Puzzle:
+    def play(self, date: str, today: str) -> Puzzle:
+        """The puzzle for ``date``, if it's out and not too old."""
+        oldest = (Date.fromisoformat(today) - timedelta(PAST_DAYS)).isoformat()
+        try:
+            day = Date.fromisoformat(date).isoformat()
+        except ValueError:
+            day = ""
+        if not oldest <= day <= today:
+            raise GameError(f"That puzzle isn't open. You can play today's and the last {PAST_DAYS} days'.")
+        return self.daily(day)
+
+    def _from_list(self, date: str) -> Optional[Puzzle]:
+        if date not in self._written:
+            return None
+        a, b = self._written[date]
+        try:
+            found = self.between(a.id, b.id, date)
+        except GameError as exc:  # they've made a song together since, or one was taken out
+            logger.warning(f"puzzle for {date}, {a.name} to {b.name}, can't be played: {exc}")
+            return None
+        return replace(found, source_name=a.name, target_name=b.name)
+
+    def _by_date(self, date: str) -> Puzzle:
+        seed = int.from_bytes(hashlib.sha256(f"drake-number:{date}".encode()).digest()[:8], "big")
+        return self._random_pair(random.Random(seed), puzzle_id=date)
+
+    def between(self, source_id: str, target_id: str, puzzle_id: str) -> Puzzle:
         w = self.world
         s, t = w.index(source_id), w.index(target_id)
         if s is None or t is None:
-            raise GameError("One of those artists isn't in the game. Try someone else.")
-        if s == t:
-            raise GameError("Pick two different artists.")
-        together = w.edge(s, t)
-        if together:
-            raise GameError(
-                f"{w.name(s)} and {w.name(t)} already have a song together: \u201c{together.song}\u201d. "
-                "Pick two artists who don't."
-            )
+            raise GameError("one of them isn't in the data")
         par = w.distance(s, t)
         if par is None:
-            raise GameError(f"No chain of songs connects {w.name(s)} and {w.name(t)}. Pick two others.")
-        return self._puzzle("custom", s, t, par)
+            raise GameError("no chain of songs connects them")
+        if par < 2:
+            raise GameError("they already have a song together")
+        return self._puzzle(puzzle_id, s, t, par)
 
     def _puzzle(self, puzzle_id: str, s: int, t: int, par: int) -> Puzzle:
         w = self.world
@@ -180,19 +208,6 @@ class Game:
         """Everyone who goes by exactly this name."""
         return self.world.find_exact(OTHER_NAMES.get(plain(text), text)) or self.world.find_exact(text)
 
-    def resolve_artist(self, text: str) -> str:
-        """An artist's id, from an id or whatever a player typed."""
-        text = (text or "").strip()
-        if not text:
-            raise GameError("Type a start artist and an end artist.")
-        w = self.world
-        i = w.index(text)
-        if i is None:
-            i = next(iter(self._named(text) or w.find(text, 1)), None)
-        if i is None:
-            raise GameError(f"{text} isn't in the game. Try someone else.")
-        return w.id(i)
-
     def _partner(self, u: int, guess: str) -> Optional[int]:
         """The artist a player means, if they have a song with ``u``."""
         w = self.world
@@ -215,7 +230,7 @@ class Game:
     def get_run(self, run_id: str) -> Run:
         run = self._runs.get(run_id)
         if run is None:
-            raise GameError("That game expired. Tap Play again.")
+            raise GameError("That game expired. Start it again.")
         self._runs.move_to_end(run_id)
         return run
 
@@ -226,14 +241,14 @@ class Game:
         """Add the next artist, if they share a song with the current one. Returns the steps added."""
         run = self.get_run(run_id)
         if run.finished:
-            raise GameError("This game is over. Tap Play again.")
+            raise GameError("This game is over. Start it again.")
         if self.seconds_left(run) <= 0:
             run.finished = True
             raise GameError("Time's up!")
         w = self.world
         u, target = w.index(run.current_id), w.index(run.puzzle.target_id)
         if u is None or target is None:  # an artist was taken out of newer data mid-game
-            raise GameError("That game expired. Tap Play again.")
+            raise GameError("That game expired. Start it again.")
         v = self._partner(u, guess)
         if v is None:
             who = w.index(guess)
@@ -311,8 +326,8 @@ def rarity_points(popularity: Optional[int]) -> int:
 
 
 def share_text(p: Puzzle, result: Dict[str, Any]) -> str:
-    label = "today's puzzle" if p.puzzle_id not in ("custom", "random") else p.puzzle_id
-    head = f"Drake Number game ({label}) {p.source_name} \u2192 {p.target_name}"
+    day = Date.fromisoformat(p.puzzle_id)
+    head = f"Drake Number, {day:%b} {day.day}: {p.source_name} \u2192 {p.target_name}"
     if not result["reached"]:
         return f"{head}\nDidn't make it this time. Best route: {p.par} steps."
     dots = "\U0001f7e2" * min(result["hops"], p.par) + "\U0001f7e1" * max(0, result["hops"] - p.par)

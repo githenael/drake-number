@@ -5,7 +5,7 @@ import time
 import uuid
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -18,7 +18,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
-from . import checked, musicbrainz, sample
+from . import checked, musicbrainz, puzzles, sample
 from .config import Config, ConfigError, init_config, get_config
 from . import game as game_mod
 from .world import World
@@ -254,13 +254,14 @@ async def _game() -> game_mod.Game:
 
     def build(w: World) -> game_mod.Game:
         if _is_mock():
-            return game_mod.Game(w, song_popularity=sample.song_popularity, previous=_current_game)
-        # Puzzles start and end on names people know. Any artist can be a step between.
+            return game_mod.Game(w, puzzles=sample.puzzles(_new_york_date()), song_popularity=sample.song_popularity,
+                                 previous=_current_game)
+        # Days that aren't on the list start and end on names people know. Any artist can be a step between.
         if w.complete:
             pool = {w.id(i) for name in musicbrainz.seed_names() for i in w.find_exact(name)[:1] if w.fame(i) >= 50}
         else:
             pool = musicbrainz.shipped().well_known()
-        return game_mod.Game(w, pool=pool, previous=_current_game)
+        return game_mod.Game(w, puzzles=puzzles.written(), pool=pool, previous=_current_game)
 
     async with _game_lock:
         w = await run_in_threadpool(_world)
@@ -277,11 +278,7 @@ def _new_york_date() -> str:
 
 
 class GameStartRequest(BaseModel):
-    mode: Literal["daily", "random", "custom"] = "daily"
-    source_id: Optional[str] = None
-    target_id: Optional[str] = None
-    source_name: Optional[str] = None  # typed text when nothing was picked from the dropdown
-    target_name: Optional[str] = None
+    date: Optional[str] = Field(None, max_length=10)  # YYYY-MM-DD, or none for today's
 
 
 class GameGuessRequest(BaseModel):
@@ -318,18 +315,20 @@ def _run_payload(g: game_mod.Game, run: game_mod.Run) -> Dict[str, Any]:
     }
 
 
+@app.get("/api/game/puzzles")
+async def game_puzzles():
+    """Past puzzles that are still open, newest first. Today's stays a surprise until the clock starts."""
+    g, today = await _game(), _new_york_date()
+    past = (await run_in_threadpool(g.open_on, today))[1:]
+    return {"today": today, "past": [
+        {"date": p.puzzle_id, "source": p.source_name, "target": p.target_name, "par": p.par} for p in past]}
+
+
 @app.post("/api/game/start")
 async def game_start(body: GameStartRequest):
-    g = await _game()
-
-    def puzzle() -> game_mod.Puzzle:
-        if body.mode == "custom":
-            return g.custom(g.resolve_artist(body.source_id or body.source_name or ""),
-                            g.resolve_artist(body.target_id or body.target_name or ""))
-        return g.random_puzzle() if body.mode == "random" else g.daily(_new_york_date())
-
+    g, today = await _game(), _new_york_date()
     try:
-        chosen = await run_in_threadpool(puzzle)
+        chosen = await run_in_threadpool(g.play, body.date or today, today)
     except game_mod.GameError as exc:
         raise _game_error(exc)
     return _run_payload(g, g.start(chosen))

@@ -27,6 +27,7 @@ interface Puzzle {
   par: number;
   time_limit: number;
 }
+interface PastPuzzle { date: string; source: string; target: string; par: number }
 interface ChainStep { artist_name: string; track_name: string; rarity: number }
 interface RunPayload { run_id: string; puzzle: Puzzle; seconds_left: number; chain: ChainStep[]; finished: boolean }
 interface GuessPayload { hops: (ChainStep & { artist_id: string })[]; reached: boolean; seconds_left: number }
@@ -99,14 +100,29 @@ function rarityLabel(r: number) {
   return 'big names';
 }
 
+/** "Dec 14", for a date like 2026-12-14. */
+const shortDate = (date: string) =>
+  new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+// Best score for each puzzle, kept in this browser only.
+const SCORES = 'drake-number-scores';
+function readScores(): Record<string, number> {
+  try { return JSON.parse(localStorage.getItem(SCORES) || '{}') || {}; } catch { return {}; }
+}
+function saveScore(date: string, score: number) {
+  const scores = readScores();
+  scores[date] = Math.max(score, scores[date] ?? 0);
+  try { localStorage.setItem(SCORES, JSON.stringify(scores)); } catch { /* storage is off: just don't remember */ }
+  return scores;
+}
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export default function GamePage() {
-  const [mode, setMode] = useState<'daily' | 'custom'>('daily');
-  const [customA, setCustomA] = useState<ArtistRef | null>(null);
-  const [customB, setCustomB] = useState<ArtistRef | null>(null);
-  const [textA, setTextA] = useState('');
-  const [textB, setTextB] = useState('');
+  const [today, setToday] = useState('');
+  const [past, setPast] = useState<PastPuzzle[] | null>(null);
+  const [pastFailed, setPastFailed] = useState(false);
+  const [scores, setScores] = useState<Record<string, number>>({});
   const [run, setRun] = useState<RunPayload | null>(null);
   const [chain, setChain] = useState<ChainStep[]>([]);
   const [guess, setGuess] = useState('');
@@ -116,9 +132,19 @@ export default function GamePage() {
   const [copied, setCopied] = useState(false);
   const deadline = useRef<number>(0);
 
-  const finish = useCallback(async (runId: string) => {
+  useEffect(() => {
+    setScores(readScores());
+    fetch(`${apiUrl()}/api/game/puzzles`)
+      .then((r) => { if (!r.ok) throw new Error(); return r.json(); })
+      .then((d) => { setToday(d.today); setPast(d.past); })
+      .catch(() => setPastFailed(true));
+  }, []);
+
+  const finish = useCallback(async (r: RunPayload) => {
     try {
-      setResult(await post<Result>('/api/game/finish', { run_id: runId }));
+      const res = await post<Result>('/api/game/finish', { run_id: r.run_id });
+      setResult(res);
+      if (res.reached) setScores(saveScore(r.puzzle.puzzle_id, res.score));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -130,21 +156,21 @@ export default function GamePage() {
     const id = setInterval(() => {
       const left = Math.max(0, (deadline.current - Date.now()) / 1000);
       setSecondsLeft(left);
-      if (left <= 0) { clearInterval(id); finish(run.run_id); }
+      if (left <= 0) { clearInterval(id); finish(run); }
     }, 200);
     return () => clearInterval(id);
   }, [run, result, finish]);
 
-  const start = async () => {
-    setError(null); setResult(null); setChain([]); setGuess(''); setCopied(false);
+  /** Play the puzzle for a date, or today's. */
+  const start = async (date?: string) => {
+    setError(null);
     try {
-      const body = mode === 'custom'
-        ? { mode, source_id: customA?.id, target_id: customB?.id, source_name: textA, target_name: textB }
-        : { mode };
-      const r = await post<RunPayload>('/api/game/start', body);
+      const r = await post<RunPayload>('/api/game/start', date ? { date } : {});
+      setResult(null); setChain([]); setGuess(''); setCopied(false);
       deadline.current = Date.now() + r.seconds_left * 1000;
       setSecondsLeft(r.seconds_left);
       setRun(r);
+      window.scrollTo(0, 0);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -158,7 +184,7 @@ export default function GamePage() {
       deadline.current = Date.now() + g.seconds_left * 1000;
       setChain((c) => [...c, ...g.hops]);
       setGuess('');
-      if (g.reached) finish(run.run_id);
+      if (g.reached) finish(run);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -216,36 +242,49 @@ export default function GamePage() {
           </ol>
           </>)}
           <pre className="share">{result.share}</pre>
-          <button className="plain" onClick={share}>{copied ? 'Copied!' : 'Copy my score'}</button>
+          <div className="row">
+            <button className="plain" onClick={share}>{copied ? 'Copied!' : 'Copy my score'}</button>
+            <button className="plain" onClick={() => start(run?.puzzle.puzzle_id)}>Play this one again</button>
+          </div>
         </section>
       )}
 
-      {!run || result ? (
+      {(!run || result) && (<>
+        {!(result && run?.puzzle.puzzle_id === today) && (
+          <section className="panel">
+            <h2>Today&apos;s puzzle</h2>
+            <p className="rules">
+              Everyone gets the same two artists. Name someone who has a song with the first, then someone who has a song with <em>them</em>, until you reach the second. The last song fills in by itself. You have 90 seconds. Fewer steps, a faster finish and lesser-known artists all score more.
+            </p>
+            <button className="go" onClick={() => start()}>{scores[today] ? 'Play again' : 'Start'}</button>
+            {scores[today] > 0 && <p className="best">Your best today: {scores[today].toLocaleString('en-US')} points</p>}
+          </section>
+        )}
         <section className="panel">
-          <div className="modes" role="tablist">
-            <button className={mode === 'daily' ? 'on' : ''} onClick={() => setMode('daily')}>Today&apos;s puzzle</button>
-            <button className={mode === 'custom' ? 'on' : ''} onClick={() => setMode('custom')}>Pick artists</button>
-          </div>
-          {mode === 'custom' && (
-            <div className="pickers">
-              <ArtistInput value={customA ? customA.name : textA} onChange={(v) => { setCustomA(null); setTextA(v); }} onPick={setCustomA} placeholder="Start artist" />
-              <ArtistInput value={customB ? customB.name : textB} onChange={(v) => { setCustomB(null); setTextB(v); }} onPick={setCustomB} placeholder="End artist" />
-            </div>
+          <h2>Past puzzles</h2>
+          <p className="rules">A new one every day at midnight, New York time. Each stays here for 30 days.</p>
+          {pastFailed && <p>Couldn&apos;t load the past puzzles. Reload the page to try again.</p>}
+          {past && (
+            <ul className="past">
+              {past.map((p) => (
+                <li key={p.date}>
+                  <button type="button" onClick={() => start(p.date)}>
+                    <span className="when">{shortDate(p.date)}</span>
+                    <span className="who">{p.source} <i>to</i> {p.target}</span>
+                    <span className="how">{scores[p.date] ? `${scores[p.date].toLocaleString('en-US')} points` : plural(p.par, 'step')}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
-<p className="rules">
-            Name an artist who has a song with the start artist, then someone who has a song with <em>them</em>, until you reach the end. The last song fills in by itself. You have 90 seconds. Fewer steps, a faster finish and lesser-known artists all score more.
-          </p>
-          <button className="go" onClick={start} disabled={mode === 'custom' && (!(customA || textA.trim()) || !(customB || textB.trim()))}>
-            {result ? 'Play again' : 'Start'}
-          </button>
         </section>
-      ) : null}
+      </>)}
 
       {run && !result && (
         <section className="panel">
           <div className="goal">
             {run.puzzle.source.name} <span>to</span> {run.puzzle.target.name}
-            <span className="par">best route: {run.puzzle.par} {run.puzzle.par === 1 ? 'step' : 'steps'}</span>
+            <span className="par">{shortDate(run.puzzle.puzzle_id)}, best route: {run.puzzle.par} {run.puzzle.par === 1 ? 'step' : 'steps'}</span>
           </div>
           <div className={secondsLeft <= 15 ? 'timer low' : 'timer'} role="timer" aria-label={`${Math.ceil(secondsLeft)} seconds left`}>
             <div className="rail"><div className="bar" style={{ width: `${pct}%` }} /></div>
@@ -268,7 +307,7 @@ export default function GamePage() {
           </form>
           <div className="row">
             <button className="plain" onClick={undo} disabled={!chain.length}>Undo</button>
-            <button className="plain" onClick={() => finish(run.run_id)}>Show answer</button>
+            <button className="plain" onClick={() => finish(run)}>Show answer</button>
           </div>
         </section>
       )}

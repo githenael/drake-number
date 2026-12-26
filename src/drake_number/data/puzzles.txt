@@ -1,0 +1,403 @@
+# The game's daily puzzle for each date, New York time: date | start | end, with names from puzzle_artists.txt.
+# Made by puzzles.py. Swap in better pairs by hand, but only on days still to come.
+2026-11-26 | Lana Del Rey | Dave
+2026-11-27 | BLACKPINK | Bruno Mars
+2026-11-28 | Four Tet | Tyla
+2026-11-29 | Brent Faiyaz | Nile Rodgers
+2026-11-30 | Aretha Franklin | Anitta
+2026-12-01 | Tiwa Savage | Foo Fighters
+2026-12-02 | ATEEZ | Post Malone
+2026-12-03 | Tyler, The Creator | Kacey Musgraves
+2026-12-04 | Stevie Wonder | ROSÉ
+2026-12-05 | David Bowie | Paramore
+2026-12-06 | YUNGBLUD | Kendrick Lamar
+2026-12-07 | Romeo Santos | Korn
+2026-12-08 | Playboi Carti | Beyoncé
+2026-12-09 | Lily Allen | Vampire Weekend
+2026-12-10 | beabadoobee | Snoop Dogg
+2026-12-11 | J. Cole | Imagine Dragons
+2026-12-12 | Pharrell Williams | Queen
+2026-12-13 | Disclosure | Peso Pluma
+2026-12-14 | Central Cee | Zach Bryan
+2026-12-15 | Anderson .Paak | Daft Punk
+2026-12-16 | Davido | Clairo
+2026-12-17 | Leon Bridges | Flume
+2026-12-18 | Frank Ocean | Coldplay
+2026-12-19 | Tems | Missy Elliott
+2026-12-20 | Shaggy | Eminem
+2026-12-21 | Solange | Johnny Cash
+2026-12-22 | The Beatles | Lil Wayne
+2026-12-23 | Little Simz | Mac Miller
+2026-12-24 | Karol G | Daniel Caesar
+2026-12-25 | Burna Boy | GloRilla
+2026-12-26 | CKay | mgk
+2026-12-27 | Ariana Grande | ROSÉ
+2026-12-28 | Doechii | Luke Combs
+2026-12-29 | Mr Eazi | Lil Nas X
+2026-12-30 | Charli xcx | Green Day
+2026-12-31 | The National | Willie Nelson
+2027-01-01 | Rihanna | Michael Jackson
+2027-01-02 | Morgan Wallen | DJ Maphorisa
+2027-01-03 | Jelly Roll | Phoebe Bridgers
+2027-01-04 | Justin Timberlake | Mitski
+2027-01-05 | ODESZA | Future
+2027-01-06 | Raphael Saadiq | Whitney Houston
+2027-01-07 | Bon Iver | Erykah Badu
+2027-01-08 | Shenseea | Quincy Jones
+2027-01-09 | Marvin Gaye | Anitta
+2027-01-10 | M.I.A. | Black Coffee
+2027-01-11 | Foo Fighters | James Blake
+2027-01-12 | Drake | PSY
+2027-01-13 | Rauw Alejandro | Tame Impala
+2027-01-14 | Sam Smith | Four Tet
+2027-01-15 | Sabrina Carpenter | Summer Walker
+2027-01-16 | Spice | Burna Boy
+2027-01-17 | Solange | Kamasi Washington
+2027-01-18 | SZA | Santana
+2027-01-19 | A$AP Rocky | Chris Stapleton
+2027-01-20 | Prince | Kesha
+2027-01-21 | Travis Barker | Herbie Hancock
+2027-01-22 | Dua Lipa | Tyla
+2027-01-23 | Laufey | John Legend
+2027-01-24 | Davido | deadmau5
+2027-01-25 | Lainey Wilson | Jorja Smith
+2027-01-26 | Clairo | Nicki Minaj
+2027-01-27 | Esperanza Spalding | Madonna
+2027-01-28 | Feid | Avicii
+2027-01-29 | LE SSERAFIM | Diplo
+2027-01-30 | Beyoncé | Olivia Rodrigo
+2027-01-31 | Willie Nelson | Taylor Swift
+2027-02-01 | Linkin Park | Sean Paul
+2027-02-02 | J. Cole | Jamie xx
+2027-02-03 | Robert Glasper | Marshmello
+2027-02-04 | OutKast | Whitney Houston
+2027-02-05 | Phoebe Bridgers | slowthai
+2027-02-06 | H.E.R. | Kacey Musgraves
+2027-02-07 | Korn | Dizzee Rascal
+2027-02-08 | Summer Walker | BADBADNOTGOOD
+2027-02-09 | Jon Batiste | Jung Kook
+2027-02-10 | Jennifer Lopez | HAIM
+2027-02-11 | J Balvin | Kehlani
+2027-02-12 | Dolly Parton | Katy Perry
+2027-02-13 | Megan Thee Stallion | Fred again..
+2027-02-14 | Calvin Harris | Miley Cyrus
+2027-02-15 | Norah Jones | TWICE
+2027-02-16 | Steve Lacy | Mick Jagger
+2027-02-17 | Earth, Wind & Fire | Popcaan
+2027-02-18 | Solange | AJ Tracey
+2027-02-19 | Jack Harlow | The Beatles
+2027-02-20 | Stormzy | JAY-Z
+2027-02-21 | Frank Sinatra | Santana
+2027-02-22 | KAYTRANADA | Bad Bunny
+2027-02-23 | deadmau5 | Alicia Keys
+2027-02-24 | Karol G | Thirty Seconds to Mars
+2027-02-25 | D'Angelo | Morgan Wallen
+2027-02-26 | beabadoobee | Chris Brown
+2027-02-27 | Linkin Park | Shakira
+2027-02-28 | Rema | Avicii
+2027-03-01 | Asake | BTS
+2027-03-02 | 21 Savage | Rauw Alejandro
+2027-03-03 | Anderson .Paak | Hozier
+2027-03-04 | Bon Iver | ROSALÍA
+2027-03-05 | A$AP Rocky | Lady Gaga
+2027-03-06 | Mary J. Blige | Olivia Rodrigo
+2027-03-07 | Travis Barker | Kali Uchis
+2027-03-08 | Amy Winehouse | Kesha
+2027-03-09 | Stray Kids | Lily Allen
+2027-03-10 | Troye Sivan | Vybz Kartel
+2027-03-11 | SEVENTEEN | Carrie Underwood
+2027-03-12 | Florence + the Machine | Kabza De Small
+2027-03-13 | Fred again.. | Thundercat
+2027-03-14 | Pharrell Williams | blink-182
+2027-03-15 | Playboi Carti | Justin Bieber
+2027-03-16 | LISA | Elton John
+2027-03-17 | Shania Twain | Ariana Grande
+2027-03-18 | Damian Marley | YUNGBLUD
+2027-03-19 | Fall Out Boy | Madonna
+2027-03-20 | David Bowie | Bob Marley
+2027-03-21 | Brent Faiyaz | Master KG
+2027-03-22 | Giveon | Robyn
+2027-03-23 | Lainey Wilson | David Guetta
+2027-03-24 | Shaboozey | Black Coffee
+2027-03-25 | Wizkid | Linkin Park
+2027-03-26 | Jung Kook | Gorillaz
+2027-03-27 | Daddy Yankee | Korn
+2027-03-28 | Lizzo | DJ Maphorisa
+2027-03-29 | Cardi B | Shaggy
+2027-03-30 | Lorde | OutKast
+2027-03-31 | Mary J. Blige | Peggy Gou
+2027-04-01 | Usher | Stray Kids
+2027-04-02 | Marc Anthony | A$AP Rocky
+2027-04-03 | Coldplay | MGMT
+2027-04-04 | Snoop Dogg | Adele
+2027-04-05 | Doja Cat | Whitney Houston
+2027-04-06 | Billie Eilish | ROSÉ
+2027-04-07 | Tina Turner | Justice
+2027-04-08 | Mariah Carey | Johnny Cash
+2027-04-09 | Jamie xx | Victoria Monét
+2027-04-10 | Jennifer Lopez | Uncle Waffles
+2027-04-11 | Paul McCartney | Willie Nelson
+2027-04-12 | HAIM | Travis Scott
+2027-04-13 | Britney Spears | Hozier
+2027-04-14 | YUNGBLUD | Buju Banton
+2027-04-15 | Ayra Starr | Carrie Underwood
+2027-04-16 | Skrillex | Skepta
+2027-04-17 | Ye | Green Day
+2027-04-18 | Lily Allen | The Weeknd
+2027-04-19 | Ed Sheeran | Spice
+2027-04-20 | Metallica | Dua Lipa
+2027-04-21 | Cardi B | ATEEZ
+2027-04-22 | Olivia Rodrigo | Kehlani
+2027-04-23 | blink-182 | Troye Sivan
+2027-04-24 | J. Cole | slowthai
+2027-04-25 | Clairo | Kendrick Lamar
+2027-04-26 | Marvin Gaye | Imagine Dragons
+2027-04-27 | Future | Norah Jones
+2027-04-28 | Nicki Minaj | Paramore
+2027-04-29 | Avicii | Leon Bridges
+2027-04-30 | Thirty Seconds to Mars | Kamasi Washington
+2027-05-01 | Chris Brown | SEVENTEEN
+2027-05-02 | ODESZA | Thundercat
+2027-05-03 | Amy Winehouse | Alicia Keys
+2027-05-04 | Tems | Frank Sinatra
+2027-05-05 | Raphael Saadiq | SZA
+2027-05-06 | Paul McCartney | Miley Cyrus
+2027-05-07 | M.I.A. | Erykah Badu
+2027-05-08 | Kali Uchis | Lady Gaga
+2027-05-09 | Laufey | Eminem
+2027-05-10 | The National | Beyoncé
+2027-05-11 | LE SSERAFIM | Frank Ocean
+2027-05-12 | Sean Paul | HAIM
+2027-05-13 | YUNGBLUD | Mac Miller
+2027-05-14 | Johnny Cash | mgk
+2027-05-15 | Robyn | J Balvin
+2027-05-16 | Rauw Alejandro | CKay
+2027-05-17 | Peggy Gou | Bruno Mars
+2027-05-18 | Drake | Calvin Harris
+2027-05-19 | Dizzee Rascal | Bon Iver
+2027-05-20 | Michael Jackson | ROSALÍA
+2027-05-21 | Jon Batiste | Jorja Smith
+2027-05-22 | Prince | Diplo
+2027-05-23 | Marc Anthony | Nicki Minaj
+2027-05-24 | Chris Stapleton | Megan Thee Stallion
+2027-05-25 | Rema | Shania Twain
+2027-05-26 | 21 Savage | Aretha Franklin
+2027-05-27 | Uncle Waffles | Stormzy
+2027-05-28 | Justin Bieber | deadmau5
+2027-05-29 | Daniel Caesar | Zach Bryan
+2027-05-30 | Willie Nelson | Central Cee
+2027-05-31 | Taylor Swift | Jung Kook
+2027-06-01 | BLACKPINK | Shenseea
+2027-06-02 | PSY | Black Coffee
+2027-06-03 | Ye | Billie Eilish
+2027-06-04 | Buju Banton | Charli xcx
+2027-06-05 | Steve Lacy | Santana
+2027-06-06 | Whitney Houston | Rihanna
+2027-06-07 | Doja Cat | Anitta
+2027-06-08 | Dolly Parton | Mitski
+2027-06-09 | DJ Maphorisa | Jelly Roll
+2027-06-10 | Bad Bunny | Queen
+2027-06-11 | Burna Boy | Doechii
+2027-06-12 | Tyler, The Creator | Tame Impala
+2027-06-13 | Earth, Wind & Fire | Post Malone
+2027-06-14 | LE SSERAFIM | Stevie Wonder
+2027-06-15 | Britney Spears | Sean Paul
+2027-06-16 | Hozier | Ed Sheeran
+2027-06-17 | MGMT | Four Tet
+2027-06-18 | Lil Nas X | The Beatles
+2027-06-19 | Gorillaz | HAIM
+2027-06-20 | Morgan Wallen | Wizkid
+2027-06-21 | Dave | Paul McCartney
+2027-06-22 | Popcaan | Tina Turner
+2027-06-23 | LISA | Shakira
+2027-06-24 | Lil Wayne | Green Day
+2027-06-25 | Phoebe Bridgers | Disclosure
+2027-06-26 | Peggy Gou | John Legend
+2027-06-27 | Flume | Pharrell Williams
+2027-06-28 | Usher | Thundercat
+2027-06-29 | Aretha Franklin | ROSÉ
+2027-06-30 | Katy Perry | deadmau5
+2027-07-01 | Feid | Elton John
+2027-07-02 | Lorde | Tiwa Savage
+2027-07-03 | Daft Punk | J. Cole
+2027-07-04 | Doja Cat | Daddy Yankee
+2027-07-05 | Metallica | JAY-Z
+2027-07-06 | Skrillex | Frank Sinatra
+2027-07-07 | Johnny Cash | Asake
+2027-07-08 | Esperanza Spalding | Coldplay
+2027-07-09 | Fall Out Boy | M.I.A.
+2027-07-10 | Carrie Underwood | Damian Marley
+2027-07-11 | Erykah Badu | James Blake
+2027-07-12 | Dizzee Rascal | BTS
+2027-07-13 | Stevie Wonder | Travis Scott
+2027-07-14 | Master KG | Raphael Saadiq
+2027-07-15 | Ed Sheeran | Peso Pluma
+2027-07-16 | BADBADNOTGOOD | Jack Harlow
+2027-07-17 | OutKast | Justice
+2027-07-18 | David Guetta | The Beatles
+2027-07-19 | Santana | Lizzo
+2027-07-20 | Ayra Starr | Zach Bryan
+2027-07-21 | KAYTRANADA | Dua Lipa
+2027-07-22 | Ariana Grande | Luke Combs
+2027-07-23 | The Weeknd | Avicii
+2027-07-24 | Doechii | Mr Eazi
+2027-07-25 | Earth, Wind & Fire | Little Simz
+2027-07-26 | D'Angelo | The National
+2027-07-27 | AJ Tracey | Tyler, The Creator
+2027-07-28 | Missy Elliott | Steve Lacy
+2027-07-29 | Vampire Weekend | Britney Spears
+2027-07-30 | TWICE | A$AP Rocky
+2027-07-31 | Kacey Musgraves | Nile Rodgers
+2027-08-01 | GloRilla | Robyn
+2027-08-02 | Quincy Jones | JAY-Z
+2027-08-03 | Future | Giveon
+2027-08-04 | Skepta | Shaboozey
+2027-08-05 | Asake | Vybz Kartel
+2027-08-06 | Four Tet | Bob Marley
+2027-08-07 | Victoria Monét | Aretha Franklin
+2027-08-08 | Travis Scott | Kabza De Small
+2027-08-09 | Mick Jagger | Wizkid
+2027-08-10 | Skrillex | Herbie Hancock
+2027-08-11 | Bad Bunny | Marshmello
+2027-08-12 | H.E.R. | Gorillaz
+2027-08-13 | Stormzy | Lana Del Rey
+2027-08-14 | Nicki Minaj | Florence + the Machine
+2027-08-15 | Lil Wayne | Sabrina Carpenter
+2027-08-16 | Mariah Carey | Phoebe Bridgers
+2027-08-17 | Sam Smith | Amy Winehouse
+2027-08-18 | Robert Glasper | SEVENTEEN
+2027-08-19 | Thirty Seconds to Mars | Romeo Santos
+2027-08-20 | Justin Timberlake | deadmau5
+2027-08-21 | slowthai | Doechii
+2027-08-22 | Little Simz | Tyla
+2027-08-23 | Jennifer Lopez | Morgan Wallen
+2027-08-24 | Karol G | Whitney Houston
+2027-08-25 | Imagine Dragons | Kali Uchis
+2027-08-26 | Jon Batiste | Feid
+2027-08-27 | Hozier | Justin Bieber
+2027-08-28 | Queen | Justice
+2027-08-29 | ATEEZ | Kesha
+2027-08-30 | Shakira | KAYTRANADA
+2027-08-31 | Megan Thee Stallion | BADBADNOTGOOD
+2027-09-01 | Luke Combs | Madonna
+2027-09-02 | Spice | Peso Pluma
+2027-09-03 | Snoop Dogg | Paramore
+2027-09-04 | TWICE | Buju Banton
+2027-09-05 | Herbie Hancock | Willie Nelson
+2027-09-06 | Usher | ROSALÍA
+2027-09-07 | J Balvin | Olivia Rodrigo
+2027-09-08 | Dua Lipa | David Bowie
+2027-09-09 | Davido | Quincy Jones
+2027-09-10 | A$AP Rocky | CKay
+2027-09-11 | Nicki Minaj | Diplo
+2027-09-12 | Billie Eilish | Doechii
+2027-09-13 | GloRilla | The Beatles
+2027-09-14 | Tiwa Savage | Eminem
+2027-09-15 | Troye Sivan | YUNGBLUD
+2027-09-16 | Uncle Waffles | Frank Ocean
+2027-09-17 | Lady Gaga | Dizzee Rascal
+2027-09-18 | Jorja Smith | Earth, Wind & Fire
+2027-09-19 | ODESZA | Alicia Keys
+2027-09-20 | James Blake | Tina Turner
+2027-09-21 | Marc Anthony | BTS
+2027-09-22 | Flume | Brent Faiyaz
+2027-09-23 | Tems | Travis Barker
+2027-09-24 | Bruno Mars | Ye
+2027-09-25 | Adele | Marvin Gaye
+2027-09-26 | Jung Kook | Shaboozey
+2027-09-27 | Ayra Starr | Metallica
+2027-09-28 | Laufey | Missy Elliott
+2027-09-29 | PSY | Erykah Badu
+2027-09-30 | Olivia Rodrigo | Chris Brown
+2027-10-01 | Mitski | Lorde
+2027-10-02 | Rihanna | Kacey Musgraves
+2027-10-03 | Taylor Swift | MGMT
+2027-10-04 | AJ Tracey | Herbie Hancock
+2027-10-05 | Giveon | Burna Boy
+2027-10-06 | Four Tet | Jelly Roll
+2027-10-07 | Bad Bunny | BLACKPINK
+2027-10-08 | Florence + the Machine | Justin Timberlake
+2027-10-09 | Dave | Steve Lacy
+2027-10-10 | Frank Sinatra | Miley Cyrus
+2027-10-11 | Fall Out Boy | Jennifer Lopez
+2027-10-12 | Katy Perry | Kehlani
+2027-10-13 | Mariah Carey | Charli xcx
+2027-10-14 | Prince | Brent Faiyaz
+2027-10-15 | Esperanza Spalding | Nile Rodgers
+2027-10-16 | blink-182 | Alicia Keys
+2027-10-17 | ROSALÍA | Elton John
+2027-10-18 | Hozier | The Weeknd
+2027-10-19 | Cardi B | Johnny Cash
+2027-10-20 | Metallica | David Guetta
+2027-10-21 | Skepta | Bob Marley
+2027-10-22 | Ye | Daddy Yankee
+2027-10-23 | Playboi Carti | Troye Sivan
+2027-10-24 | Calvin Harris | Central Cee
+2027-10-25 | Shenseea | Robert Glasper
+2027-10-26 | Tina Turner | Lizzo
+2027-10-27 | Diplo | Victoria Monét
+2027-10-28 | beabadoobee | Kendrick Lamar
+2027-10-29 | Chris Stapleton | Robyn
+2027-10-30 | Lil Wayne | D'Angelo
+2027-10-31 | Shania Twain | Marvin Gaye
+2027-11-01 | Norah Jones | Tyler, The Creator
+2027-11-02 | Dizzee Rascal | Summer Walker
+2027-11-03 | mgk | Taylor Swift
+2027-11-04 | David Bowie | Mac Miller
+2027-11-05 | Fred again.. | Green Day
+2027-11-06 | John Legend | Sabrina Carpenter
+2027-11-07 | Rauw Alejandro | SZA
+2027-11-08 | ROSÉ | Michael Jackson
+2027-11-09 | Dolly Parton | Dave
+2027-11-10 | Jennifer Lopez | Lainey Wilson
+2027-11-11 | Billie Eilish | Leon Bridges
+2027-11-12 | Missy Elliott | Marshmello
+2027-11-13 | Anderson .Paak | TWICE
+2027-11-14 | Damian Marley | Disclosure
+2027-11-15 | Stray Kids | Skrillex
+2027-11-16 | blink-182 | Post Malone
+2027-11-17 | Peggy Gou | 21 Savage
+2027-11-18 | Jack Harlow | Master KG
+2027-11-19 | GloRilla | Daft Punk
+2027-11-20 | Romeo Santos | Alicia Keys
+2027-11-21 | LISA | Tame Impala
+2027-11-22 | Jon Batiste | Shaggy
+2027-11-23 | Vampire Weekend | Linkin Park
+2027-11-24 | Jamie xx | Bob Marley
+2027-11-25 | Ariana Grande | Daniel Caesar
+2027-11-26 | Vybz Kartel | Thirty Seconds to Mars
+2027-11-27 | Skepta | Kamasi Washington
+2027-11-28 | Lil Wayne | Popcaan
+2027-11-29 | Black Coffee | Sam Smith
+2027-11-30 | Lana Del Rey | Dizzee Rascal
+2027-12-01 | Hozier | Lil Nas X
+2027-12-02 | Raphael Saadiq | Mr Eazi
+2027-12-03 | Kabza De Small | John Legend
+2027-12-04 | Rema | Morgan Wallen
+2027-12-05 | Drake | Foo Fighters
+2027-12-06 | Mick Jagger | DJ Maphorisa
+2027-12-07 | H.E.R. | Bruno Mars
+2027-12-08 | ROSALÍA | Mary J. Blige
+2027-12-09 | The National | Mac Miller
+2027-12-10 | Peso Pluma | TWICE
+2027-12-11 | Michael Jackson | Wizkid
+2027-12-12 | Quincy Jones | Santana
+2027-12-13 | 21 Savage | Four Tet
+2027-12-14 | Travis Barker | Justin Bieber
+2027-12-15 | Victoria Monét | Dolly Parton
+2027-12-16 | Shania Twain | Lorde
+2027-12-17 | Green Day | David Guetta
+2027-12-18 | SZA | Ed Sheeran
+2027-12-19 | Kendrick Lamar | Lady Gaga
+2027-12-20 | Whitney Houston | Giveon
+2027-12-21 | Clairo | Dave
+2027-12-22 | Olivia Rodrigo | Tems
+2027-12-23 | Popcaan | The Beatles
+2027-12-24 | BLACKPINK | Tiwa Savage
+2027-12-25 | Snoop Dogg | Kabza De Small
+2027-12-26 | Carrie Underwood | Mariah Carey
+2027-12-27 | Earth, Wind & Fire | Marshmello
+2027-12-28 | Chris Stapleton | Solange
+2027-12-29 | Summer Walker | Mitski
+2027-12-30 | Luke Combs | Lil Nas X
+2027-12-31 | Little Simz | ROSALÍA

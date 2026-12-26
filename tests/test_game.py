@@ -4,8 +4,9 @@ from datetime import date, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from drake_number import api, checked, musicbrainz as mb
-from drake_number.game import BASE_POINTS, EXTRA_HOP_PENALTY, Game, GameError, rarity_points
+from drake_number import api, checked, musicbrainz as mb, puzzles
+from drake_number.game import BASE_POINTS, EXTRA_HOP_PENALTY, PAST_DAYS, Game, GameError, rarity_points
+from drake_number.puzzles import Artist
 from drake_number.world import World
 from test_checked import FakeMusicBrainz, turn_on  # noqa: F401  (fixture)
 
@@ -39,7 +40,7 @@ def make_game(clock=None, w=None, **kw):
 
 
 def new_run(game, a="mb:taylor", b="mb:rihanna"):
-    return game.start(game.custom(a, b))
+    return game.start(game.between(a, b, "2027-01-08"))
 
 
 def test_daily_puzzle_is_deterministic_and_has_true_par():
@@ -50,8 +51,8 @@ def test_daily_puzzle_is_deterministic_and_has_true_par():
     assert a.source_id != a.target_id
 
 
-def test_custom_puzzle_par_uses_shortcut():
-    p = make_game().custom("mb:taylor", "mb:rihanna")
+def test_puzzle_par_uses_shortcut():
+    p = make_game().between("mb:taylor", "mb:rihanna", "2027-01-08")
     assert p.par == 3  # taylor-kendrick-drake-rihanna, not via weeknd (4)
 
 
@@ -145,32 +146,24 @@ def test_the_whole_game_through_the_api(monkeypatch):
     client = TestClient(api.app)
     ask = lambda path, **body: client.post("/api/game/" + path, json=body)
 
-    start = ask("start", mode="custom", source_id="artist-taylor", target_id="artist-drake").json()
+    listed = client.get("/api/game/puzzles").json()
+    assert len(listed["past"]) == PAST_DAYS and listed["today"] not in [p["date"] for p in listed["past"]]
+    yesterday = listed["past"][0]
+    assert (yesterday["source"], yesterday["target"], yesterday["par"]) == ("Kendrick Lamar", "The Weeknd", 2)
+    start = ask("start", date=yesterday["date"]).json()
     assert start["puzzle"]["par"] == 2
     run_id = start["run_id"]
     assert ask("guess", run_id=run_id, guess="Rihanna").status_code == 400
-    # Kendrick has a song with Drake, so one name finishes a 2-step puzzle.
-    one = ask("guess", run_id=run_id, guess="kendrick lamar").json()
+    # Drake has a song with The Weeknd, so one name finishes a 2-step puzzle.
+    one = ask("guess", run_id=run_id, guess="drake").json()
     assert one["reached"] is True
-    assert [h["artist_name"] for h in one["hops"]] == ["Kendrick Lamar", "Drake"]
-
-    same = ask("start", mode="custom", source_name="drake", target_name="kendrick")
-    assert same.status_code == 400 and "already have a song together" in same.json()["detail"]
+    assert [h["artist_name"] for h in one["hops"]] == ["Drake", "The Weeknd"]
     result = ask("finish", run_id=run_id).json()
     assert result["reached"] and result["hops"] == 2 and result["score"] > 1000
     assert client.get("/api/game/suggest", params={"q": "tay"}).json()[0]["name"] == "Taylor Swift"
-    assert ask("start", mode="daily").status_code == 200
-
-
-def test_resolve_artist_accepts_typed_names():
-    g = make_game()
-    assert g.resolve_artist("mb:drake") == "mb:drake"
-    assert g.resolve_artist("KENDRICK LAMAR") == "mb:kendrick"
-    assert g.resolve_artist("the weeknd") == g.resolve_artist("weeknd") == "mb:weeknd"
-    assert g.resolve_artist("tay") == "mb:taylor"  # typed prefix, nothing picked
-    for nobody in ("kanye", "   "):
-        with pytest.raises(GameError):
-            g.resolve_artist(nobody)
+    assert ask("start").json()["puzzle"]["puzzle_id"] == listed["today"]
+    for closed in ("2020-01-01", "2999-01-01", "nonsense"):
+        assert ask("start", date=closed).status_code == 400
 
 
 def test_two_step_puzzle_needs_only_one_name():
@@ -185,12 +178,60 @@ def test_two_step_puzzle_needs_only_one_name():
     assert result["reached"] and result["hops"] == 2 and result["points"]["extra_hops"] == 0
 
 
-def test_pairs_that_cannot_be_played_are_refused():
-    game = make_game(w=world(SONGS + [("loner", "friend", "Tour")]))
-    with pytest.raises(GameError, match="already have a song together: .Poetic Justice"):
-        game.custom("mb:drake", "mb:kendrick")
-    with pytest.raises(GameError, match="No chain of songs connects"):
-        game.custom("mb:drake", "mb:loner")
+def listed(**days):
+    """A list of puzzles: {date: pair}. Dates are written d2027_01_08."""
+    return {day[1:].replace("_", "-"): tuple(Artist(n.title(), f"mb:{n}", "") for n in pair) for day, pair in days.items()}
+
+
+def test_the_list_decides_a_days_puzzle_and_how_names_are_written():
+    p = make_game(puzzles=listed(d2027_01_08=("weeknd", "taylor"))).daily("2027-01-08")
+    assert (p.source_id, p.target_id, p.par, p.puzzle_id) == ("mb:weeknd", "mb:taylor", 3, "2027-01-08")
+    assert (p.source_name, p.target_name) == ("Weeknd", "Taylor")
+
+
+@pytest.mark.parametrize("pair", [("drake", "kendrick"), ("drake", "loner"), ("drake", "gone")])
+def test_a_listed_pair_that_cannot_be_played_is_replaced(pair):
+    """They have a song together, nothing connects them, or one isn't in the data."""
+    game = make_game(w=world(SONGS + [("loner", "friend", "Tour")]), puzzles=listed(d2027_01_08=pair))
+    assert game.daily("2027-01-08").par >= 2
+
+
+def test_past_puzzles_stay_open_for_a_month():
+    game = make_game()
+    days = [p.puzzle_id for p in game.open_on("2027-01-08")]
+    assert days[0] == "2027-01-08" and days[-1] == "2026-12-09" and len(days) == PAST_DAYS + 1
+    assert game.play("2026-12-09", "2027-01-08") == game.daily("2026-12-09")
+    for closed in ("2026-12-08", "2027-01-09", "", "tuesday"):
+        with pytest.raises(GameError, match="isn't open"):
+            game.play(closed, "2027-01-08")
+
+
+def test_the_written_list_is_sound():
+    """Every day there, once, with artists we know, from two scenes, and nobody back too soon."""
+    written = puzzles.written()
+    days = [date.fromisoformat(d) for d in written]
+    assert days == [days[0] + timedelta(i) for i in range(len(days))]
+    assert len({frozenset(p) for p in written.values()}) == len(written)
+    seen = {}
+    for day, pair in zip(days, written.values()):
+        assert pair[0].scene != pair[1].scene
+        for a in pair:
+            assert (day - seen.get(a.name, date.min)).days > puzzles.REST_DAYS, f"{a.name} is back too soon on {day}"
+            seen[a.name] = day
+
+
+def test_new_puzzles_follow_the_rules(monkeypatch):
+    who = {n: Artist(n, f"mb:{n}", scene) for n, scene in
+           [("a", "rap"), ("b", "pop"), ("c", "rock"), ("d", "rap"), ("e", "latin"), ("f", "indie")]}
+    monkeypatch.setattr(puzzles, "artists", lambda: who)
+    monkeypatch.setattr(puzzles, "written", lambda: {"2027-01-01": (who["a"], who["b"])})
+    monkeypatch.setattr(puzzles, "WELL_KNOWN", 0)
+    w = world([(n, hub, f"{n} {hub}") for n in who for hub in ("x", "y")], {})  # everyone two apart, two ways
+    (first, second) = puzzles.more(w, date(2027, 1, 3))
+    assert [first[0], second[0]] == ["2027-01-02", "2027-01-03"]
+    assert not {"a", "b"} & {*first[1:], *second[1:]} and not {*first[1:]} & {*second[1:]}
+    for _, x, y in (first, second):
+        assert who[x].scene != who[y].scene
 
 
 def test_a_game_carries_on_when_newer_data_arrives():
@@ -210,7 +251,9 @@ def test_the_game_knows_every_song_path_finder_does(turn_on, monkeypatch):
     songs = [("a", "b", "One"), ("b", "c", "Two"), ("c", "d", "Three")]
     monkeypatch.setattr(checked, "_world", ((api.checked.db.path(), mb.shipped()), world(songs, {})))
     client = TestClient(api.app)
-    run = client.post("/api/game/start", json={"mode": "custom", "source_name": "a", "target_name": "d"}).json()
+    monkeypatch.setattr(api, "_current_game", None)
+    monkeypatch.setattr(puzzles, "written", lambda: {api._new_york_date(): (Artist("a", "mb:a", ""), Artist("d", "mb:d", ""))})
+    run = client.post("/api/game/start", json={}).json()
     assert run["puzzle"]["par"] == 3
     reply = client.post("/api/game/guess", json={"run_id": run["run_id"], "guess": "b"})
     assert reply.status_code == 200 and reply.json()["hops"][0]["track_name"] == "One"
@@ -256,4 +299,4 @@ def test_daily_puzzles_do_not_keep_repeating():
 
 def test_puzzles_start_and_end_on_the_chosen_artists():
     game = make_game(pool=["mb:taylor", "mb:rihanna", "mb:gone"])
-    assert {game.random_puzzle().source_id for _ in range(20)} == {"mb:taylor", "mb:rihanna"}
+    assert {game.daily(f"2027-01-{d:02}").source_id for d in range(1, 21)} == {"mb:taylor", "mb:rihanna"}

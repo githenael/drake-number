@@ -10,13 +10,18 @@ import { test, expect, Page } from '@playwright/test';
  * The server's time limit is 30s here (GAME_TIME_LIMIT_SECONDS in playwright.config.ts).
  */
 
-async function startCustom(page: Page, from: string, to: string) {
+/** Yesterday's puzzle in the sample data: Kendrick Lamar to The Weeknd, 2 steps. */
+async function startYesterday(page: Page) {
   await page.goto('/game');
-  await page.getByRole('button', { name: 'Pick artists' }).click();
-  await page.getByPlaceholder('Start artist').fill(from);
-  await page.getByPlaceholder('End artist').fill(to);
-  await page.getByPlaceholder('End artist').blur();
-  await page.getByRole('button', { name: 'Start' }).click();
+  await page.locator('.past button').first().click();
+  await expect(page.locator('.goal')).toContainText('Kendrick Lamar');
+}
+
+/** Today's: Taylor Swift to The Weeknd, 3 steps. */
+async function startToday(page: Page) {
+  await page.goto('/game');
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.locator('.goal')).toContainText('Taylor Swift');
 }
 
 async function guess(page: Page, name: string) {
@@ -37,21 +42,37 @@ test.describe('game', () => {
     await page.goto('/');
     await page.getByRole('link', { name: 'Game' }).click();
     await expect(page).toHaveURL(/\/game$/);
-    await expect(page.getByRole('button', { name: "Today's puzzle" })).toBeVisible();
+    await expect(page.getByRole('heading', { name: "Today's puzzle" })).toBeVisible();
     await expectNoSidewaysScroll(page);
   });
 
-  test('typed names start a game without picking from the dropdown', async ({ page }) => {
-    await startCustom(page, 'kendrick', 'the weeknd');
-    await expect(page.locator('.goal')).toContainText('Kendrick Lamar');
-    await expect(page.locator('.goal')).toContainText('The Weeknd');
-    await expect(page.getByText('best route: 2 steps')).toBeVisible();
-    await expect(page.getByText(/You're at Kendrick Lamar/)).toBeVisible();
+  test('past puzzles: 30 days, each one playable, and none to come', async ({ page, request }) => {
+    await page.goto('/game');
+    await expect(page.locator('.past li')).toHaveCount(30);
+    await expect(page.getByPlaceholder(/artist/)).toHaveCount(0); // no picking your own
     await expectNoSidewaysScroll(page);
+    await page.locator('.past button').nth(20).click();
+    await expect(page.locator('.goal')).toBeVisible();
+    const api = `http://localhost:${process.env.E2E_API_PORT || 8000}/api/game`;
+    const tomorrow = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+    expect((await request.post(`${api}/start`, { data: { date: tomorrow } })).status()).toBe(400);
+  });
+
+  test('a finished puzzle shows its score in the list, also after a reload', async ({ page }) => {
+    await startYesterday(page);
+    await expect(page.getByText(/best route: 2 steps/)).toBeVisible();
+    await guess(page, 'Drake');
+    const row = page.locator('.past button').first();
+    await expect(row).toContainText(/[\d,]+ points/);
+    await page.reload();
+    await expect(row).toContainText(/[\d,]+ points/);
+    await expect(page.locator('.past button').nth(1)).toContainText(/steps/);
+    await row.click(); // and it can be played again
+    await expect(page.locator('.goal')).toContainText('The Weeknd');
   });
 
   test('one name finishes a 2-step route (last song fills in)', async ({ page }) => {
-    await startCustom(page, 'Kendrick Lamar', 'The Weeknd');
+    await startYesterday(page);
     await guess(page, 'Drake');
     await expect(page.getByRole('heading', { name: /You made it!/ })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Your route (2 steps)' })).toBeVisible();
@@ -61,7 +82,7 @@ test.describe('game', () => {
   });
 
   test('results show the best routes as a tree of songs', async ({ page }) => {
-    await startCustom(page, 'Kendrick Lamar', 'The Weeknd');
+    await startYesterday(page);
     await guess(page, 'Drake');
     const tree = page.locator('.route-tree');
     await expect(tree).toBeVisible();
@@ -73,26 +94,15 @@ test.describe('game', () => {
     await expectNoSidewaysScroll(page);
   });
 
-  test('two artists who already share a song are rejected with the song', async ({ page }) => {
-    await startCustom(page, 'Drake', 'Kendrick Lamar');
-    await expect(page.locator('p.error')).toContainText('already have a song together');
-    await expect(page.locator('p.error')).toContainText('Poetic Justice');
-  });
-
-  test('an artist the game does not have gets a clear message', async ({ page }) => {
-    await startCustom(page, 'Drake', 'Kanye West');
-    await expect(page.locator('p.error')).toContainText("isn't in the game");
-  });
-
   test('a wrong guess is rejected and the chain does not change', async ({ page }) => {
-    await startCustom(page, 'Taylor Swift', 'The Weeknd');
+    await startToday(page);
     await guess(page, 'The Weeknd'); // no song together
     await expect(page.locator('p.error')).toContainText('No song found with Taylor Swift and The Weeknd');
     await expect(page.locator('.chain li')).toHaveCount(1); // just the start artist
   });
 
   test('undo removes the last step and Show answer reveals the best route', async ({ page }) => {
-    await startCustom(page, 'Taylor Swift', 'The Weeknd');
+    await startToday(page);
     await guess(page, 'Kendrick Lamar');
     await expect(page.locator('.chain li')).toHaveCount(2);
     await page.getByRole('button', { name: 'Undo' }).click();
@@ -107,14 +117,14 @@ test.describe('game', () => {
     const b = await (await browser.newContext()).newPage();
     for (const p of [a, b]) {
       await p.goto('/game');
-      await p.getByRole('button', { name: 'Start' }).click();
+      await p.getByRole('button', { name: 'Start', exact: true }).click();
       await expect(p.locator('.goal')).toBeVisible();
     }
     expect(await a.locator('.goal').innerText()).toBe(await b.locator('.goal').innerText());
   });
 
   test('score can be copied to share', async ({ page }, info) => {
-    await startCustom(page, 'Kendrick Lamar', 'The Weeknd');
+    await startYesterday(page);
     await guess(page, 'Drake');
     await expect(page.locator('pre.share')).toContainText('Kendrick Lamar → The Weeknd');
     await expect(page.locator('pre.share')).toContainText('2 steps (best 2)');
@@ -127,7 +137,7 @@ test.describe('game', () => {
 
   test('the timer runs out and further guesses are refused', async ({ page }) => {
     test.setTimeout(90_000);
-    await startCustom(page, 'Taylor Swift', 'The Weeknd');
+    await startToday(page);
     await expect(page.getByRole('heading', { name: 'Out of time' })).toBeVisible({ timeout: 45_000 });
     await expect(page.getByPlaceholder(/Who has a song with/)).toHaveCount(0);
   });

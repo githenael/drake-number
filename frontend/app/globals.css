@@ -112,10 +112,10 @@ button { cursor: pointer; }
 .answer { margin-top: 2.25rem; }
 .answer-head { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 0.75rem 1.5rem; margin-bottom: 1rem; }
 .answer h2 { margin: 0; font-size: clamp(1.7rem, 5.5vw, 2.7rem); font-weight: 800; letter-spacing: -0.02em; }
-.view-toggle, .modes { display: flex; border: 2px solid var(--ink); border-radius: 4px; overflow: hidden; }
+.view-toggle { display: flex; border: 2px solid var(--ink); border-radius: 4px; overflow: hidden; }
 .view-toggle { margin-left: auto; }
-.view-toggle button, .modes button { padding: 0.5rem 0.95rem 0.32rem; border: 0; background: var(--paper); font-weight: 700; white-space: nowrap; }
-.view-toggle button.on, .modes button.on { background: var(--ink); color: #fff; }
+.view-toggle button { padding: 0.5rem 0.95rem 0.32rem; border: 0; background: var(--paper); font-weight: 700; white-space: nowrap; }
+.view-toggle button.on { background: var(--ink); color: #fff; }
 
 /* one route, left to right */
 .path-viewer { background: var(--paper); padding: 1.5rem; border-radius: 6px; }
@@ -168,8 +168,15 @@ button { cursor: pointer; }
 .panel { margin-bottom: 1.5rem; padding: 1.5rem; border-radius: 6px; background: var(--paper); }
 .panel h2 { margin: 0 0 0.75rem; font-size: clamp(1.6rem, 5vw, 2.2rem); font-weight: 800; letter-spacing: -0.02em; }
 .panel h3 { margin: 1.5rem 0 0.5rem; font-size: 1.2rem; }
-.modes { width: max-content; max-width: 100%; margin-bottom: 1.25rem; }
-.pickers { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-bottom: 1.25rem; }
+.best { margin: 0.9rem 0 0; font-weight: 700; }
+/* past puzzles: a timetable */
+.past { margin: 0; padding: 0; list-style: none; border-bottom: 1px solid var(--rule); }
+.past li { border-top: 1px solid var(--rule); }
+.past button { display: grid; grid-template-columns: 4rem 1fr auto; gap: 0.25rem 1rem; align-items: baseline; width: 100%; padding: 0.85rem 0.25rem 0.65rem; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.past button:hover { background: var(--ground); }
+.past .when, .past .how { color: var(--ink-soft); white-space: nowrap; }
+.past .who { min-width: 0; font-weight: 800; font-size: 1.1rem; }
+.past .who i { font-style: normal; font-weight: 400; }
 .rules { max-width: 38rem; margin: 0 0 1.25rem; }
 .ac { position: relative; flex: 1; min-width: 0; }
 .ac li button { width: 100%; padding: 0.6rem 0.8rem 0.42rem; border: 0; background: none; text-align: left; font-weight: 600; }
@@ -220,7 +227,8 @@ button { cursor: pointer; }
   .tabs { flex-basis: 100%; margin-bottom: -0.4rem; }
   .tab { padding-left: 0; padding-right: 0; margin-right: 1.25rem; }
   .goal .par { margin-left: 0; flex-basis: 100%; }
-  .pickers { grid-template-columns: 1fr; }
+  .past button { grid-template-columns: 1fr auto; }
+  .past .who { grid-column: 1 / -1; grid-row: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

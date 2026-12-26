@@ -1,10 +1,12 @@
 """Sample artists and songs, for tests and for trying the site offline (``PROVIDER=mock``)."""
 import json
+from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import musicbrainz as mb
+from .puzzles import Artist, Pair
 from .world import World
 
 FILE = Path(__file__).parent.parent.parent / "tests" / "fixtures" / "mock_data.json"
@@ -39,3 +41,11 @@ def artist(artist_id: str) -> Optional[Dict[str, Any]]:
 
 def song_popularity(track_id: str) -> Optional[int]:
     return _data()["tracks"].get(track_id[len(mb.PREFIX):], {}).get("popularity")
+
+
+def puzzles(today: str) -> Dict[str, Pair]:
+    """Today's puzzle and yesterday's, so tests know who's in them."""
+    yesterday = (date.fromisoformat(today) - timedelta(1)).isoformat()
+    taylor, kendrick, weeknd = (Artist(name, id, "sample") for name, id in (
+        ("Taylor Swift", "artist-taylor"), ("Kendrick Lamar", "artist-kendrick"), ("The Weeknd", "artist-weeknd")))
+    return {today: (taylor, weeknd), yesterday: (kendrick, weeknd)}

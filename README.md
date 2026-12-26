@@ -6,7 +6,7 @@
 
 Six Degrees of Drake finds the shortest chain of songs between any two artists, like a Bacon number for music. If Taylor Swift made a song with Future, and Future made one with Drake, then Taylor Swift is **2 songs** from Drake.
 
-It searches every collaboration in [MusicBrainz](https://musicbrainz.org), about 734,000 artists and 1.9 million pairs, in about a millisecond. There's also a game: connect two artists yourself in 90 seconds.
+It searches every collaboration in [MusicBrainz](https://musicbrainz.org), about 734,000 artists and 1.9 million pairs, in about a millisecond. There's also a daily game: connect two artists yourself in 90 seconds.
 
 Python and FastAPI on Railway. Next.js, React and TypeScript on Vercel. No database server and no graph library.
 
@@ -45,6 +45,7 @@ browser  --->  Next.js (Vercel)  --->  FastAPI (Railway), with the whole graph i
 | `world.py` | Holds the graph in memory, finds routes, and finds artists by name |
 | `checked.py` | Keeps the data current, and reads songs newer than the export |
 | `game.py` | The game's rules |
+| `puzzles.py` | The daily puzzles, and the script that makes more |
 | `api.py` | The web API |
 | `answer_key.py` | Scores the site against songs known to exist |
 
@@ -115,12 +116,12 @@ Songs newer than the export are read from MusicBrainz's API when someone searche
 
 ## The game
 
-![A finished game: a route from Jordan Ward to Jorjiana, next to the best ones](docs/game.png)
+![A finished game: a player's route next to the best ones](docs/game.png)
 
-You get two artists, a daily puzzle everyone shares or two you pick, and 90 seconds to connect them. Each turn you name an artist who made a song with the last one in your chain. It uses the same data as the rest of the site, so any real collaboration MusicBrainz lists counts.
+Every day there's a new pair of artists, the same for everyone, and 90 seconds to connect them. The last 30 days' puzzles stay open to play. Each turn you name an artist who made a song with the last one in your chain. It uses the same data as the rest of the site, so any real collaboration MusicBrainz lists counts.
 
 - **Scoring:** reaching the target is worth 1,000. Each song over the shortest route costs 200. Unused time is worth up to 300. Each step adds up to 100 for lesser-known artists.
-- **Daily puzzle:** the date seeds the random numbers (SHA-256), so everyone gets the same pair of well-known artists, 2 to 4 songs apart, and nothing has to be stored.
+- **Daily puzzles:** the pairs are written ahead of time in `data/puzzles.txt`, so a past puzzle never changes when new songs come in. `puzzles.py` makes them from a hand-picked list of artists: two different scenes, 2 to 4 songs apart, more than one way there, well-known names along the likeliest route, and nobody back within three weeks. If two artists have made a song together by the time their day comes, the date picks another pair.
 - **Fair play:** the server keeps the clock and the chain and checks every guess, so neither the time nor the score can be faked.
 
 ## Tests

@@ -1,0 +1,229 @@
+# Who the daily puzzles can start and end on: artists most players have heard of.
+# scene | name | MusicBrainz id. A puzzle always joins two different scenes.
+afrobeats | CKay | mb:eb1febcf-9902-4962-9dc4-8fe4d7fc25b4
+afrobeats | Burna Boy | mb:78a19169-ac75-4868-b504-7e2e073118e0
+afrobeats | Wizkid | mb:efc5d365-a448-4e2f-9b5f-4a7c84be725c
+afrobeats | Tems | mb:5b2a8faa-ffee-4706-a1a8-58f109bc8ca2
+afrobeats | Rema | mb:720c46ba-a0e4-4b58-aee2-3bd70c70901f
+afrobeats | Davido | mb:a9ae7d4b-10f0-4da8-8b8c-21722a074a54
+afrobeats | Asake | mb:2b37ba5e-2162-46ca-bbad-f076f6a333bd
+afrobeats | Ayra Starr | mb:c4ac4b97-2eac-46f6-85ae-f916c93847e4
+afrobeats | Tiwa Savage | mb:9d9f7ce8-e1cf-4413-b2c9-b90b69bc17f6
+afrobeats | Mr Eazi | mb:72adb13a-800e-44b5-9aef-5c7d8cb6a2d7
+afrobeats | Fela Kuti | mb:6514cffa-fbe0-4965-ad88-e998ead8a82a
+african house | Black Coffee | mb:7fa03932-cd68-498f-aa4f-d4a6a2ce6071
+african house | Tyla | mb:45425c84-9092-4e2c-b732-e1d0280b580a
+african house | Kabza De Small | mb:36f9accc-d9f6-4dd2-8c23-91da477ce35c
+african house | DJ Maphorisa | mb:94dd8d27-5d42-4fa6-8851-84b470ed4b9f
+african house | Uncle Waffles | mb:aec7779a-aa40-4b6e-8764-bd64b0500caf
+african house | Master KG | mb:b2a3cd7c-19dd-419e-b2e8-c1e2f8b3dff4
+rap | Drake | mb:9fff2f8a-21e6-47de-a2b8-7f449929d43f
+rap | JAY-Z | mb:f82bcf78-5b69-4622-a5ef-73800768d9ac
+rap | Ye | mb:164f0d73-1234-4e2c-8743-d77bf2191051
+rap | Pharrell Williams | mb:149f91ef-1287-46da-9a8e-87fee02f1471
+rap | Kendrick Lamar | mb:381086ea-f511-4aba-bdf9-71c753dc5077
+rap | Travis Scott | mb:e4a51f17-a57b-47b1-b37b-f552d0f8e9e6
+rap | Tyler, The Creator | mb:f6beac20-5dfe-4d1f-ae02-0b0a740aafd6
+rap | J. Cole | mb:875203e1-8e58-4b86-8dcb-7190faf411c5
+rap | Nicki Minaj | mb:1036b808-f58c-4a3e-b461-a2c4492ecf1b
+rap | Megan Thee Stallion | mb:ee27b2d8-648c-4a9d-a68c-e55066959975
+rap | Doechii | mb:9f75277c-b283-4846-ac8c-f932255cd0ac
+rap | Lil Wayne | mb:ac9a487a-d9d2-4f27-bb23-0f4686488345
+rap | Eminem | mb:b95ce3ff-3d05-4e87-9e01-c97b66af13d4
+rap | Cardi B | mb:2f3c4d70-0462-40da-bba3-0aec5772c556
+rap | GloRilla | mb:2a7ef045-ca10-4cb5-8fe9-1f5d38e84bc2
+rap | Playboi Carti | mb:2baf3276-ed6a-4349-8d2e-f4601e7b2167
+rap | Mac Miller | mb:a0e8a1b1-5f8f-475a-a253-17415c17d0ff
+rap | Snoop Dogg | mb:f90e8b26-9e52-4669-a5c9-e28529c47894
+rap | Missy Elliott | mb:a0b8cb9e-7532-45fe-a74c-30e7c4009a39
+rap | OutKast | mb:73fdb566-a9b1-494c-9f32-51768ec9fd27
+rap | A$AP Rocky | mb:25b7b584-d952-4662-a8b9-dd8cdfbfeb64
+rap | Future | mb:48262e82-db9f-4a92-b650-dfef979b73ec
+rap | 21 Savage | mb:37b2cb82-ef79-4d46-a184-a549450aa231
+rap | Post Malone | mb:b1e26560-60e5-4236-bbdb-9aa5a8d5ee19
+rap | Lil Nas X | mb:0b30341b-b59d-4979-8130-b66c0e475321
+rap | Jack Harlow | mb:134cb0bc-06fa-42f7-8078-b0c858349975
+rap | Doja Cat | mb:5df62a88-cac9-490a-b62c-c7c88f4020f4
+r&b | SZA | mb:272989c8-5535-492d-a25c-9f58803e027f
+r&b | Frank Ocean | mb:e520459c-dff4-491d-a6e4-c97be35e0044
+r&b | Usher | mb:3414d446-735a-443c-931f-10634f57e5b9
+r&b | Alicia Keys | mb:8ef1df30-ae4f-4dbd-9351-1a32b208a01e
+r&b | Beyoncé | mb:859d0860-d480-4efd-970c-c05d5f1776b8
+r&b | The Weeknd | mb:c8b03190-306c-4120-bb0b-6f2ebfc06ea9
+r&b | H.E.R. | mb:93998e01-ff53-4af7-ba2a-5674adcdf21e
+r&b | Daniel Caesar | mb:b46e298d-d3a5-4695-a03e-63e8c523b23e
+r&b | Summer Walker | mb:9167f739-da47-4495-9d63-9c13b40114ac
+r&b | Brent Faiyaz | mb:201412c6-7ced-472b-87a9-9259ec3c07d3
+r&b | Giveon | mb:ad322b8b-31b2-437d-8fd8-1af13c1d7b91
+r&b | Erykah Badu | mb:321531fc-db73-4ffa-a959-61a61a2908c1
+r&b | D'Angelo | mb:b66771cc-45fa-4a32-b14f-5337d7223d7a
+r&b | Mary J. Blige | mb:db76c5ca-d555-4f09-b1db-baa1b713d875
+r&b | Victoria Monét | mb:28d83274-26ab-4a6a-b9ff-340f4784e7dd
+r&b | Kehlani | mb:3260ce89-5eb0-4c6a-89c7-379c0dfc2ab9
+r&b | Steve Lacy | mb:b29020d6-5dbf-4c99-b16f-c009f8a712ff
+r&b | Solange | mb:410e7fd3-b865-4fa0-bb18-1b7fd53382ca
+r&b | Chris Brown | mb:c234fa42-e6a6-443e-937e-2f4b073538a3
+r&b | John Legend | mb:75a72702-a5ef-4513-bca5-c5b944903546
+pop | Justin Timberlake | mb:596ffa74-3d08-44ef-b113-765d43d12738
+pop | Lily Allen | mb:6e0c7c0e-cba5-4c2c-a652-38f71ef5785d
+pop | Taylor Swift | mb:20244d07-534f-4eff-b4d4-930878889970
+pop | Billie Eilish | mb:f4abc0b5-3f7a-4eff-8f78-ac078dbce533
+pop | Olivia Rodrigo | mb:6925db17-f35e-42f3-a4eb-84ee6bf5d4b0
+pop | Ariana Grande | mb:f4fdbb4c-e4b7-47a0-b83b-d91bbfcfa387
+pop | Dua Lipa | mb:6f1a58bf-9b1b-49cf-a44a-6cefad7ae04f
+pop | Lady Gaga | mb:650e7db6-b795-4eb5-a702-5ea2fc46c848
+pop | Sabrina Carpenter | mb:1882fe91-cdd9-49c9-9956-8e06a3810bd4
+pop | Justin Bieber | mb:e0140a67-e4d1-4f13-8a01-364355bee46e
+pop | Katy Perry | mb:122d63fc-8671-43e4-9752-34e846d62a9c
+pop | Bruno Mars | mb:afb680f2-b6eb-4cd7-a70b-a63b25c763d5
+pop | Charli xcx | mb:260b6184-8828-48eb-945c-bc4cb6fc34ca
+pop | Lorde | mb:8e494408-8620-4c6a-82c2-c2ca4a1e4f12
+pop | Miley Cyrus | mb:7e9bd05a-117f-4cce-87bc-e011527a8b18
+pop | Ed Sheeran | mb:b8a7c51f-362c-4dcb-a259-bc6e0095f0a6
+pop | Adele | mb:cc2c9c3c-b7bc-4b8b-84d8-4fbd8779e493
+pop | Sam Smith | mb:5a85c140-dcf9-4dd2-b2c8-aff0471549f3
+pop | Britney Spears | mb:45a663b5-b1cb-4a91-bff6-2bef7bbfdd76
+pop | Troye Sivan | mb:e5712ceb-c37a-4c49-a11c-ccf4e21852d4
+pop | Lizzo | mb:8fb5370b-9568-4b61-9da5-2aa12c9928db
+pop | Kesha | mb:fab34286-b8e1-4879-bce3-194e1358fbd2
+rock | Thirty Seconds to Mars | mb:d8354b38-e942-4c89-ba93-29323432abc3
+rock | mgk | mb:f6af669a-56ea-448a-a044-de76181ada33
+rock | Coldplay | mb:cc197bad-dc9c-440d-a5b5-d52ba2e14234
+rock | Paramore | mb:44cf61b8-5197-448a-b82b-cef6ee89fac5
+rock | blink-182 | mb:0743b15a-3c32-48c8-ad58-cb325350befa
+rock | Linkin Park | mb:f59c5520-5f46-4d2c-b2c4-822eabf53419
+rock | Foo Fighters | mb:67f66c07-6e61-4026-ade5-7e782fad3a5d
+rock | Red Hot Chili Peppers | mb:8bfac288-ccc5-448d-9573-c33ea2aa5c30
+rock | Green Day | mb:084308bd-1654-436f-ba03-df6697104e19
+rock | Fall Out Boy | mb:516cef4d-0718-4007-9939-f9b38af3f784
+rock | Gorillaz | mb:e21857d5-3256-4547-afb3-4b6ded592596
+rock | Imagine Dragons | mb:012151a8-0f9a-44c9-997f-ebd68b5389f9
+rock | Travis Barker | mb:3aebd566-7ff8-4b29-b017-051b6ec55861
+rock | Korn | mb:ac865b2e-bba8-4f5a-8756-dd40d5e39f46
+rock | Metallica | mb:65f4f0c5-ef9e-490c-aee3-909e7ae6b2ab
+rock | YUNGBLUD | mb:97529a9e-4b5a-4a9c-9c08-c42401d1c268
+indie | Tame Impala | mb:63aa26c3-d59b-4da4-84ac-716b54f1ef4d
+indie | Bon Iver | mb:437a0e49-c6ae-42f6-a6c1-84f25ed366bc
+indie | Phoebe Bridgers | mb:96855c21-b832-4366-ba12-0d2330c36a86
+indie | Lana Del Rey | mb:b7539c32-53e7-4908-bda3-81449c367da6
+indie | Clairo | mb:d786f59b-1836-4ddb-8393-ab753edbe984
+indie | Mac DeMarco | mb:f2492c31-54a8-4347-a1fc-f81f72873bbf
+indie | Vampire Weekend | mb:af37c51c-0790-4a29-b995-456f98a6b8c9
+indie | Florence + the Machine | mb:5fee3020-513b-48c2-b1f7-4681b01db0c6
+indie | MGMT | mb:c485632c-b784-4ee9-8ea1-c5fb365681fc
+indie | James Blake | mb:8dc08b1f-e393-4f85-a5dd-300f7693a8b8
+indie | Mitski | mb:fa58cf24-0e44-421d-8519-8bf461dcfaa5
+indie | HAIM | mb:aef06569-098f-4218-a577-b413944d9493
+indie | The National | mb:664c3e0e-42d8-48c1-b209-1efca19c0325
+indie | Hozier | mb:b4691384-50c3-4afd-9988-51d3ec5db65d
+indie | beabadoobee | mb:88d17133-abbc-42db-9526-4e2c1db60336
+country | Dolly Parton | mb:1d543e07-d0d2-4834-a8db-d65c50c2a856
+country | Kacey Musgraves | mb:d1393ecb-431b-4fde-a6ea-d769f2f040cb
+country | Morgan Wallen | mb:2077273e-eaa1-4f49-903c-f286ededecb9
+country | Luke Combs | mb:c20ee61f-071f-4e65-9c81-45ee931a54ce
+country | Chris Stapleton | mb:71d58182-aa37-4c04-b21a-efe46ea0f221
+country | Shania Twain | mb:faabb55d-3c9e-4c23-8779-732ac2ee2c0d
+country | Willie Nelson | mb:668fd73c-bf54-4310-a139-305517f05311
+country | Zach Bryan | mb:51e90731-08c0-4f60-89b6-5b78e5844de8
+country | Shaboozey | mb:0b427dad-1ee5-48f1-aa4b-026680a3338e
+country | Johnny Cash | mb:d43d12a1-2dc9-4257-a2fd-0a3bb1081b86
+country | Carrie Underwood | mb:70f0e309-5418-49b6-a130-666e2f76eecd
+country | Lainey Wilson | mb:a6e613d6-ff65-4972-beff-303a1b10ab05
+country | Jelly Roll | mb:ab5a7a60-1b71-4e5b-b622-e0ae2ce84c32
+latin | Bad Bunny | mb:89aa5ecb-59ad-46f5-b3eb-2d424e941f19
+latin | ROSALÍA | mb:25f3abd9-63b5-471a-bd25-feb9672dfa11
+latin | J Balvin | mb:5bdeb32d-56a5-4b6d-a768-264101fa0a0a
+latin | Karol G | mb:de22adae-f8ac-414f-b653-b0162611bd60
+latin | Shakira | mb:bf24ca37-25f4-4e34-9aec-460b94364cfc
+latin | Rauw Alejandro | mb:197b70c7-8910-4030-ad03-632d82aa40e3
+latin | Peso Pluma | mb:75e4f8ef-34c3-44fd-8467-88a7d9599f77
+latin | Daddy Yankee | mb:2f522f5c-111c-4ce8-8bd0-d82e97c227ad
+latin | Kali Uchis | mb:d0c7656d-8169-4f77-9dbe-b8f24e40105d
+latin | Santana | mb:9a3bf45c-347d-4630-894d-7cf3e8e0b632
+latin | Anitta | mb:d606b860-cc03-4959-a3fd-3a24bccf2560
+latin | Romeo Santos | mb:35f343df-3b87-4475-b0e4-d2ba5cc26eea
+latin | Feid | mb:eaee97f6-f2e4-414a-966c-f31a1fb4696a
+latin | Marc Anthony | mb:25607613-aceb-445a-8519-83a2ee0f8402
+latin | Jennifer Lopez | mb:f0602f55-1770-483d-89bd-4bae0d0ac086
+k-pop | BTS | mb:0d79fe8e-ba27-4859-bb8c-2f255f346853
+k-pop | BLACKPINK | mb:48646387-1664-4c9a-9139-9bfd091b823c
+k-pop | TWICE | mb:8da127cc-c432-418f-b356-ef36210d82ac
+k-pop | Stray Kids | mb:142b343d-bf5a-428c-a64f-6d1a7566bbe9
+k-pop | Jung Kook | mb:23c8056b-ee13-4cfc-a772-2f5292e35bb5
+k-pop | PSY | mb:f99b7d67-4e63-4678-aa66-4c6ac0f7d24a
+k-pop | ATEEZ | mb:cf0dbc16-4e24-4957-b5b4-955c8978f690
+k-pop | LE SSERAFIM | mb:1ee37742-1e3d-4e61-84d2-bc85f4c1459a
+k-pop | SEVENTEEN | mb:e04d239e-9fa8-49b3-b9b7-9e439c3cb1d1
+k-pop | LISA | mb:30aeb57f-bb16-47fa-86ca-79fc57b4d12c
+k-pop | ROSÉ | mb:7f233cda-eacb-4235-b681-5f7be343a1a2
+electronic | Daft Punk | mb:056e4f3e-d505-4dad-8ec1-d04f521cbb56
+electronic | Fred again.. | mb:bca46a0c-25c9-42ca-98c2-e64c8a5e337e
+electronic | KAYTRANADA | mb:e56aee57-d90e-40cf-a70d-beb70f6f3c69
+electronic | Skrillex | mb:ae002c5d-aac6-490b-a39a-30aa9e2edf2b
+electronic | Calvin Harris | mb:8dd98bdc-80ec-4e93-8509-2f46bafc09a7
+electronic | Disclosure | mb:ae65c507-d9a0-4d42-9a6c-2b1f82158b9f
+electronic | Diplo | mb:a56bd8f9-8ef8-4d63-89a4-794ed1360dd2
+electronic | Flume | mb:35fd8d42-b4a6-4414-9827-8766bd0daa3c
+electronic | Jamie xx | mb:d1515727-4a93-4c0d-88cb-d7a9fce01879
+electronic | Avicii | mb:c85cfd6b-b1e9-4a50-bd55-eb725f04f7d5
+electronic | Peggy Gou | mb:4c41d78d-9dd5-430d-81ea-286052158293
+electronic | Four Tet | mb:3bcff06f-675a-451f-9075-99e8657047e8
+electronic | Justice | mb:860b2707-6153-4e3a-aa57-74d2b42c55b5
+electronic | deadmau5 | mb:4a00ec9d-c635-463a-8cd4-eb61725f0c60
+electronic | Robyn | mb:5a8e07d5-d932-4484-a7f7-e700793a9c94
+electronic | ODESZA | mb:2e222fce-02ae-4221-b1c6-3c3242b423b6
+electronic | David Guetta | mb:302bd7b9-d012-4360-897a-93b00c855680
+electronic | Marshmello | mb:301b45a4-b8b9-410e-8344-4b4eaf96691a
+caribbean | Rihanna | mb:73e5e69d-3554-40d8-8516-00cb38737a1c
+caribbean | Sean Paul | mb:c3da3346-2643-48a7-93cd-011f6834b3d7
+caribbean | Popcaan | mb:d7641934-7dfb-49ea-b948-da0b12816b12
+caribbean | Vybz Kartel | mb:7cc385f3-333c-48de-b341-3d728de74973
+caribbean | Bob Marley | mb:ed2ac1e9-d51d-4eff-a2c2-85e81abd6360
+caribbean | Shenseea | mb:c99aa692-67a6-468f-9d97-b6e36c401f6b
+caribbean | Damian Marley | mb:cbfb9bcd-c5a0-4d7c-865f-2c641c171e1c
+caribbean | Shaggy | mb:fc63d806-ca89-4ea3-a404-ee6de695743f
+caribbean | Spice | mb:9bcbf327-72bf-4a66-a6ad-5e990565c16e
+caribbean | Buju Banton | mb:9f525d0b-3911-4c83-b0d1-e90aa1fd2d14
+uk rap | Skepta | mb:38474d18-9204-4f60-a137-1fcc6750b869
+uk rap | Stormzy | mb:67fd5116-7a49-4abf-a34f-b08774128a7a
+uk rap | Dave | mb:f93bac9e-b20a-403e-abc9-06a2fc151df1
+uk rap | Central Cee | mb:b0337af1-8d93-4671-b6c9-ba306bf942bf
+uk rap | Little Simz | mb:3cdb40fe-a63e-4bb9-b40d-17cda5f50979
+uk rap | AJ Tracey | mb:b8638bdc-728d-4d43-a908-7be7db29073b
+uk rap | Dizzee Rascal | mb:1a99cc88-aea3-4fe3-96b9-20791667f65f
+uk rap | slowthai | mb:333e76b4-9606-4fd3-bcb3-8e7660bb4d96
+uk rap | Jorja Smith | mb:d62614aa-ef2c-44cd-8a7b-91292755a1d0
+uk rap | M.I.A. | mb:7cf0ea9d-86b9-4dad-ba9e-2355a64899ea
+classics | Stevie Wonder | mb:1ee18fb3-18a6-4c7f-8ba0-bc41cdd0462e
+classics | Michael Jackson | mb:f27ec8db-af05-4f36-916e-3d57f91ecf5e
+classics | Prince | mb:070d193a-845c-479f-980e-bef15710653e
+classics | Elton John | mb:b83bc61f-8451-4a5d-8b8e-7e9ed295e822
+classics | The Beatles | mb:b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d
+classics | David Bowie | mb:5441c29d-3602-4898-b1a1-b77fa23b8e50
+classics | Queen | mb:0383dadf-2a4e-4d10-a46a-e9e041da8eb3
+classics | Aretha Franklin | mb:2f9ecbed-27be-40e6-abca-6de49d50299e
+classics | Whitney Houston | mb:0307edfc-437c-4b48-8700-80680e66a228
+classics | Madonna | mb:79239441-bfd5-4981-a70c-55c3f15c1287
+classics | Quincy Jones | mb:5803c81e-739a-4057-9a5c-cf84e55db630
+classics | Herbie Hancock | mb:27613b78-1b9d-4ec3-9db5-fa0743465fdd
+classics | Nile Rodgers | mb:c6d571dd-c0ae-4ac8-9500-780b1b9b25e5
+classics | Marvin Gaye | mb:afdb7919-059d-43c1-b668-ba1d265e7e42
+classics | Tina Turner | mb:9072df14-b61e-42e2-b4f4-6bbb7fdb5586
+classics | ABBA | mb:d87e52c5-bb8d-4da8-b941-9f4928627dc8
+classics | Paul McCartney | mb:ba550d0e-adac-4864-b88b-407cab5e76af
+classics | Frank Sinatra | mb:197450cd-0124-4164-b723-3c22dd16494d
+classics | Mariah Carey | mb:494e8d09-f85b-4543-892f-a5096aed1cd4
+classics | Earth, Wind & Fire | mb:535afeda-2538-435d-9dd1-5e10be586774
+classics | Mick Jagger | mb:b5ffc3aa-b868-4b88-905f-d73d51dbe51c
+jazz and soul | Robert Glasper | mb:6e8f82ea-9e6d-4fdd-9b32-32feef13186b
+jazz and soul | Anderson .Paak | mb:d02dd67e-f655-4600-bc47-f789f59e7367
+jazz and soul | Thundercat | mb:044fd265-79dd-43eb-afc4-8b20becf7e17
+jazz and soul | Norah Jones | mb:985c709c-7771-4de3-9024-7bda29ebe3f9
+jazz and soul | Esperanza Spalding | mb:5c12b265-5e59-44e0-b657-5cf4169f7316
+jazz and soul | Kamasi Washington | mb:c7a3e868-c6d8-4512-a5ef-f6cbe42899b0
+jazz and soul | Jon Batiste | mb:a2a72dba-3a08-43c4-859c-4c7f5fcc9599
+jazz and soul | Leon Bridges | mb:69d9dfd7-19b7-4a75-8a53-9f733fb5d774
+jazz and soul | Amy Winehouse | mb:dfe9a7c4-8cf2-47f4-9dcb-d233c2b86ec3
+jazz and soul | BADBADNOTGOOD | mb:754294d5-d7d2-4ea2-8184-1dcaaf55a56f
+jazz and soul | Laufey | mb:21a89505-10a9-4ac0-8388-833bc07b9f86
+jazz and soul | Raphael Saadiq | mb:a2eb319d-a45e-43c3-bb14-d0ffb577222c
