@@ -72,6 +72,33 @@ test('a dropdown choice can be made with the keyboard', async ({ page }) => {
   await expect(find(page)).toBeEnabled();
 });
 
+test('a typed name works without picking, and never searches for the old artist', async ({ page }) => {
+  let asked: unknown;
+  await page.route('**/api/compute', (route) => {
+    asked = route.request().postDataJSON();
+    return route.fulfill({ json: RESULT });
+  });
+  await page.getByLabel('From', { exact: true }).fill('taylor swfit');
+  await page.getByLabel('To', { exact: true }).fill('SZA'); // was Drake
+  await find(page).click();
+  await expect(page.getByRole('heading', { name: 'Taylor Swift is 2 songs from Drake' })).toBeVisible();
+  expect(asked).toEqual({ source: { name: 'taylor swfit' }, target: { name: 'SZA' } });
+  await expect(page.getByLabel('From', { exact: true })).toHaveValue('Taylor Swift');
+});
+
+test('songs link to their credits', async ({ page }) => {
+  const id = 'mb:0f42ab32-22cd-4dcf-927b-a8d9a183d68b';
+  const song = { id: 's', step: 0, track_id: id, track_name: 'Song', from_id: 'a', to_id: 'b', artists: ['Taylor Swift', 'Drake'] };
+  await mockCompute(page, { ...RESULT, steps: 1, path: [{ ...RESULT.path[0], track_id: id }],
+    routes: { steps: 1, route_count: 1, source: TAYLOR, target: DRAKE, songs: [song], links: [], truncated: false } });
+  await pick(page, 'From', 'Taylor Swift');
+  await find(page).click();
+  await page.locator('.rt-song').click();
+  await expect(page.getByRole('link', { name: 'See the credits on MusicBrainz' }))
+    .toHaveAttribute('href', 'https://musicbrainz.org/recording/0f42ab32-22cd-4dcf-927b-a8d9a183d68b');
+  if (process.env.SHOT) await page.screenshot({ path: '/tmp/credits.png' });
+});
+
 test('a shared link runs by itself', async ({ page }) => {
   await mockCompute(page, RESULT);
   await page.goto('/?src=taylor-id&tgt=drake-id&mode=widen');

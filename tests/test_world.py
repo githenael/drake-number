@@ -73,13 +73,36 @@ def test_the_export_becomes_a_world(built):
     assert w.complete and w.about["exported"].startswith("2026-12-16")
     found = w.draw(w.routes(at(w, "Jordan Ward"), at(w, "Jorjiana")))
     assert [s["via_track_name"] for s in found["path"]] == ["Think Twice", "Glitch", "Love Me Not", "CITY OF STEEL"]
-    assert w.edge(at(w, "Drake"), at(w, "Lil Yachty")).count == 2
+    assert w.edge(at(w, "Drake"), at(w, "Lil Yachty")).strength == 200
     assert not any(w.name(i) == "Clairo" for i in range(len(w)))  # her only song with someone was a bootleg
     assert w.routes(at(w, "Drake"), at(w, "Jorjiana")) is None  # and a DJ mix isn't a song together
     assert w.note(at(w, "Drake")) == "rapper"
     for i in range(len(w)):
         assert w.index(w.id(i)) == i
     assert w.index("mb:" + uid(999)) is None and w.index("mb:junk") is None and w.index("x" * 22) is None
+
+
+def test_mashups_are_not_songs_together(tmp_path):
+    who = {n: None for n in ("Adele", "Future", "2Pac", "Pink Floyd", "Radiohead", "Masher", "Real", "Duo")}
+    folder = write_export(tmp_path / "e", [
+        ("Skyfall X Mask Off", ["Adele", "Future"], {}), ("Hold On", ["2Pac", "Pink Floyd"], {}),
+        ("Wrong Prayer", ["Radiohead", "Masher"], {"isrc": False, "secondary": 7}),
+        ("Listed", ["Radiohead", "Future"], {}), ("Malcolm X", ["Real", "Duo"], {})], who)
+    (folder / "link_type").write_text("9\t\\N\t0\tg\trecording\trecording\tmash-up\t\tmash-up of\n")
+    (folder / "link").write_text("5\t9\t\\N\n6\t8\t\\N\n")
+    (folder / "l_recording_recording").write_text("1\t5\t4\t5\t0\n2\t6\t5\t4\t0\n")
+    full_data.build(folder, tmp_path / "m.zip")
+    w = World.from_file(tmp_path / "m.zip")
+    assert sorted(w.name(i) for i in range(len(w))) == ["Duo", "Real"]
+
+
+def test_artists_show_the_name_people_look_for(tmp_path):
+    folder = write_export(tmp_path / "e", [("Song", ["ሙላቱ አስታጥቄ", "Duo"], {})], {"ሙላቱ አስታጥቄ": "vibraphone", "Duo": None})
+    (folder / "artist_alias").write_text("1\t10\tMulatu Astatke\ten\t0\t\\N\t1\tAstatke, Mulatu" + "\t\\N" * 6 + "\tt\tf\n")
+    full_data.build(folder, tmp_path / "m.zip")
+    w = World.from_file(tmp_path / "m.zip")
+    i, = w.find("mulatu", 5)
+    assert w.name(i) == "Mulatu Astatke" and w.note(i) == "ሙላቱ አስታጥቄ, vibraphone" and w.find("ሙላቱ", 5) == [i]
 
 
 def test_names_other_names_and_later_words_are_found(built):
@@ -133,6 +156,16 @@ def test_the_likelier_collaborator_is_chosen():
     assert w.draw(w.routes(w.index("mb:me"), w.index("mb:you")))["path"][0]["next_artist_name"] == "famous"
 
 
+def test_a_real_duet_beats_a_crowded_credit(tmp_path):
+    crowd = ["Famous", "me", "you", "x", "y"]
+    songs = [("Posse", crowd[:2] + ["x", "y", "z"], {}), ("Posse 2", ["Famous", "you", "x2", "y2", "z2"], {}),
+             ("Duet", ["me", "Friend"], {}), ("Duet 2", ["Friend", "you"], {})]
+    who = {n: None for song in songs for n in song[1]}
+    full_data.build(write_export(tmp_path / "e", songs, who), tmp_path / "x.zip")
+    w = World.from_file(tmp_path / "x.zip")
+    assert w.draw(w.routes(at(w, "me"), at(w, "you")))["path"][0]["next_artist_name"] == "Friend"
+
+
 # ----- the site, with the export loaded -----
 def use(built, monkeypatch, tmp_path):
     monkeypatch.setattr(checked, "_full", World.from_file(built))
@@ -151,6 +184,28 @@ def test_jordan_ward_to_jorjiana_even_when_musicbrainz_is_down(turn_on, built, m
     body = ask("Jordan Ward", "Jorjiana").json()
     assert body["steps"] == 4
     assert body["coverage"] == {"checked": True, "state": "checked", "missing": [], "as_of": "2026-12-16"}
+
+
+def test_one_reply_has_the_answer_and_the_map(turn_on, built, monkeypatch, tmp_path):
+    """And a name typed without picking from the list still works, even misspelled."""
+    turn_on(FakeMusicBrainz(down=True))
+    use(built, monkeypatch, tmp_path)
+    body = TestClient(api.app).post("/api/compute", json={"source": {"name": "raven lenae"}, "target": {"name": "jorjiana"}}).json()
+    assert body["source"]["name"] == "Ravyn Lenae" and body["steps"] == 2 == body["routes"]["steps"]
+    assert len(body["routes"]["songs"]) == 2
+
+
+def test_visitors_have_separate_limits(turn_on, built, monkeypatch, tmp_path):
+    """Behind Railway's proxy everyone arrives from the same address."""
+    turn_on(FakeMusicBrainz())
+    use(built, monkeypatch, tmp_path)
+    api.limiter.reset()
+    monkeypatch.setattr(api.limiter, "enabled", True)
+    client = TestClient(api.app)
+    codes = [client.get("/api/search?q=dr", headers={"X-Real-IP": "203.0.113.1"}).status_code for _ in range(301)]
+    assert codes[299:] == [200, 429]
+    assert client.get("/api/search?q=dr", headers={"X-Real-IP": "203.0.113.2"}).status_code == 200
+    api.limiter.reset()
 
 
 def test_two_artists_nothing_connects_is_a_settled_answer(turn_on, built, monkeypatch, tmp_path):
@@ -173,6 +228,17 @@ def test_songs_since_the_export_are_found_for_next_time(turn_on, built, monkeypa
     assert reader.check(a, b) is None  # asked once a day
     use(built, monkeypatch, tmp_path)  # a restart keeps what was found
     assert ask("Jordan Ward", "Jorjiana").json()["steps"] == 1
+
+
+def test_the_export_overrules_older_finds(turn_on, built, monkeypatch, tmp_path):
+    turn_on()
+    use(built, monkeypatch, tmp_path)
+    data = mb.Collaborations()
+    data.artists = {uid(10): {"name": "Jordan Ward", "spotify": [], "read": None}, uid(14): {"name": "Jorjiana", "spotify": [], "read": None}}
+    data.pairs = {(uid(10), uid(14)): {"song": "Mashup", "recording": "r", "artists": 2, "date": "2015"}}
+    checked._save(data)
+    use(built, monkeypatch, tmp_path)
+    assert ask("Jordan Ward", "Jorjiana").json()["steps"] == 4
 
 
 def test_someone_newer_than_the_export_is_read(turn_on, built, monkeypatch, tmp_path):
@@ -248,6 +314,7 @@ def test_a_build_is_checked_before_it_is_published(built, capsys, monkeypatch):
     monkeypatch.setattr("drake_number.answer_key.load", lambda: [])
     monkeypatch.setattr(full_data, "MUST_CONNECT", [("Jordan Ward", "Jorjiana", 4)])
     monkeypatch.setattr(full_data, "MOST_MEMORY_MB", 10_000)
+    monkeypatch.setattr(full_data, "MUST_NOT_SHARE_A_SONG", [("Drake", "Jorjiana")])
     assert full_data.main(["check", str(built)]) == 0
     assert "Think Twice > Smino" in capsys.readouterr().out
     monkeypatch.setattr(full_data, "MUST_CONNECT", [("Drake", "Jorjiana", 4)])

@@ -38,18 +38,27 @@ interface ComputeResult {
   steps: number;
   coverage?: CoverageInfo;
   path: PathStep[];
+  routes?: Routes;
 }
 
 const RECHECK_MS = 4000;
 const MAX_RECHECKS = 12;
+
+/** An artist picked from the list, or just the name someone typed. */
+type Asked = { id: string } | { name: string };
+const asking = (artist: Artist | null | undefined, typed: string): Asked | null =>
+  artist ? { id: artist.id } : typed.trim() ? { name: typed.trim() } : null;
 
 const DRAKE: Artist = { id: '3TVXtAsR1Inumwj472S9r4', name: 'Drake', image_url: null };
 
 function HomeContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const [sourceArtist, setSourceArtist] = useState<Artist | null>(null);
-  const [targetArtist, setTargetArtist] = useState<Artist | null>(DRAKE);
+  const [sourceArtist, setSourceArtist] = useState<Artist | null | undefined>(null);
+  const [targetArtist, setTargetArtist] = useState<Artist | null | undefined>(DRAKE);
+  // What's in each box when nobody has been picked from the list
+  const [sourceText, setSourceText] = useState('');
+  const [targetText, setTargetText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<{ code?: string; message: string; details?: string; coverage?: CoverageInfo } | null>(null);
   const [result, setResult] = useState<ComputeResult | null>(null);
@@ -113,6 +122,10 @@ function HomeContent() {
 
   // Every equally short route we know, for the map. Best effort.
   const loadRoutes = (data: ComputeResult) => {
+    if (data.routes) {
+      setRoutes(data.routes.songs.length ? data.routes : null);
+      return;
+    }
     fetch(`${getApiUrl()}/api/routes?source=${encodeURIComponent(data.source.id)}&target=${encodeURIComponent(data.target.id)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((r: Routes | null) => setRoutes(r && r.steps === data.steps && r.songs.length ? r : null))
@@ -154,10 +167,10 @@ function HomeContent() {
     tgtId?: string,
     skipUrlUpdate = false
   ) => {
-    const sourceId = srcId || sourceArtist?.id;
-    const targetId = tgtId || targetArtist?.id;
+    const source = srcId ? { id: srcId } : asking(sourceArtist, sourceText);
+    const target = tgtId ? { id: tgtId } : asking(targetArtist, targetText);
 
-    if (!sourceId || !targetId) {
+    if (!source || !target) {
       setError({ message: 'Please select both source and target artists' });
       return;
     }
@@ -172,6 +185,7 @@ function HomeContent() {
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
 
+    let answered = false;
     setIsLoading(true);
     setError(null);
     setResult(null);
@@ -185,8 +199,8 @@ function HomeContent() {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          source: { id: sourceId },
-          target: { id: targetId },
+          source,
+          target,
         }),
         signal: abortController.signal,
       });
@@ -213,11 +227,13 @@ function HomeContent() {
           details: errorData.details,
           coverage: errorData.coverage,
         });
-        recheck(sourceId, targetId, errorData.coverage);
+        const found = [errorData.source ?? source, errorData.target ?? target].map((x) => x.id);
+        if (found[0] && found[1]) recheck(found[0], found[1], errorData.coverage);
         return;
       }
 
       const data = await response.json();
+      answered = true;
       setResult(data);
       loadRoutes(data);
       recheck(data.source.id, data.target.id, data.coverage);
@@ -258,6 +274,7 @@ function HomeContent() {
         abortControllerRef.current = null;
       }
     }
+    return answered;
   };
 
   // Load artists from URL params on mount
@@ -279,21 +296,13 @@ function HomeContent() {
       return;
     }
     
-    // Only auto-compute if IDs are different from current selection
-    const shouldAutoCompute = sourceArtist?.id !== srcId || targetArtist?.id !== tgtId;
-    
-    // Load artist metadata and then auto-run compute (only if IDs changed)
-    Promise.all([
-      loadArtistById(srcId),
-      loadArtistById(tgtId),
-    ]).then(([src, tgt]) => {
-      if (src) setSourceArtist(src);
-      if (tgt) setTargetArtist(tgt);
-      
-      // Auto-run compute only if IDs changed from what we currently have
-      if (shouldAutoCompute) {
-        handleCompute(srcId, tgtId, true);
-      }
+    // The answer brings both names with it. Only look them up if there isn't one.
+    setSourceArtist(undefined);
+    setTargetArtist(undefined);
+    handleCompute(srcId, tgtId, true).then((answered) => {
+      if (answered) return;
+      loadArtistById(srcId).then((artist) => artist && setSourceArtist(artist));
+      loadArtistById(tgtId).then((artist) => artist && setTargetArtist(artist));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
@@ -319,6 +328,10 @@ function HomeContent() {
                 setSourceArtist(artist);
                 setError(null);
               }}
+              onType={(text) => {
+                setSourceArtist(undefined);
+                setSourceText(text);
+              }}
             />
           </div>
           <div className="stop">
@@ -331,11 +344,15 @@ function HomeContent() {
                 setTargetArtist(artist);
                 setError(null);
               }}
+              onType={(text) => {
+                setTargetArtist(undefined);
+                setTargetText(text);
+              }}
             />
           </div>
         </div>
         <div className="actions">
-          <button type="submit" disabled={isLoading || !sourceArtist || !targetArtist} className="go">
+          <button type="submit" disabled={isLoading || !asking(sourceArtist, sourceText) || !asking(targetArtist, targetText)} className="go">
             {isLoading ? 'Finding the route' : 'Find the route'}
           </button>
           {isLoading && (

@@ -84,8 +84,13 @@ def world() -> World:
             pairs = conn.execute("SELECT a, b, song FROM mb_pairs").fetchall()
         for mbid, name, spotify, guessed in artists:
             w.add_artist(mbid, name, [] if guessed else json.loads(spotify))
+        exported = w.about["exported"][:10] if w.complete else ""
         for a, b, song in pairs:
-            w.add_pair(a, b, json.loads(song))
+            found = json.loads(song)
+            both = [w.index(mb.PREFIX + m) for m in (a, b)]
+            if exported and "" < found.get("date", "") < exported and all(i is not None and w.in_base(i) for i in both):
+                continue  # out before the export, so the export knows better: it leaves out mashups
+            w.add_pair(a, b, found)
         _world = (built_from, w)
         return w
 
@@ -517,10 +522,16 @@ class Reader:
         return [a for a in self._look_up(name)
                 if mb.plain(name) in {mb.plain(n["name"]) for n in [a, *(a.get("aliases") or [])] if n.get("name")}]
 
-    def find_by_name(self, name: str, seconds: float) -> Optional[str]:
-        """The id for an artist's name: the best known artist who goes by it."""
+    def find_by_name(self, name: str, seconds: float, guess: bool = False) -> Optional[str]:
+        """The id for an artist's name: the best known artist who goes by it.
+
+        ``guess``: if nobody does, take who the search box would list first, as
+        when someone types "raven lenae" and doesn't pick from the list.
+        """
         w = world()
         ours = w.find_exact(name)
+        if guess and w.complete:
+            ours = ours or w.find(name, 1)
         if ours and w.complete:
             return w.id(ours[0])
         try:

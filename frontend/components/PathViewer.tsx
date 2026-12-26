@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { lineColor } from '@/lib/lines';
+import { creditsUrl } from '@/lib/proof';
 
 interface PathStep {
   from_artist: string;
@@ -53,13 +54,16 @@ function ArtistCard({ name, imageUrl }: { name: string; imageUrl: string | null 
   );
 }
 
-function TrackCard({ trackName, color }: { trackName: string; color: string }) {
+function TrackCard({ trackName, trackId, color }: { trackName: string; trackId?: string; color: string }) {
+  const credits = creditsUrl(trackId);
   return (
     <div className="card track-card" style={{ '--c': color } as React.CSSProperties}>
       <div className="card-image-container" aria-hidden="true">
         <svg viewBox="0 0 24 24"><path d="M9 18V5.5l10-2V16" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="16.5" cy="16" r="2.5" /></svg>
       </div>
-      <div className="card-label">{trackName}</div>
+      <div className="card-label">
+        {credits ? <a href={credits} target="_blank" rel="noreferrer" title="See the credits on MusicBrainz">{trackName}</a> : trackName}
+      </div>
     </div>
   );
 }
@@ -134,7 +138,7 @@ export default function PathViewer({ result, isLoading = false }: PathViewerProp
             {node.type === 'artist' ? (
               <ArtistCard name={node.name} imageUrl={node.imageUrl} />
             ) : (
-              <TrackCard trackName={node.name} color={stepColor(index)} />
+              <TrackCard trackName={node.name} trackId={node.id} color={stepColor(index)} />
             )}
             {index < nodes.length - 1 && <Arrow color={stepColor(index + 1)} />}
           </React.Fragment>

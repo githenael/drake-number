@@ -1,0 +1,7 @@
+# Songs that credit artists who never worked together: fan mashups and samples that no rule catches.
+# One per line: artist | artist | song. Names as MusicBrainz has them. The whole song is left out.
+# When someone finds a wrong link, add it here so it can't come back.
+Aphex Twin | Ye | Chapter 4 (Blame Game)
+2Pac | Pink Floyd | Hold On
+The Beatles | Bob Marley | Let No Woman Cry
+Daft Punk | Survivor | RoboTiger

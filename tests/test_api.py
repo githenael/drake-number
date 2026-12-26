@@ -143,7 +143,7 @@ def test_one_visitor_cannot_take_every_place(turn_on, client):
 def test_too_many_requests_are_refused(client, monkeypatch):
     monkeypatch.setattr(api.limiter, "enabled", True)
     api.limiter.reset()
-    codes = [client.post("/api/compute", json={"source": {}}).status_code for _ in range(21)]
+    codes = [client.post("/api/compute", json={"source": {}}).status_code for _ in range(91)]
     api.limiter.reset()
     assert codes[0] == 400 and codes[-1] == 429
 

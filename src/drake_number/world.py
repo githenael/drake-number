@@ -83,7 +83,7 @@ class Edge(NamedTuple):
     to: int
     song: str
     song_id: str
-    count: int  # songs together
+    strength: int  # songs together, each worth 100 if it's just the two of them and less with more people
 
 
 class Routes(NamedTuple):
@@ -172,7 +172,7 @@ class World:
         if u is None or v is None or u == v or self.edge(u, v):
             return False
         for x, y in ((u, v), (v, u)):
-            self._extra.setdefault(x, []).append(Edge(y, song["song"], mb.PREFIX + song["recording"], 1))
+            self._extra.setdefault(x, []).append(Edge(y, song["song"], mb.PREFIX + song["recording"], round(100 / max(1, song.get("artists", 2) - 1))))
         with self._recent_lock:
             self.extra_pairs += 1
             self._recent.clear()
@@ -298,7 +298,7 @@ class World:
 
     def _likely(self, e: Edge, last: bool) -> float:
         """How good a step is: they work together a lot, and people know who it leads to."""
-        return math.log1p(e.count) + (0.0 if last else 0.4 * math.log1p(self.known(e.to)))
+        return 3 * math.log1p(e.strength / 25) + (0.0 if last else 0.4 * math.log1p(self.known(e.to)))
 
     def draw(self, r: Routes, per_step: int = SONGS_PER_STEP) -> Dict[str, Any]:
         """The routes as a map of songs, best first, and the best single route.

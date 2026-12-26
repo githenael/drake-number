@@ -234,8 +234,10 @@ def spotify_ids(artist: Dict[str, Any]) -> List[str]:
     return found
 
 
-# Kinds of release that mean a song properly came out. Not DJ mixes, live albums or compilations.
-_PROPER = {"Mixtape/Street", "Soundtrack", "Remix"}
+# Kinds of release that mean a song properly came out. Not DJ mixes, live albums or
+# compilations, nor remix releases, which without a label code are mostly fan edits.
+_PROPER = {"Mixtape/Street", "Soundtrack"}
+TWO_SONGS = re.compile(r"\w\W*\s[xX×]\s\W*\w")  # "Skyfall X Mask Off": a mashup
 
 
 def officially_released(recording: Dict[str, Any]) -> bool:
@@ -259,8 +261,8 @@ def credited_artists(recording: Dict[str, Any], *, isrc_only: bool = True) -> Li
         return []
     if not recording.get("isrcs") and (isrc_only or not officially_released(recording)):
         return []
-    if " / " in recording.get("title", ""):
-        return []  # nearly always a DJ medley, whose artists never worked together
+    if " / " in recording.get("title", "") or TWO_SONGS.search(recording.get("title", "")):
+        return []  # nearly always a DJ medley or mashup, whose artists never worked together
     people: Dict[str, str] = {}
     for credit in recording.get("artist-credit", []):
         if re.search(r"\bvs\b|\bversus\b", credit.get("joinphrase", ""), re.I):
