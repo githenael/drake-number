@@ -39,6 +39,7 @@ def write_export(folder, songs, artists, aliases=(), exported="2026-12-16 00:28:
             t["track"].append([k * 100 + n, uid(k * 100 + n), k, k, 1, "1", title, k, "\\N", 0, "\\N", "f"])
     for a, other in aliases:
         t["artist_alias"].append([1, number[a], other] + ["\\N"] * 13)
+    t.update(link_type=[], link=[], l_recording_recording=[], l_artist_recording=[])
     folder.mkdir()
     for name, rows in t.items():
         (folder / name).write_text("".join("\t".join(map(str, r)) + "\n" for r in rows))
