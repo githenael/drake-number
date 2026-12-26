@@ -9,7 +9,8 @@ non-commercial licence.
 
 What counts as a collaboration is the same as everywhere else in the app: 2 to
 10 people credited on a song that came out properly (it has an ISRC, or is on an
-official album, single or EP). See ``musicbrainz.credited_artists``.
+official album, single or EP). See ``musicbrainz.credited_artists``. Mashups are
+left out: they credit artists who never met.
 """
 from __future__ import annotations
 
@@ -23,15 +24,15 @@ from array import array
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Set, Tuple
 
-from .musicbrainz import MAX_ARTISTS_ON_SONG, VARIOUS_ARTISTS, plain
+from .musicbrainz import MAX_ARTISTS_ON_SONG, TWO_SONGS, VARIOUS_ARTISTS, plain
 
 FORMAT = 1
 FAME = lambda links, people: 10 * (1 + links) ** 2 * (1 + people) ** 0.25
 STRENGTH_UNIT = 100  # a song by just the two of them
-TWO_SONGS = re.compile(r"\w\W*\s[xX×]\s\W*\w")
+NOT_TOGETHER = Path(__file__).parent / "data" / "not_together.txt"
 OFFICIAL = "1"
 PRIMARY = {"1", "2", "3"}  # album, single, EP
-PROPER_SECONDARY = {"2", "7", "9"}  # soundtrack, remix, mixtape/street
+PROPER_SECONDARY = {"2", "9"}  # soundtrack, mixtape/street. Remix releases without label codes are mostly fan edits.
 _ESCAPES = {"t": "\t", "n": " ", "r": " ", "\\": "\\", "b": "", "f": "", "v": " "}
 
 
@@ -45,6 +46,16 @@ def _rows(folder: Path, table: str, columns: int) -> Iterator[List[str]]:
     with open(folder / table, encoding="utf-8", newline="\n") as f:
         for line in f:
             yield line.rstrip("\n").split("\t", columns)
+
+
+def _not_together() -> Dict[str, List[Set[str]]]:
+    """Known wrong links: {song title: [the two artists]}."""
+    out: Dict[str, List[Set[str]]] = {}
+    for line in NOT_TOGETHER.read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            a, b, title = (plain(part) for part in line.split(" | "))
+            out.setdefault(title, []).append({a, b})
+    return out
 
 
 def _mashups(folder: Path) -> Set[int]:
@@ -106,6 +117,13 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
             songs[rid] = (r[1], _text(r[2]), credit)
     _log(t0, f"{recordings:,} recordings, {len(songs):,} shared songs")
 
+    wrong = _not_together()
+    for rid, (_, title, credit) in list(songs.items()):
+        if plain(title) in wrong:
+            who = {plain(names[a][1]) for a in shared[credit]}
+            if any(pair <= who for pair in wrong[plain(title)]):
+                del songs[rid]
+
     coded = {rid for rid in (int(r[1]) for r in _rows(folder, "isrc", 3)) if rid in songs}
     _log(t0, f"{len(coded):,} of them have an ISRC")
 
@@ -113,30 +131,23 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
     secondary: Dict[str, Set[str]] = {}
     for r in _rows(folder, "release_group_secondary_type_join", 2):
         secondary.setdefault(r[0], set()).add(r[1])
-    groups = {r[0]: secondary.get(r[0], set()) for r in _rows(folder, "release_group", 5)
+    groups = {r[0] for r in _rows(folder, "release_group", 5)
               if r[4] in PRIMARY and secondary.get(r[0], set()) <= PROPER_SECONDARY}
-    releases = {int(r[0]): r[4] for r in _rows(folder, "release", 6) if r[5] == OFFICIAL and r[4] in groups}
-    media = {int(r[0]): int(r[1]) for r in _rows(folder, "medium", 2) if int(r[1]) in releases}
+    releases = {int(r[0]) for r in _rows(folder, "release", 6) if r[5] == OFFICIAL and r[4] in groups}
+    media = {int(r[0]) for r in _rows(folder, "medium", 2) if int(r[1]) in releases}
     _log(t0, f"{len(releases):,} proper releases")
 
     # Each time a song is on a release is a sign of how well known it is
     tracks: Dict[int, int] = {}
     official: Set[int] = set()
-    on: Dict[int, Set[str]] = {}  # songs without an ISRC -> release groups
-    mixed: Dict[str, Set[int]] = {}  # release group -> mashups on it
     for r in _rows(folder, "track", 4):
         rid = int(r[2])
         if rid in songs:
             tracks[rid] = tracks.get(rid, 0) + 1
             if int(r[3]) in media:
                 official.add(rid)
-                if rid not in coded:
-                    on.setdefault(rid, set()).add(releases[media[int(r[3])]])
-        elif rid in mashups and int(r[3]) in media:
-            mixed.setdefault(releases[media[int(r[3])]], set()).add(rid)
     _log(t0, f"{len(official):,} shared songs on proper releases")
 
-    _explain(songs, shared, names, coded, official, on, mixed, groups, tracks)
     # The plainest, best known song for each pair, and how closely they've worked together
     best: Dict[Tuple[int, int], Tuple[tuple, int]] = {}
     # A song by two people says more about them than one of six, where some may only be credited
@@ -249,41 +260,8 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
     return stats
 
 
-def _explain(songs, shared, names, coded, official, on, mixed, groups, tracks):  # temporary
-    from collections import Counter
-    mash_groups = {g for g, m in mixed.items() if len(m) >= 2}
-    print("mashup groups", len(mash_groups))
-    kind = {}
-    for rid in official - coded:
-        gs = on.get(rid, set())
-        kind[rid] = ("mashgroup" if gs <= mash_groups else "plain" if any(not groups[g] - {"2"} for g in gs)
-                     else "mixtape" if any("9" in groups[g] for g in gs) else "remix")
-    for rid in coded & set(songs):
-        kind[rid] = "isrc"
-    pairs = {}
-    for rid, k in kind.items():
-        who = sorted(shared[songs[rid][2]])
-        for i, a in enumerate(who):
-            for b in who[i + 1:]:
-                pairs.setdefault((a, b), {}).setdefault(k, rid)
-    print("songs", Counter(kind.values()), "pairs by only kind", Counter(tuple(sorted(v)) for v in pairs.values()).most_common(15))
-    deg = Counter(a for p in pairs for a in p)
-    by = {}
-    for n in ("Radiohead", "JAŸ-Z", "Adele", "Future", "Aphex Twin", "Ye", "Yo‐Yo Ma", "Little Dragon", "Pink Floyd", "2Pac", "Lil Wayne", "Drake"):
-        by[n] = max((a for a in names if names[a][1] == n), key=lambda a: deg[a], default=None)
-    for x, y in (("Radiohead", "JAŸ-Z"), ("Adele", "Future"), ("Aphex Twin", "Ye"), ("Yo‐Yo Ma", "Little Dragon"), ("Pink Floyd", "2Pac")):
-        p = tuple(sorted((by[x], by[y]))) if by[x] and by[y] else None
-        print(x, y, {k: (songs[r][1], [names[a][1] for a in shared[songs[r][2]]]) for k, r in pairs.get(p, {}).items()})
-    famous = {a for a, _ in deg.most_common(1500)}
-    for k in ("mashgroup", "remix", "mixtape", "plain"):
-        only = [(p, v[k]) for p, v in pairs.items() if set(v) == {k} and set(p) <= famous]
-        only.sort(key=lambda x: -tracks.get(x[1], 0))
-        print(f"\n== only {k}: {len(only)} famous pairs")
-        for p, r in only[:12] + only[12::max(1, len(only) // 45)]:
-            print("  ", " + ".join(names[a][1] for a in p), "|", songs[r][1], "|", len(shared[songs[r][2]]), "|", tracks.get(r))
-
-
 MUST_CONNECT = [("Jordan Ward", "Jorjiana", 4), ("Kendrick Lamar", "Drake", 1), ("Jorjiana", "Remi Wolf", 2)]
+MUST_NOT_SHARE_A_SONG = [("Radiohead", "JAY-Z"), ("Adele", "Future"), ("Aphex Twin", "Ye"), ("2Pac", "Pink Floyd")]  # mashups
 MOST_MEMORY_MB = 350  # what the site can spare
 
 
@@ -324,6 +302,12 @@ def check(path: Path, floor: float = 0.95) -> bool:
         ok = ok and 0 < drawn["steps"] <= at_most
         print(f"{a} to {b}: {drawn['steps']} of at most {at_most}, {drawn['route_count']} ways:",
               " > ".join(f"{s['via_track_name']} > {s['next_artist_name']}" for s in drawn["path"]))
+
+    for a, b in MUST_NOT_SHARE_A_SONG:
+        song = w.edge(who(a), who(b))
+        if song:
+            ok = False
+            print(f"{a} and {b} never made a song together, but there's {song.song}")
 
     famous = sorted(range(len(w)), key=w.known, reverse=True)[:5000]
     for group, people in (("well-known", famous), ("any", range(len(w)))):

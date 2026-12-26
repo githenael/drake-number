@@ -84,8 +84,13 @@ def world() -> World:
             pairs = conn.execute("SELECT a, b, song FROM mb_pairs").fetchall()
         for mbid, name, spotify, guessed in artists:
             w.add_artist(mbid, name, [] if guessed else json.loads(spotify))
+        exported = w.about["exported"][:10] if w.complete else ""
         for a, b, song in pairs:
-            w.add_pair(a, b, json.loads(song))
+            found = json.loads(song)
+            both = [w.index(mb.PREFIX + m) for m in (a, b)]
+            if exported and "" < found.get("date", "") < exported and all(i is not None and w.in_base(i) for i in both):
+                continue  # out before the export, so the export knows better: it leaves out mashups
+            w.add_pair(a, b, found)
         _world = (built_from, w)
         return w
 
