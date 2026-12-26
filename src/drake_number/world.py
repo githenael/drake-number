@@ -298,7 +298,7 @@ class World:
 
     def _likely(self, e: Edge, last: bool) -> float:
         """How good a step is: they work together a lot, and people know who it leads to."""
-        return 1.5 * math.log1p(e.strength / 25) + (0.0 if last else 0.4 * math.log1p(self.known(e.to)))
+        return 3 * math.log1p(e.strength / 25) + (0.0 if last else 0.4 * math.log1p(self.known(e.to)))
 
     def draw(self, r: Routes, per_step: int = SONGS_PER_STEP) -> Dict[str, Any]:
         """The routes as a map of songs, best first, and the best single route.

@@ -260,7 +260,11 @@ def build(folder: Path, out: Path) -> Dict[str, int]:
     return stats
 
 
-MUST_CONNECT = [("Jordan Ward", "Jorjiana", 4), ("Kendrick Lamar", "Drake", 1), ("Jorjiana", "Remi Wolf", 2)]
+MUST_CONNECT = [("Jordan Ward", "Jorjiana", 4), ("Kendrick Lamar", "Drake", 1), ("Jorjiana", "Remi Wolf", 2),
+                ("raven lenae", "Drake", 3), ("Miley Cyrus", "Drake", 3), ("Black Coffee", "Drake", 2), ("Yo-Yo Ma", "Drake", 6),
+                ("Taylor Swift", "Drake", 2), ("Radiohead", "Drake", 6), ("Adele", "Drake", 4), ("Aphex Twin", "Drake", 6),
+                ("The Beatles", "Drake", 5), ("Pink Floyd", "Drake", 6), ("Fred again..", "Drake", 3),
+                ("Uncle Waffles", "Drake", 4), ("Mulatu Astatke", "Drake", 6), ("Clairo", "Drake", 4)]
 MUST_NOT_SHARE_A_SONG = [("Radiohead", "JAY-Z"), ("Adele", "Future"), ("Aphex Twin", "Ye"), ("2Pac", "Pink Floyd")]  # mashups
 MOST_MEMORY_MB = 350  # what the site can spare
 
