@@ -55,11 +55,14 @@ test("today's puzzle starts (or explains why not) and Show answer works", async 
 });
 
 test('the game accepts real songs, not only famous ones', async ({ request }) => {
+  test.setTimeout(330_000);
   const post = async (path: string, data: object) => (await request.post(`${API}/api/game/${path}`, { data })).json();
-  const { run_id, puzzle } = await post('start', { mode: 'custom', source_name: 'Jordan Ward', target_name: 'Jorjiana' });
-  expect(puzzle.par).toBeLessThanOrEqual(4);
-  const { hops } = await post('guess', { run_id, guess: 'Ravyn Lenae' });
-  expect(hops[0].artist_name).toBe('Ravyn Lenae');
+  await expect(async () => { // Railway can finish after Vercel
+    const { run_id, puzzle } = await post('start', { mode: 'custom', source_name: 'Jordan Ward', target_name: 'Jorjiana' });
+    expect(puzzle.par).toBeLessThanOrEqual(4);
+    const { hops } = await post('guess', { run_id, guess: 'Ravyn Lenae' });
+    expect(hops[0].artist_name).toBe('Ravyn Lenae');
+  }).toPass({ timeout: 300_000, intervals: [10_000] });
 });
 
 const DRAKE_ID = '3TVXtAsR1Inumwj472S9r4';
