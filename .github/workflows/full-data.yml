@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [src/drake_number/full_data.py, .github/workflows/full-data.yml]
+    paths: [src/drake_number/full_data.py, src/drake_number/data/not_together.txt, .github/workflows/full-data.yml]
   pull_request:
-    paths: [src/drake_number/full_data.py, src/drake_number/world.py, .github/workflows/full-data.yml]
+    paths: [src/drake_number/full_data.py, src/drake_number/data/not_together.txt, src/drake_number/world.py, .github/workflows/full-data.yml]
 
 permissions:
   contents: read
@@ -33,8 +33,20 @@ jobs:
         with:
           python-version: "3.11"
       - run: sudo apt-get install -y -q lbzip2 && df -h / && nproc && free -g
+      # MusicBrainz names a new export before its files are all up, so take the newest one that can be downloaded.
       - id: latest
-        run: echo "name=$(curl -fsSL "$EXPORT/LATEST")" >> "$GITHUB_OUTPUT"
+        run: |
+          set -o pipefail
+          for name in $(curl -fsSL --retry 5 "$EXPORT/" | grep -oE '20[0-9]{6}-[0-9]{6}' | sort -ru); do
+            if curl -fsIL --retry 3 -o /dev/null "$EXPORT/$name/mbdump.tar.bz2"; then
+              echo "using $name"
+              echo "name=$name" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "$name isn't ready yet"
+          done
+          echo "no export can be downloaded" >&2
+          exit 1
       # The download takes 20 minutes, so a second run on the same export skips it.
       - id: kept
         uses: actions/cache/restore@v4
