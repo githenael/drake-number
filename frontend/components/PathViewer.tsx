@@ -4,12 +4,7 @@ import React from 'react';
 import { lineColor } from '@/lib/lines';
 import { creditsUrl } from '@/lib/proof';
 
-/** How much two artists have worked together. */
-export type Bond = 'strong' | 'some' | 'once';
-const BONDS: Record<Bond, string> = { strong: 'Regular partners', some: 'More than one song', once: 'One song or a guest spot' };
-
 interface PathStep {
-  bond?: Bond;
   from_artist: string;
   to_artist: string;
   track_id: string;
@@ -35,7 +30,6 @@ interface Node {
   name: string;
   imageUrl: string | null;
   id?: string;
-  bond?: Bond;
 }
 
 /** The stretch of line between two stops. */
@@ -60,7 +54,7 @@ function ArtistCard({ name, imageUrl }: { name: string; imageUrl: string | null 
   );
 }
 
-function TrackCard({ trackName, trackId, bond, color }: { trackName: string; trackId?: string; bond?: Bond; color: string }) {
+function TrackCard({ trackName, trackId, color }: { trackName: string; trackId?: string; color: string }) {
   const credits = creditsUrl(trackId);
   return (
     <div className="card track-card" style={{ '--c': color } as React.CSSProperties}>
@@ -71,7 +65,6 @@ function TrackCard({ trackName, trackId, bond, color }: { trackName: string; tra
       <div className="card-label">
         {credits ? <a href={credits} target="_blank" rel="noreferrer" title="See the credits on MusicBrainz">{trackName}</a> : trackName}
       </div>
-      {bond && <div className="bond">{BONDS[bond]}</div>}
       </div>
     </div>
   );
@@ -121,7 +114,6 @@ export default function PathViewer({ result, isLoading = false }: PathViewerProp
       name: step.track_name,
       imageUrl: null,
       id: step.track_id,
-      bond: step.bond,
     });
     
     nodes.push({
@@ -148,7 +140,7 @@ export default function PathViewer({ result, isLoading = false }: PathViewerProp
             {node.type === 'artist' ? (
               <ArtistCard name={node.name} imageUrl={node.imageUrl} />
             ) : (
-              <TrackCard trackName={node.name} trackId={node.id} bond={node.bond} color={stepColor(index)} />
+              <TrackCard trackName={node.name} trackId={node.id} color={stepColor(index)} />
             )}
             {index < nodes.length - 1 && <Arrow color={stepColor(index + 1)} />}
           </React.Fragment>

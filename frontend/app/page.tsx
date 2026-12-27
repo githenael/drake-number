@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import ArtistSelector from '@/components/ArtistSelector';
-import PathViewer, { Bond } from '@/components/PathViewer';
+import PathViewer from '@/components/PathViewer';
 import ComputeProgress from '@/components/ComputeProgress';
 import ErrorMessage from '@/components/ErrorMessage';
 import RouteTree, { Routes } from '@/components/RouteTree';
@@ -31,8 +31,6 @@ interface PathStep {
   from_artist_image_url?: string | null;
   to_artist_image_url?: string | null;
 }
-
-interface Strongest { steps: number; path: (PathStep & { bond: Bond })[] }
 
 interface ComputeResult {
   source: { id: string; name: string; image_url?: string | null };
@@ -68,11 +66,8 @@ function HomeContent() {
   const [error, setError] = useState<{ code?: string; message: string; details?: string; coverage?: CoverageInfo } | null>(null);
   const [result, setResult] = useState<ComputeResult | null>(null);
   const [routes, setRoutes] = useState<Routes | null>(null);
-  const [strongest, setStrongest] = useState<Strongest | null>(null);
-  const [view, setView] = useState<'tree' | 'list' | 'strongest'>('tree');
   const isUpdatingUrlRef = useRef(false); // Track if we're updating URL ourselves
   const abortControllerRef = useRef<AbortController | null>(null); // For canceling requests
-  const latestRef = useRef(''); // the pair on screen, so a slow reply can't show up under another
   const recheckRef = useRef<{ timer?: ReturnType<typeof setTimeout>; abort?: AbortController }>({});
 
   const stopRechecking = () => {
@@ -127,17 +122,6 @@ function HomeContent() {
     }
   };
 
-  // Found after the answer is on screen, because a long one can take a second.
-  const loadStrongest = (data: ComputeResult) => {
-    if (data.steps < 2) return; // a song together needs no weighing up
-    const key = `source=${encodeURIComponent(data.source.id)}&target=${encodeURIComponent(data.target.id)}`;
-    latestRef.current = key;
-    fetch(`${getApiUrl()}/api/strongest?${key}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((r: Strongest | null) => { if (latestRef.current === key) setStrongest(r); })
-      .catch(() => {});
-  };
-
   // Every equally short route we know, for the map. Best effort.
   const loadRoutes = (data: ComputeResult) => {
     if (data.routes) {
@@ -169,7 +153,6 @@ function HomeContent() {
           setError(null);
           setResult(data);
           loadRoutes(data);
-          loadStrongest(data);
         } else if (data.code === 'NO_PATH') {
           setError({ code: data.code, message: data.message, coverage: data.coverage });
         }
@@ -209,9 +192,6 @@ function HomeContent() {
     setError(null);
     setResult(null);
     setRoutes(null);
-    setStrongest(null);
-    latestRef.current = '';
-    setView('tree');
 
     try {
       const apiUrl = getApiUrl();
@@ -258,7 +238,6 @@ function HomeContent() {
       answered = true;
       setResult(data);
       loadRoutes(data);
-      loadStrongest(data);
       recheck(data.source.id, data.target.id, data.coverage);
 
       // Update artist state with metadata from result
@@ -403,26 +382,9 @@ function HomeContent() {
         <section className="answer">
           <div className="answer-head">
             <h2>{result.source.name} is {result.coverage && !result.coverage.checked ? 'at most ' : ''}{result.steps} {result.steps === 1 ? 'song' : 'songs'} from {result.target.name}</h2>
-            {routes && (
-              <div className="view-toggle" role="group" aria-label="Route view">
-                <button type="button" className={view === 'tree' ? 'on' : ''} aria-pressed={view === 'tree'} onClick={() => setView('tree')}>All routes</button>
-                <button type="button" className={view === 'list' ? 'on' : ''} aria-pressed={view === 'list'} onClick={() => setView('list')}>One route</button>
-                {strongest && <button type="button" className={view === 'strongest' ? 'on' : ''} aria-pressed={view === 'strongest'} onClick={() => setView('strongest')}>Strongest</button>}
-              </div>
-            )}
           </div>
           {result.coverage && <Coverage coverage={result.coverage} steps={result.steps} />}
-          {view === 'strongest' && strongest ? (
-            <>
-              <p className="coverage">
-                <b>The strongest route</b> goes through artists who have worked together the most.{' '}
-                {strongest.steps > result.steps
-                  ? `It takes ${strongest.steps - result.steps} more ${strongest.steps - result.steps === 1 ? 'song' : 'songs'} than the shortest.`
-                  : 'Here it’s as short as the shortest.'}
-              </p>
-              <PathViewer result={{ ...result, ...strongest }} />
-            </>
-          ) : routes && view === 'tree' ? <RouteTree routes={routes} /> : <PathViewer result={result} />}
+          {routes ? <RouteTree routes={routes} /> : <PathViewer result={result} />}
         </section>
       )}
     </main>
